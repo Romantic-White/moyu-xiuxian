@@ -1,0 +1,763 @@
+import { setNumberFormatMode } from '../ui/format';
+import { SoundSynth } from './audio';
+import {
+  addItemToBagOrSalvage,
+  computeAndApplyOfflineProgress,
+  spawnWave,
+  stepCombat,
+  tryCastSkill,
+} from './combat';
+import {
+  ACTIVE_SKILL_ORDER,
+  AUTO_BREAKTHROUGH_UNLOCK_LEVEL,
+  BAG_EXPAND_STEP,
+  calcBulkPill,
+  calcBulkUpgrade,
+  ELEMENT_ROOTS,
+  getBagExpandCost,
+  getBreakthroughConfig,
+  getForgeCost,
+  getPetUpgradeCost,
+  getQiRequired,
+  getRealmDisplay,
+  getRootUpgradeCost,
+  getSkillUpgradeCost,
+  getSlotEnhanceCost,
+  isAtTribulationCap,
+  MAX_BAG_CAPACITY,
+  MAX_EQUIPPED_SKILLS,
+  PETS,
+  PILLS,
+  RARITIES,
+  SKILLS,
+  SLOT_ORDER,
+  SLOTS,
+  type BulkMode,
+} from './data';
+import { generateEquipment, getSalvageValue } from './loot';
+import { clearSave, createInitialSave, exportSaveCode, importSaveCode, loadSave, writeSave } from './save';
+import { canEquipItem, computePlayerStats, getEquipPowerDelta } from './stats';
+import type {
+  ActiveSkillId,
+  CombatLogEntry,
+  ComputedStats,
+  ElementRootId,
+  EquipSlot,
+  EquipmentItem,
+  NumberFormatMode,
+  PetId,
+  PillId,
+  RuntimeState,
+  SaveData,
+  SkillId,
+  VisualEvent,
+} from './types';
+
+type StateListener = () => void;
+type VisualListener = (ev: VisualEvent) => void;
+
+export class GameEngine {
+  save: SaveData;
+  runtime: RuntimeState;
+  stats: ComputedStats;
+  sound = new SoundSynth();
+
+  private listeners = new Set<StateListener>();
+  private visualListeners = new Set<VisualListener>();
+  private logId = 1;
+  private saveTimer = 0;
+  private dpsTimer = 0;
+  private uiNotifyTimer = 0;
+  private autoBreakTimer = 0;
+  private lastTickAt = 0;
+  private intervalId: number | null = null;
+  private disguised = false;
+
+  constructor() {
+    this.save = loadSave();
+    setNumberFormatMode(this.save.numberFormat);
+    this.sound.setEnabled(this.save.soundEnabled);
+    this.stats = computePlayerStats(this.save);
+    const offlineReport = computeAndApplyOfflineProgress(this.save);
+    this.stats = computePlayerStats(this.save);
+
+    this.runtime = {
+      playerHp: this.stats.maxHp,
+      playerShield: 0,
+      playerAtkTimer: 0.4,
+      petAtkTimer: 1.5,
+      skillCooldowns: {
+        sword_slash: 0,
+        sky_thunder: 0,
+        lotus_guard: 0,
+        flame_ring: 0,
+        myriad_swords: 0,
+        blood_blade: 0,
+        frost_bind: 0,
+        star_fall: 0,
+        spirit_focus: 0,
+        iron_body: 0,
+      },
+      enemies: spawnWave(this.save.floor, this.save.wave === 5),
+      recoveringTimer: 0,
+      bossTimer: 45,
+      dpsWindowDamage: 0,
+      dpsSample: 0,
+      logs: [],
+      pendingOfflineReport: offlineReport,
+    };
+
+    this.processAutoLevelUps(false);
+    this.runtime.playerHp = this.stats.maxHp;
+
+    if (offlineReport) {
+      this.pushLog(
+        `闭关归来：斩妖 ${offlineReport.kills} +${offlineReport.qiGained}修 +${offlineReport.herbsGained}草`,
+        'realm'
+      );
+      writeSave(this.save);
+    }
+  }
+
+  start(): void {
+    if (this.intervalId !== null) return;
+    this.lastTickAt = performance.now();
+    this.intervalId = window.setInterval(() => {
+      const now = performance.now();
+      const rawDt = (now - this.lastTickAt) / 1000;
+      this.lastTickAt = now;
+      const dt = Math.min(rawDt, 2.0);
+      this.tick(dt);
+    }, 100);
+
+    window.addEventListener('beforeunload', this.handleBeforeUnload);
+    document.addEventListener('visibilitychange', this.handleVisibilityChange);
+  }
+
+  stop(): void {
+    if (this.intervalId !== null) {
+      window.clearInterval(this.intervalId);
+      this.intervalId = null;
+    }
+    window.removeEventListener('beforeunload', this.handleBeforeUnload);
+    document.removeEventListener('visibilitychange', this.handleVisibilityChange);
+    writeSave(this.save);
+  }
+
+  private handleBeforeUnload = (): void => {
+    writeSave(this.save);
+  };
+
+  private handleVisibilityChange = (): void => {
+    if (document.visibilityState === 'hidden') {
+      writeSave(this.save);
+    }
+  };
+
+  subscribe(listener: StateListener): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
+  onVisualEvent(listener: VisualListener): () => void {
+    this.visualListeners.add(listener);
+    return () => this.visualListeners.delete(listener);
+  }
+
+  private emitState(): void {
+    for (const fn of this.listeners) fn();
+  }
+
+  private emitVisual(ev: VisualEvent): void {
+    if (
+      ev.type === 'player_slash' ||
+      ev.type === 'player_combo' ||
+      ev.type === 'skill_sword' ||
+      ev.type === 'skill_myriad' ||
+      ev.type === 'skill_blood'
+    ) {
+      this.sound.playSword(Boolean(ev.isCrit));
+    } else if (
+      ev.type === 'skill_thunder' ||
+      ev.type === 'skill_star' ||
+      ev.type === 'skill_flame' ||
+      ev.type === 'skill_frost'
+    ) {
+      this.sound.playThunder();
+    } else if (ev.type === 'loot_drop') {
+      this.sound.playLoot(ev.rarity ?? 0);
+    } else if (ev.type === 'breakthrough') {
+      this.sound.playBreakthrough();
+    } else if (ev.type === 'breakthrough_fail') {
+      this.sound.playThunder();
+    }
+
+    if (this.disguised) return;
+    for (const fn of this.visualListeners) fn(ev);
+  }
+
+  setDisguised(disguised: boolean): void {
+    this.disguised = disguised;
+    this.sound.setSuppressed(disguised);
+    if (!disguised) {
+      this.emitState();
+    }
+  }
+
+  isDisguised(): boolean {
+    return this.disguised;
+  }
+
+  toggleSound(): void {
+    this.save.soundEnabled = !this.save.soundEnabled;
+    this.sound.setEnabled(this.save.soundEnabled);
+    writeSave(this.save);
+    this.emitState();
+  }
+
+  setNumberFormat(mode: NumberFormatMode): void {
+    if (this.save.numberFormat === mode) return;
+    this.save.numberFormat = mode;
+    setNumberFormatMode(mode);
+    writeSave(this.save);
+    this.emitState();
+  }
+
+  private pushLog(text: string, tone: CombatLogEntry['tone']): void {
+    if (!this.runtime) return;
+    const d = new Date();
+    const hh = String(d.getHours()).padStart(2, '0');
+    const mm = String(d.getMinutes()).padStart(2, '0');
+    const ss = String(d.getSeconds()).padStart(2, '0');
+    this.runtime.logs.unshift({
+      id: this.logId++,
+      time: `${hh}:${mm}:${ss}`,
+      text,
+      tone,
+    });
+    if (this.runtime.logs.length > 40) {
+      this.runtime.logs.length = 40;
+    }
+  }
+
+  private unlockEligibleSkills(): void {
+    for (const id of Object.keys(SKILLS) as SkillId[]) {
+      if (this.save.skills[id] === 0 && this.save.playerLevel >= SKILLS[id].unlockLevel) {
+        this.save.skills[id] = 1;
+        if (
+          SKILLS[id].kind === 'active' &&
+          this.save.equippedSkills.length < MAX_EQUIPPED_SKILLS &&
+          !this.save.equippedSkills.includes(id as ActiveSkillId)
+        ) {
+          this.save.equippedSkills.push(id as ActiveSkillId);
+        }
+        this.pushLog(`领悟【${SKILLS[id].name}】`, 'realm');
+      }
+    }
+  }
+
+  /** 非渡劫瓶颈期自动消耗修为晋升道行等级；到达每 10 级渡劫节点停下等待手动渡劫 */
+  private processAutoLevelUps(emitLogs = true): void {
+    let leveled = false;
+    let guard = 0;
+    while (guard < 200 && !isAtTribulationCap(this.save.playerLevel, this.save.tribulationStage)) {
+      const req = getQiRequired(this.save.playerLevel, this.save.tribulationStage);
+      if (this.save.qi < req) break;
+      this.save.qi -= req;
+      this.save.playerLevel += 1;
+      leveled = true;
+      guard += 1;
+    }
+    if (leveled) {
+      this.unlockEligibleSkills();
+      this.stats = computePlayerStats(this.save);
+      if (this.runtime) {
+        this.runtime.playerHp = Math.min(this.stats.maxHp, this.runtime.playerHp + Math.round(this.stats.maxHp * 0.2));
+      }
+      if (emitLogs) {
+        this.pushLog(`晋升 ${getRealmDisplay(this.save.playerLevel)}`, 'realm');
+      }
+    }
+  }
+
+  private tick(dt: number): void {
+    stepCombat(dt, this.save, this.runtime, this.stats, {
+      onVisual: (ev) => this.emitVisual(ev),
+      onLog: (text, tone) => this.pushLog(text, tone),
+      onItemDrop: (item, salvaged, stones) => {
+        const rName = RARITIES[item.rarity].name;
+        if (salvaged) {
+          this.pushLog(`炼化 ${rName}【${item.name}】 +${stones}石`, 'normal');
+        } else if (item.rarity >= 2) {
+          this.pushLog(`掉落 ${rName} Lv.${item.itemLevel}【${item.name}】`, 'loot');
+        }
+      },
+    });
+
+    this.processAutoLevelUps(true);
+
+    // 金丹（Lv.600）起支持自动渡劫，沿用相同固定成功率与失败损耗
+    if (
+      this.save.playerLevel >= AUTO_BREAKTHROUGH_UNLOCK_LEVEL &&
+      this.save.autoBreakthrough &&
+      this.canBreakthrough()
+    ) {
+      this.autoBreakTimer += dt;
+      if (this.autoBreakTimer >= 1.5) {
+        this.autoBreakTimer = 0;
+        this.breakthrough();
+      }
+    } else {
+      this.autoBreakTimer = 0;
+    }
+
+    this.dpsTimer += dt;
+    if (this.dpsTimer >= 1.5) {
+      const instant = this.runtime.dpsWindowDamage / this.dpsTimer;
+      this.runtime.dpsSample =
+        this.runtime.dpsSample === 0 ? instant : this.runtime.dpsSample * 0.65 + instant * 0.35;
+      this.runtime.dpsWindowDamage = 0;
+      this.dpsTimer = 0;
+    }
+
+    this.saveTimer += dt;
+    if (this.saveTimer >= 5.0) {
+      writeSave(this.save);
+      this.saveTimer = 0;
+    }
+
+    this.uiNotifyTimer += dt;
+    if (!this.disguised && this.uiNotifyTimer >= 0.16) {
+      this.uiNotifyTimer = 0;
+      this.emitState();
+    }
+  }
+
+  private recomputeStatsPreserveHp(): void {
+    this.stats = computePlayerStats(this.save);
+    this.runtime.playerHp = Math.min(this.runtime.playerHp, this.stats.maxHp);
+  }
+
+  // ===== 玩家操作 =====
+
+  dismissOfflineReport(): void {
+    this.runtime.pendingOfflineReport = null;
+    this.emitState();
+  }
+
+  canBreakthrough(): boolean {
+    if (!isAtTribulationCap(this.save.playerLevel, this.save.tribulationStage)) return false;
+    return this.save.qi >= getQiRequired(this.save.playerLevel, this.save.tribulationStage);
+  }
+
+  toggleAutoBreakthrough(): void {
+    if (this.save.playerLevel < AUTO_BREAKTHROUGH_UNLOCK_LEVEL) return;
+    this.save.autoBreakthrough = !this.save.autoBreakthrough;
+    this.autoBreakTimer = 0;
+    writeSave(this.save);
+    this.emitState();
+  }
+
+  breakthrough(): boolean {
+    if (!this.canBreakthrough()) return false;
+    const cost = getQiRequired(this.save.playerLevel, this.save.tribulationStage);
+    const cfg = getBreakthroughConfig(this.save.playerLevel);
+
+    if (Math.random() >= cfg.successRate) {
+      const loss = Math.max(1, Math.round(cost * cfg.failLossRatio));
+      this.save.qi = Math.max(0, this.save.qi - loss);
+      this.runtime.playerHp = Math.max(
+        Math.round(this.stats.maxHp * 0.45),
+        Math.round(this.runtime.playerHp * 0.75)
+      );
+      const pct = Math.round(cfg.failLossRatio * 100);
+      this.pushLog(`渡劫失败，损耗 ${pct}% 修为`, 'system');
+      this.emitVisual({ type: 'breakthrough_fail', label: `渡劫失败 -${pct}%` });
+      writeSave(this.save);
+      this.emitState();
+      return false;
+    }
+
+    const prevLevel = this.save.playerLevel;
+    this.save.qi -= cost;
+    this.save.tribulationStage += 1;
+    this.save.playerLevel += 1;
+
+    if (prevLevel < AUTO_BREAKTHROUGH_UNLOCK_LEVEL && this.save.playerLevel >= AUTO_BREAKTHROUGH_UNLOCK_LEVEL) {
+      this.save.autoBreakthrough = true;
+      this.pushLog(`金丹已成，解锁自动渡劫`, 'realm');
+    }
+
+    this.processAutoLevelUps(false);
+    this.unlockEligibleSkills();
+    this.stats = computePlayerStats(this.save);
+    this.runtime.playerHp = this.stats.maxHp;
+
+    const realmDisplay = getRealmDisplay(this.save.playerLevel);
+    this.pushLog(`渡劫 → ${realmDisplay}`, 'realm');
+    this.emitVisual({ type: 'breakthrough', label: `渡劫 · ${realmDisplay}` });
+    writeSave(this.save);
+    this.emitState();
+    return true;
+  }
+
+  castSkillManual(skillId: ActiveSkillId): void {
+    const ok = tryCastSkill(skillId, this.save, this.runtime, this.stats, {
+      onVisual: (ev) => this.emitVisual(ev),
+      onLog: (text, tone) => this.pushLog(text, tone),
+      onItemDrop: (item, salvaged, stones) => {
+        const rName = RARITIES[item.rarity].name;
+        if (salvaged) {
+          this.pushLog(`炼化 ${rName}【${item.name}】 +${stones}石`, 'normal');
+        } else if (item.rarity >= 2) {
+          this.pushLog(`掉落 ${rName} Lv.${item.itemLevel}【${item.name}】`, 'loot');
+        }
+      },
+    });
+    if (ok) this.emitState();
+  }
+
+  toggleEquipSkill(skillId: ActiveSkillId): void {
+    if ((this.save.skills[skillId] ?? 0) <= 0) return;
+    const idx = this.save.equippedSkills.indexOf(skillId);
+    if (idx >= 0) {
+      if (this.save.equippedSkills.length <= 1) return;
+      this.save.equippedSkills.splice(idx, 1);
+    } else {
+      if (this.save.equippedSkills.length >= MAX_EQUIPPED_SKILLS) return;
+      this.save.equippedSkills.push(skillId);
+    }
+    writeSave(this.save);
+    this.emitState();
+  }
+
+  equipItem(itemId: string): void {
+    const idx = this.save.bag.findIndex((it) => it.id === itemId);
+    if (idx < 0) return;
+    const item = this.save.bag[idx];
+    if (!canEquipItem(this.save, item)) return;
+    this.save.bag.splice(idx, 1);
+    const previous = this.save.equipped[item.slot];
+    this.save.equipped[item.slot] = item;
+    if (previous) {
+      this.save.bag.unshift(previous);
+    }
+    this.recomputeStatsPreserveHp();
+    writeSave(this.save);
+    this.emitState();
+  }
+
+  unequipSlot(slot: EquipSlot): void {
+    const current = this.save.equipped[slot];
+    if (!current) return;
+    this.save.equipped[slot] = null;
+    this.save.bag.unshift(current);
+    this.recomputeStatsPreserveHp();
+    writeSave(this.save);
+    this.emitState();
+  }
+
+  equipBestAll(): number {
+    let swapped = 0;
+    for (const slot of SLOT_ORDER) {
+      let bestIdx = -1;
+      let bestDelta = 0;
+      for (let i = 0; i < this.save.bag.length; i += 1) {
+        const it = this.save.bag[i];
+        if (it.slot !== slot || !canEquipItem(this.save, it)) continue;
+        const delta = getEquipPowerDelta(this.save, it);
+        if (delta > bestDelta) {
+          bestDelta = delta;
+          bestIdx = i;
+        }
+      }
+      if (bestIdx >= 0) {
+        const chosen = this.save.bag.splice(bestIdx, 1)[0];
+        const prev = this.save.equipped[slot];
+        this.save.equipped[slot] = chosen;
+        if (prev) this.save.bag.push(prev);
+        swapped += 1;
+      }
+    }
+    if (swapped > 0) {
+      this.recomputeStatsPreserveHp();
+      this.pushLog(`换装 ${swapped} 件`, 'loot');
+      writeSave(this.save);
+      this.emitState();
+    }
+    return swapped;
+  }
+
+  toggleItemLock(itemId: string): void {
+    const item = this.save.bag.find((it) => it.id === itemId);
+    if (!item) return;
+    item.locked = !item.locked;
+    writeSave(this.save);
+    this.emitState();
+  }
+
+  unlockAllBagItems(): number {
+    let unlocked = 0;
+    for (const item of this.save.bag) {
+      if (item.locked) {
+        item.locked = false;
+        unlocked += 1;
+      }
+    }
+    if (unlocked > 0) {
+      writeSave(this.save);
+      this.emitState();
+    }
+    return unlocked;
+  }
+
+  expandBag(): boolean {
+    if (this.save.bagCapacity >= MAX_BAG_CAPACITY) return false;
+    const cost = getBagExpandCost(this.save.bagCapacity);
+    if (this.save.stones < cost) return false;
+    this.save.stones -= cost;
+    this.save.bagCapacity = Math.min(MAX_BAG_CAPACITY, this.save.bagCapacity + BAG_EXPAND_STEP);
+    this.pushLog(`行囊扩至 ${this.save.bagCapacity} 格`, 'realm');
+    writeSave(this.save);
+    this.emitState();
+    return true;
+  }
+
+  salvageItem(itemId: string): void {
+    const idx = this.save.bag.findIndex((it) => it.id === itemId);
+    if (idx < 0) return;
+    if (this.save.bag[idx].locked) return;
+    const item = this.save.bag.splice(idx, 1)[0];
+    const stones = getSalvageValue(item);
+    this.save.stones += stones;
+    writeSave(this.save);
+    this.emitState();
+  }
+
+  salvageWeakerAll(): { count: number; stones: number } {
+    let count = 0;
+    let stones = 0;
+    const kept: EquipmentItem[] = [];
+    for (const item of this.save.bag) {
+      if (item.locked) {
+        kept.push(item);
+        continue;
+      }
+      const delta = getEquipPowerDelta(this.save, item);
+      if (delta <= 0) {
+        count += 1;
+        stones += getSalvageValue(item);
+      } else {
+        kept.push(item);
+      }
+    }
+    if (count > 0) {
+      this.save.bag = kept;
+      this.save.stones += stones;
+      this.pushLog(`炼化 ${count} 件 +${stones}石`, 'normal');
+      writeSave(this.save);
+      this.emitState();
+    }
+    return { count, stones };
+  }
+
+  setAutoSalvageRarity(rarity: number): void {
+    this.save.autoSalvageRarity = rarity;
+    writeSave(this.save);
+    this.emitState();
+  }
+
+  enhanceSlot(slot: EquipSlot, mode: BulkMode = '1'): boolean {
+    const lv = this.save.slotEnhance[slot] ?? 0;
+    const plan = calcBulkUpgrade(lv, 9999, this.save.stones, mode, getSlotEnhanceCost);
+    if (!plan.canAfford || plan.count <= 0) return false;
+    this.save.stones -= plan.cost;
+    this.save.slotEnhance[slot] = lv + plan.count;
+    this.recomputeStatsPreserveHp();
+    this.pushLog(`${SLOTS[slot].name}淬炼 +${lv + plan.count}`, 'realm');
+    writeSave(this.save);
+    this.emitState();
+    return true;
+  }
+
+  forgeEquipment(): EquipmentItem | null {
+    const cost = getForgeCost(this.save.floor);
+    if (this.save.stones < cost) return null;
+    this.save.stones -= cost;
+    const item = generateEquipment(
+      this.save,
+      Math.max(this.save.floor, this.save.maxFloor),
+      this.stats.dropLuck + 0.25,
+      {
+        minRarity: 1,
+        isBossOrForge: true,
+      }
+    );
+    const res = addItemToBagOrSalvage(this.save, item);
+    this.emitVisual({ type: 'loot_drop', targetSlot: 0, rarity: item.rarity, label: item.name });
+    if (res.salvaged) {
+      this.pushLog(`炼宝自动炼化 +${res.stones}石`, 'normal');
+    } else {
+      this.pushLog(`炼出 ${RARITIES[item.rarity].name} Lv.${item.itemLevel}【${item.name}】`, 'loot');
+    }
+    writeSave(this.save);
+    this.emitState();
+    return item;
+  }
+
+  upgradeSkill(skillId: SkillId, mode: BulkMode = '1'): boolean {
+    const def = SKILLS[skillId];
+    const lv = this.save.skills[skillId] ?? 0;
+    if (this.save.playerLevel < def.unlockLevel) return false;
+    if (lv >= def.maxLevel) return false;
+    // 未领悟时先单次领悟，已领悟后按档位批量升级
+    const effMode: BulkMode = lv === 0 ? '1' : mode;
+    const plan = calcBulkUpgrade(lv, def.maxLevel, this.save.stones, effMode, (l) =>
+      getSkillUpgradeCost(skillId, l)
+    );
+    if (!plan.canAfford || plan.count <= 0) return false;
+    this.save.stones -= plan.cost;
+    this.save.skills[skillId] = lv + plan.count;
+    if (
+      lv === 0 &&
+      def.kind === 'active' &&
+      this.save.equippedSkills.length < MAX_EQUIPPED_SKILLS &&
+      ACTIVE_SKILL_ORDER.includes(skillId as ActiveSkillId) &&
+      !this.save.equippedSkills.includes(skillId as ActiveSkillId)
+    ) {
+      this.save.equippedSkills.push(skillId as ActiveSkillId);
+    }
+    this.recomputeStatsPreserveHp();
+    this.pushLog(`【${def.name}】→ Lv.${lv + plan.count}`, 'realm');
+    writeSave(this.save);
+    this.emitState();
+    return true;
+  }
+
+  upgradeRoot(rootId: ElementRootId, mode: BulkMode = '1'): boolean {
+    const lv = this.save.roots[rootId] ?? 0;
+    const plan = calcBulkUpgrade(lv, 9999, this.save.stones, mode, getRootUpgradeCost);
+    if (!plan.canAfford || plan.count <= 0) return false;
+    this.save.stones -= plan.cost;
+    this.save.roots[rootId] = lv + plan.count;
+    this.recomputeStatsPreserveHp();
+    this.pushLog(`${ELEMENT_ROOTS[rootId].name} → ${lv + plan.count}重`, 'realm');
+    writeSave(this.save);
+    this.emitState();
+    return true;
+  }
+
+  upgradeOrUnlockPet(petId: PetId, mode: BulkMode = '1'): boolean {
+    const lv = this.save.pets[petId] ?? 0;
+    const effMode: BulkMode = lv === 0 ? '1' : mode;
+    const plan = calcBulkUpgrade(lv, 999, this.save.stones, effMode, (l) =>
+      getPetUpgradeCost(petId, l)
+    );
+    if (!plan.canAfford || plan.count <= 0) return false;
+    this.save.stones -= plan.cost;
+    this.save.pets[petId] = lv + plan.count;
+    if (!this.save.activePet) {
+      this.save.activePet = petId;
+    }
+    this.recomputeStatsPreserveHp();
+    this.pushLog(
+      lv === 0 ? `唤灵【${PETS[petId].name}】` : `【${PETS[petId].name}】→ ${lv + plan.count}阶`,
+      'realm'
+    );
+    writeSave(this.save);
+    this.emitState();
+    return true;
+  }
+
+  setActivePet(petId: PetId): void {
+    if ((this.save.pets[petId] ?? 0) <= 0) return;
+    if (this.save.activePet === petId) return;
+    this.save.activePet = petId;
+    this.runtime.petAtkTimer = 1.0;
+    this.recomputeStatsPreserveHp();
+    writeSave(this.save);
+    this.emitState();
+  }
+
+  brewPill(pillId: PillId, mode: BulkMode = '1'): boolean {
+    const meta = PILLS[pillId];
+    const eaten = this.save.pills[pillId] ?? 0;
+    const plan = calcBulkPill(pillId, eaten, this.save.herbs, this.save.stones, mode);
+    if (!plan.canAfford || plan.count <= 0) return false;
+    this.save.herbs -= plan.herbs;
+    this.save.stones -= plan.stones;
+    this.save.pills[pillId] = eaten + plan.count;
+    this.recomputeStatsPreserveHp();
+    this.pushLog(`炼服【${meta.name}】×${plan.count} (${eaten + plan.count})`, 'realm');
+    writeSave(this.save);
+    this.emitState();
+    return true;
+  }
+
+  toggleAutoAdvance(): void {
+    this.save.autoAdvance = !this.save.autoAdvance;
+    writeSave(this.save);
+    this.emitState();
+  }
+
+  challengeBossNow(): void {
+    if (this.runtime.enemies.some((e) => e.isBoss && e.hp > 0) || this.runtime.recoveringTimer > 0) return;
+    this.save.wave = 5;
+    this.runtime.enemies = spawnWave(this.save.floor, true);
+    this.runtime.bossTimer = 45;
+    this.runtime.playerHp = this.stats.maxHp;
+    const boss = this.runtime.enemies[0];
+    this.pushLog(`邀战【${boss?.name ?? '妖王'}】`, 'boss');
+    this.emitState();
+  }
+
+  changeFloor(delta: number): void {
+    const target = Math.max(1, Math.min(this.save.maxFloor, this.save.floor + delta));
+    if (target === this.save.floor) return;
+    this.save.floor = target;
+    this.save.wave = 1;
+    this.runtime.enemies = spawnWave(target, false);
+    this.runtime.recoveringTimer = 0;
+    this.runtime.playerHp = this.stats.maxHp;
+    writeSave(this.save);
+    this.emitState();
+  }
+
+  exportSave(): string {
+    writeSave(this.save);
+    return exportSaveCode(this.save);
+  }
+
+  importSave(code: string): boolean {
+    const parsed = importSaveCode(code);
+    if (!parsed) return false;
+    this.save = parsed;
+    setNumberFormatMode(this.save.numberFormat);
+    this.sound.setEnabled(this.save.soundEnabled);
+    this.stats = computePlayerStats(this.save);
+    this.runtime.playerHp = this.stats.maxHp;
+    this.runtime.playerShield = 0;
+    this.runtime.recoveringTimer = 0;
+    this.runtime.enemies = spawnWave(this.save.floor, false);
+    this.runtime.pendingOfflineReport = null;
+    writeSave(this.save);
+    this.emitState();
+    return true;
+  }
+
+  resetSave(): void {
+    clearSave();
+    this.save = createInitialSave();
+    setNumberFormatMode(this.save.numberFormat);
+    this.sound.setEnabled(false);
+    this.stats = computePlayerStats(this.save);
+    this.runtime.playerHp = this.stats.maxHp;
+    this.runtime.playerShield = 0;
+    this.runtime.recoveringTimer = 0;
+    this.runtime.enemies = spawnWave(1, false);
+    this.runtime.logs = [];
+    this.runtime.pendingOfflineReport = null;
+    writeSave(this.save);
+    this.emitState();
+  }
+}
