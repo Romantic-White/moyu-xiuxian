@@ -1,6 +1,8 @@
 import { computeBestiarySummary } from './bestiary';
 import type { BestiarySummary } from './bestiary';
 import {
+  calcCombatPowerScore,
+  CLASSIC_REALM_LEVEL_CAP,
   ELEMENT_ROOT_ORDER,
   GEAR_SET_ORDER,
   GEAR_SETS,
@@ -93,22 +95,31 @@ function buildNonEquipSnapshot(save: SaveData): NonEquipSnapshot {
   const lv = Math.max(1, save.playerLevel);
   const scale = levelScale(lv);
   const stage = Math.max(0, save.tribulationStage);
-  const majorRealmCount = Math.floor(stage / 3);
+  const majorRealmCount = Math.floor(stage / 9);
+  const earlyStage = Math.min(stage, 27);
+  const lateStage = Math.max(0, stage - 27);
+  const earlyMajor = Math.min(majorRealmCount, 3);
+  const lateMajor = Math.max(0, majorRealmCount - 3);
 
-  // 桶 2A：境界与渡劫质变乘区（每小阶 ×1.10，每大境额外 ×1.16；鸿蒙每 300 级额外 ×1.18）
-  const hongmengTier = Math.max(0, Math.floor((lv - 2700) / 300));
+  // 桶 2A：境界与渡劫质变乘区（九重一大境：前 27 重每重 ×1.13、每大境 ×1.22；28~81 重每重 ×1.048、每大境 ×1.09；8100 鸿蒙起每 300 级 ×1.18）
+  const hongmengTier = Math.max(0, Math.floor((lv - CLASSIC_REALM_LEVEL_CAP) / 300));
   const realmBreakMult =
-    Math.pow(1.1, stage) * Math.pow(1.16, majorRealmCount) * Math.pow(1.18, hongmengTier);
+    Math.pow(1.13, earlyStage) *
+    Math.pow(1.22, earlyMajor) *
+    Math.pow(1.048, lateStage) *
+    Math.pow(1.09, lateMajor) *
+    Math.pow(1.18, hongmengTier);
 
+  const effectiveStage = stage <= 27 ? stage : 27 + Math.log1p(stage - 27) * 4;
   const base: Record<StatKey, number> = {
     maxHp: Math.round(145 * scale),
     atk: Math.round(17 * scale),
     def: Math.round(11 * scale),
-    critChance: 0.06 + stage * 0.012,
+    critChance: 0.06 + effectiveStage * 0.012,
     critMult: 1.6,
-    atkSpeed: 1.05 + stage * 0.025,
+    atkSpeed: 1.05 + effectiveStage * 0.025,
     lifesteal: 0,
-    penetration: stage * 0.015,
+    penetration: effectiveStage * 0.015,
     comboChance: 0.04,
     dodgeChance: 0.03,
     dmgReduce: 0,
@@ -463,7 +474,7 @@ function computeStatsFromSnapshot(
   save: SaveData,
   snap: NonEquipSnapshot,
   overrideSlot?: { slot: EquipSlot; item: EquipmentItem | null }
-): ComputedStats {
+): { stats: ComputedStats; rawStrength: number } {
   const {
     scale,
     base,
@@ -496,12 +507,16 @@ function computeStatsFromSnapshot(
     }
   };
 
-  // 桶 1：装备、槽位淬炼（每级 +5%）与套装计数
+  // 桶 1：装备、槽位淬炼（每级 +5%）与 8 大流派套装计数
   const setCounts: Record<GearSetId, number> = {
     qinglian: 0,
     jiuxiao: 0,
     xuanwu: 0,
     taixu: 0,
+    chiyan: 0,
+    youming: 0,
+    xuanbing: 0,
+    hongmeng: 0,
   };
 
   for (const slot of SLOT_ORDER) {
@@ -579,6 +594,27 @@ function computeStatsFromSnapshot(
     setPetMult *= 1 + 0.5 * setBonusScale;
     setResMult *= 1 + 0.4 * setBonusScale;
     setPctHpDmg += 0.016 * setBonusScale;
+  }
+  if (setCounts.chiyan >= 4) {
+    setDmgMult *= 1 + 0.38 * setBonusScale;
+    setPctHpDmg += 0.02 * setBonusScale;
+  }
+  if (setCounts.youming >= 4) {
+    setDmgMult *= 1 + 0.28 * setBonusScale;
+    setHpMult *= 1 + 0.28 * setBonusScale;
+    setPctHpDmg += 0.018 * setBonusScale;
+  }
+  if (setCounts.xuanbing >= 4) {
+    setSkillMult *= 1 + 0.4 * setBonusScale;
+    setDmgMult *= 1 + 0.18 * setBonusScale;
+    setCdRefundBonus += 0.18;
+  }
+  if (setCounts.hongmeng >= 4) {
+    setDmgMult *= 1 + 0.26 * setBonusScale;
+    setHpMult *= 1 + 0.26 * setBonusScale;
+    setSkillMult *= 1 + 0.24 * setBonusScale;
+    setPetMult *= 1 + 0.24 * setBonusScale;
+    setResMult *= 1 + 0.3 * setBonusScale;
   }
   const pctHpDmg = Math.min(0.18, talent.pctHpDmg + setPctHpDmg + pillPctHpDmg);
   const skillCdRefundChance = Math.min(0.75, talent.skillCdRefundChance + setCdRefundBonus);
@@ -697,57 +733,73 @@ function computeStatsFromSnapshot(
     (maxHp * (1 + def / (def + defK)) * (1 + lifesteal * 1.8)) /
     Math.max(0.09, (1 - dmgReduce) * (1 - dodgeChance * 0.85));
 
-  const combatPower = Math.round(effectiveDps * 4.0 + survivability * 0.34);
+  // 紧凑对数幂律战力评分：以攻防几何平均实力映射为克制可读评分，告别动辄上亿/几十个单位通胀
+  const rawStrength = Math.sqrt(Math.max(1, effectiveDps) * Math.max(1, survivability));
+  const combatPower = calcCombatPowerScore(rawStrength);
 
   return {
-    maxHp,
-    atk,
-    def,
-    critChance,
-    critMult,
-    atkSpeed,
-    lifesteal,
-    penetration,
-    comboChance,
-    dodgeChance,
-    dmgReduce,
-    qiGainMult,
-    stoneGainMult,
-    dropLuck,
-    skillPowerMult,
-    petPowerMult,
-    finalDmgMult,
-    cdReduce,
-    activeSets,
-    combatPower,
-    realmBreakMult,
-    rootMult,
-    pillMult,
-    petAuraMult,
-    bestiaryDmgMult: bestiary.dmgMult,
-    talentDmgMult: talent.dmgMult,
-    ascensionMult,
-    trialDominationMult,
-    overflowDmgMult,
-    overflowHpMult,
-    overflowCritBonus,
-    maxEquippedSkills,
-    maxActivePets,
-    extraSlashChance: talent.extraSlashChance,
-    skillCdRefundChance,
-    petSpeedBoost: talent.petSpeedBoost,
-    pctHpDmg,
-    setDmgMult,
-    setHpMult,
-    setSkillMult,
-    setPetMult,
-    setResMult,
-    setBonusScale,
-    setReflectPct,
-    setShieldOnHitPct,
-    offlineMult: talent.offlineMult,
-    extraOfflineHours: talent.extraOfflineHours,
+    stats: {
+      maxHp,
+      atk,
+      def,
+      critChance,
+      critMult,
+      atkSpeed,
+      lifesteal,
+      penetration,
+      comboChance,
+      dodgeChance,
+      dmgReduce,
+      qiGainMult,
+      stoneGainMult,
+      dropLuck,
+      skillPowerMult,
+      petPowerMult,
+      finalDmgMult,
+      cdReduce,
+      activeSets,
+      combatPower,
+      realmBreakMult,
+      rootMult,
+      pillMult,
+      petAuraMult,
+      bestiaryDmgMult: bestiary.dmgMult,
+      talentDmgMult: talent.dmgMult,
+      ascensionMult,
+      trialDominationMult,
+      overflowDmgMult,
+      overflowHpMult,
+      overflowCritBonus,
+      maxEquippedSkills,
+      maxActivePets,
+      extraSlashChance: talent.extraSlashChance,
+      skillCdRefundChance,
+      petSpeedBoost: talent.petSpeedBoost,
+      pctHpDmg,
+      setDmgMult,
+      setHpMult,
+      setSkillMult,
+      setPetMult,
+      setResMult,
+      setBonusScale,
+      setReflectPct,
+      setShieldOnHitPct,
+      offlineMult: talent.offlineMult,
+      extraOfflineHours: talent.extraOfflineHours,
+    },
+    rawStrength,
   };
+}
+
+function comparePowerDelta(
+  cand: { stats: ComputedStats; rawStrength: number },
+  base: { stats: ComputedStats; rawStrength: number }
+): number {
+  const diff = cand.stats.combatPower - base.stats.combatPower;
+  if (diff !== 0) return diff;
+  const rel = (cand.rawStrength - base.rawStrength) / Math.max(1, base.rawStrength);
+  if (Math.abs(rel) > 1e-4) return rel > 0 ? 1 : -1;
+  return 0;
 }
 
 export function computePlayerStats(
@@ -755,15 +807,15 @@ export function computePlayerStats(
   overrideSlot?: { slot: EquipSlot; item: EquipmentItem | null }
 ): ComputedStats {
   const snap = buildNonEquipSnapshot(save);
-  return computeStatsFromSnapshot(save, snap, overrideSlot);
+  return computeStatsFromSnapshot(save, snap, overrideSlot).stats;
 }
 
 /** 单次预计算非装备基底快照，支持背包排序/批量炼化时以 <0.5ms 批量评估上百件装备战力差 */
 export function createPowerDeltaEvaluator(save: SaveData): (item: EquipmentItem) => number {
   const snap = buildNonEquipSnapshot(save);
-  const basePower = computeStatsFromSnapshot(save, snap).combatPower;
+  const base = computeStatsFromSnapshot(save, snap);
   return (item: EquipmentItem): number =>
-    computeStatsFromSnapshot(save, snap, { slot: item.slot, item }).combatPower - basePower;
+    comparePowerDelta(computeStatsFromSnapshot(save, snap, { slot: item.slot, item }), base);
 }
 
 export function evaluateItemScore(item: Pick<EquipmentItem, 'baseMod' | 'affixes' | 'setId'>): number {
@@ -814,7 +866,7 @@ export function evaluateItemScore(item: Pick<EquipmentItem, 'baseMod' | 'affixes
 
 export function getEquipPowerDelta(save: SaveData, item: EquipmentItem): number {
   const snap = buildNonEquipSnapshot(save);
-  const current = computeStatsFromSnapshot(save, snap).combatPower;
-  const candidate = computeStatsFromSnapshot(save, snap, { slot: item.slot, item }).combatPower;
-  return candidate - current;
+  const current = computeStatsFromSnapshot(save, snap);
+  const candidate = computeStatsFromSnapshot(save, snap, { slot: item.slot, item });
+  return comparePowerDelta(candidate, current);
 }

@@ -30,10 +30,21 @@ export const MAJOR_REALMS = [
   '渡劫',
 ] as const;
 
-export const REALM_STAGES = ['前期', '中期', '后期'] as const;
+export const REALM_STAGES = [
+  '一重',
+  '二重',
+  '三重',
+  '四重',
+  '五重',
+  '六重',
+  '七重',
+  '八重',
+  '九重',
+] as const;
 
-/** 经典九大境界总等级跨度：9 境界 × 300 级 = 2700（0~2699） */
-export const CLASSIC_REALM_LEVEL_CAP = MAJOR_REALMS.length * REALM_STAGES.length * 100; // 2700
+/** 经典九大境界总等级跨度：9 大境 × 9 重 × 100 级 = 8100（0~8099） */
+export const CLASSIC_REALM_LEVEL_CAP = MAJOR_REALMS.length * REALM_STAGES.length * 100; // 8100
+export const LEVELS_PER_MAJOR_REALM = REALM_STAGES.length * 100; // 900
 
 /**
  * 万层通用安全多项式成长曲线：
@@ -126,18 +137,18 @@ export function getHerbTrialFirstReward(floor: number): number {
   return Math.min(1e260, Math.round(getHerbTrialRepeatReward(floor) * 4));
 }
 
-/** 根据无限道行等级返回纯境界名：0~2699 每 100 级一小阶、每 300 级一大境，2700+ 统一为鸿蒙 */
+/** 根据无限道行等级返回纯境界名：0~8099 每 100 级一重、每 900 级（一重~九重）一大境，8100+ 统一为鸿蒙 */
 export function getRealmNameByLevel(playerLevel: number): string {
   const lv = Math.max(0, Math.floor(playerLevel));
   if (lv >= CLASSIC_REALM_LEVEL_CAP) {
     return '鸿蒙';
   }
-  const major = MAJOR_REALMS[Math.floor(lv / 300)];
-  const stage = REALM_STAGES[Math.floor((lv % 300) / 100)];
+  const major = MAJOR_REALMS[Math.floor(lv / LEVELS_PER_MAJOR_REALM)];
+  const stage = REALM_STAGES[Math.floor((lv % LEVELS_PER_MAJOR_REALM) / 100)];
   return `${major}${stage}`;
 }
 
-/** 顶部与日志统一境界展示：如「炼气前期 Lv.68」「筑基前期 Lv.300」「鸿蒙 Lv.99999」 */
+/** 顶部与日志统一境界展示：如「炼气一重 Lv.68」「筑基一重 Lv.900」「鸿蒙 Lv.99999」 */
 export function getRealmDisplay(playerLevel: number): string {
   const lv = Math.max(1, Math.floor(playerLevel));
   return `${getRealmNameByLevel(lv)} Lv.${lv}`;
@@ -147,14 +158,14 @@ export function getRealmMajorIndexByLevel(playerLevel: number): number {
   return Math.floor(Math.max(0, playerLevel) / 100);
 }
 
-/** 是否停在每 100 级的阶段渡劫瓶颈（Lv.99, 199, 299 ... 2699）；进入 2700 鸿蒙后无限自动升级 */
+/** 是否停在每 100 级的阶段渡劫瓶颈（Lv.99, 199, 299 ... 8099）；进入 8100 鸿蒙后无限自动升级 */
 export function isAtTribulationCap(playerLevel: number, tribulationStage: number): boolean {
   if (playerLevel >= CLASSIC_REALM_LEVEL_CAP) return false;
   const capLevel = (tribulationStage + 1) * 100 - 1;
   return playerLevel >= capLevel;
 }
 
-/** 炼气中期（Lv.100）解锁自动渡劫 */
+/** 炼气二重（Lv.100）解锁自动渡劫 */
 export const AUTO_BREAKTHROUGH_UNLOCK_LEVEL = 100;
 
 export interface BreakthroughConfig {
@@ -164,9 +175,9 @@ export interface BreakthroughConfig {
   failLossRatio: number; // 失败损耗突破所需修为比例
 }
 
-/** 获取当前渡劫节点的成功率（含每次连败 +15% 保底直至必成）与失败损耗 */
+/** 获取当前渡劫节点的成功率（含每次连败 +15% 保底直至必成）与失败损耗；每九重圆满（899, 1799...）为大境渡劫 */
 export function getBreakthroughConfig(playerLevel: number, failStreak = 0): BreakthroughConfig {
-  const isMajor = playerLevel % 300 === 299;
+  const isMajor = playerLevel % LEVELS_PER_MAJOR_REALM === LEVELS_PER_MAJOR_REALM - 1;
   const streak = Math.max(0, Math.floor(failStreak));
   const baseRate = isMajor ? 0.55 : 0.7;
   const successRate = Math.min(1, baseRate + streak * 0.15);
@@ -182,9 +193,19 @@ export function getBreakthroughConfig(playerLevel: number, failStreak = 0): Brea
 export function getQiRequired(playerLevel: number, tribulationStage: number): number {
   const n = Math.max(1, playerLevel);
   const atCap = isAtTribulationCap(n, tribulationStage);
-  const isMajorJump = atCap && n % 300 === 299;
+  const isMajorJump = atCap && n % LEVELS_PER_MAJOR_REALM === LEVELS_PER_MAJOR_REALM - 1;
   const base = 95 * floorEconScale(n) * (1 + Math.log1p(n) * 0.62);
   return Math.min(1e295, Math.round(isMajorJump ? base * 2.6 : atCap ? base * 1.8 : base));
+}
+
+/**
+ * 紧凑对数幂律战力评分（严格单调，彻底告别动辄上亿/几十个单位的战力通胀）：
+ * 将真实攻防综合强度 rawStrength 映射为克制可读的道果战力评分（新手 ~80，千层 ~4.5万，万层 ~85万）。
+ */
+export function calcCombatPowerScore(rawStrength: number): number {
+  const s = Math.max(1, rawStrength);
+  const u = Math.log10(1 + s / 10);
+  return Math.max(1, Math.round(100 * Math.pow(u, 2.65)));
 }
 
 export const BASE_BAG_CAPACITY = 24;
@@ -374,7 +395,16 @@ export interface GearSetMeta {
   mods4: StatModifier[];
 }
 
-export const GEAR_SET_ORDER: GearSetId[] = ['qinglian', 'jiuxiao', 'xuanwu', 'taixu'];
+export const GEAR_SET_ORDER: GearSetId[] = [
+  'qinglian',
+  'jiuxiao',
+  'xuanwu',
+  'taixu',
+  'chiyan',
+  'youming',
+  'xuanbing',
+  'hongmeng',
+];
 
 export const GEAR_SETS: Record<GearSetId, GearSetMeta> = {
   qinglian: {
@@ -383,15 +413,13 @@ export const GEAR_SETS: Record<GearSetId, GearSetMeta> = {
     tag: '青莲',
     color: '#5ed6ac',
     bonus2Text: '连击+12% 攻速+15% 终伤+10%',
-    bonus4Text: '独立终伤×1.40 · 斩神真伤+1.8%目标气血',
+    bonus4Text: '会伤+45% · 独立终伤×1.40 · 斩神真伤+1.8%',
     mods2: [
       { stat: 'comboChance', kind: 'flat', value: 0.12 },
       { stat: 'atkSpeed', kind: 'pct', value: 0.15 },
       { stat: 'finalDmgPct', kind: 'flat', value: 0.1 },
     ],
-    mods4: [
-      { stat: 'critMult', kind: 'flat', value: 0.45 },
-    ],
+    mods4: [{ stat: 'critMult', kind: 'flat', value: 0.45 }],
   },
   jiuxiao: {
     id: 'jiuxiao',
@@ -399,15 +427,13 @@ export const GEAR_SETS: Record<GearSetId, GearSetMeta> = {
     tag: '九霄',
     color: '#6bb8f0',
     bonus2Text: '破甲+16% 神通+25% 终伤+8%',
-    bonus4Text: '独立神通×1.45 · 返冷+15% · 斩神真伤+2.2%',
+    bonus4Text: '会心+12% · 独立神通×1.45 · 返冷+15% · 斩神+2.2%',
     mods2: [
       { stat: 'penetration', kind: 'flat', value: 0.16 },
       { stat: 'skillPowerPct', kind: 'flat', value: 0.25 },
       { stat: 'finalDmgPct', kind: 'flat', value: 0.08 },
     ],
-    mods4: [
-      { stat: 'critChance', kind: 'flat', value: 0.12 },
-    ],
+    mods4: [{ stat: 'critChance', kind: 'flat', value: 0.12 }],
   },
   xuanwu: {
     id: 'xuanwu',
@@ -415,15 +441,13 @@ export const GEAR_SETS: Record<GearSetId, GearSetMeta> = {
     tag: '玄武',
     color: '#b684e8',
     bonus2Text: '减伤+14% 闪避+12% 气血+25%',
-    bonus4Text: '独立气血护体×1.45 · 受击25%转盾 · 反震4%气血',
+    bonus4Text: '吸血+8% · 独立气血护体×1.45 · 受击25%转盾 · 反震4%',
     mods2: [
       { stat: 'dmgReduce', kind: 'flat', value: 0.14 },
       { stat: 'dodgeChance', kind: 'flat', value: 0.12 },
       { stat: 'maxHp', kind: 'pct', value: 0.25 },
     ],
-    mods4: [
-      { stat: 'lifesteal', kind: 'flat', value: 0.08 },
-    ],
+    mods4: [{ stat: 'lifesteal', kind: 'flat', value: 0.08 }],
   },
   taixu: {
     id: 'taixu',
@@ -431,15 +455,70 @@ export const GEAR_SETS: Record<GearSetId, GearSetMeta> = {
     tag: '太虚',
     color: '#e5ae4d',
     bonus2Text: '修为+30% 财运+25% 气运+25%',
-    bonus4Text: '独立灵兽×1.50 · 全收益×1.40 · 斩神真伤+1.6%',
+    bonus4Text: '气运+30% · 独立灵兽×1.50 · 修石增幅+40% · 斩神+1.6%',
     mods2: [
       { stat: 'qiGainPct', kind: 'flat', value: 0.3 },
       { stat: 'stoneGainPct', kind: 'flat', value: 0.25 },
       { stat: 'dropLuck', kind: 'flat', value: 0.25 },
     ],
-    mods4: [
-      { stat: 'dropLuck', kind: 'flat', value: 0.3 },
+    mods4: [{ stat: 'dropLuck', kind: 'flat', value: 0.3 }],
+  },
+  chiyan: {
+    id: 'chiyan',
+    name: '赤炎焚天',
+    tag: '赤炎',
+    color: '#f07452',
+    bonus2Text: '会心+10% 会伤+35% 破甲+12%',
+    bonus4Text: '终伤+14% · 独立终伤×1.38 · 斩神真伤+2.0%',
+    mods2: [
+      { stat: 'critChance', kind: 'flat', value: 0.1 },
+      { stat: 'critMult', kind: 'flat', value: 0.35 },
+      { stat: 'penetration', kind: 'flat', value: 0.12 },
     ],
+    mods4: [{ stat: 'finalDmgPct', kind: 'flat', value: 0.14 }],
+  },
+  youming: {
+    id: 'youming',
+    name: '幽冥血煞',
+    tag: '幽冥',
+    color: '#e05b8e',
+    bonus2Text: '吸血+10% 气血+22% 终伤+10%',
+    bonus4Text: '减伤+10% · 独立攻血×1.28 · 斩神真伤+1.8%',
+    mods2: [
+      { stat: 'lifesteal', kind: 'flat', value: 0.1 },
+      { stat: 'maxHp', kind: 'pct', value: 0.22 },
+      { stat: 'finalDmgPct', kind: 'flat', value: 0.1 },
+    ],
+    mods4: [{ stat: 'dmgReduce', kind: 'flat', value: 0.1 }],
+  },
+  xuanbing: {
+    id: 'xuanbing',
+    name: '玄冰凌霄',
+    tag: '玄冰',
+    color: '#68e1e8',
+    bonus2Text: '攻速+18% 闪避+12% 连击+10%',
+    bonus4Text: '神通+30% · 独立神通×1.40 · 独立终伤×1.18 · 返冷+18%',
+    mods2: [
+      { stat: 'atkSpeed', kind: 'pct', value: 0.18 },
+      { stat: 'dodgeChance', kind: 'flat', value: 0.12 },
+      { stat: 'comboChance', kind: 'flat', value: 0.1 },
+    ],
+    mods4: [{ stat: 'skillPowerPct', kind: 'flat', value: 0.3 }],
+  },
+  hongmeng: {
+    id: 'hongmeng',
+    name: '鸿蒙道源',
+    tag: '鸿蒙',
+    color: '#ffe07d',
+    bonus2Text: '攻击+18% 气血+18% 护体+18% 气运+20%',
+    bonus4Text: '终伤+12% · 独立攻血×1.26 · 灵兽神通×1.24 · 修石+30%',
+    mods2: [
+      { stat: 'atk', kind: 'pct', value: 0.18 },
+      { stat: 'maxHp', kind: 'pct', value: 0.18 },
+      { stat: 'def', kind: 'pct', value: 0.18 },
+      { stat: 'dropLuck', kind: 'flat', value: 0.2 },
+    ],
+    mods4: [{ stat: 'finalDmgPct', kind: 'flat', value: 0.12 }],
   },
 };
 
@@ -471,8 +550,11 @@ export const SLOTS: Record<EquipSlot, SlotMeta> = {
     primaryStat: 'atk',
     enhanceStatLabel: '攻击',
     baseScale: 8,
-    prefixes: ['青冥', '霜华', '太阿', '紫霄', '赤虹', '玄霜', '流光', '诛仙', '青莲', '惊鸿'],
-    nouns: ['长剑', '飞剑', '灵刃', '古剑', '剑匣', '寒锋'],
+    prefixes: [
+      '青冥', '霜华', '太阿', '紫霄', '赤虹', '玄霜', '流光', '诛仙', '青莲', '惊鸿',
+      '斩龙', '承影', '干将', '含光', '赤霄', '沧澜', '焚天', '破军', '星陨', '问天',
+    ],
+    nouns: ['长剑', '飞剑', '灵刃', '古剑', '剑匣', '寒锋', '道剑', '仙锋', '神剑', '剑魄', '重剑', '霜刃'],
   },
   armor: {
     slot: 'armor',
@@ -481,8 +563,11 @@ export const SLOTS: Record<EquipSlot, SlotMeta> = {
     primaryStat: 'maxHp',
     enhanceStatLabel: '气血',
     baseScale: 48,
-    prefixes: ['云纹', '玄墨', '青丝', '天蚕', '星纱', '沧溟', '太虚', '九华', '素雪', '金缕'],
-    nouns: ['道袍', '法衣', '鹤氅', '仙裳', '灵甲', '云衣'],
+    prefixes: [
+      '云纹', '玄墨', '青丝', '天蚕', '星纱', '沧溟', '太虚', '九华', '素雪', '金缕',
+      '紫霞', '霓裳', '玄冥', '赤凰', '冰蚕', '流云', '龙鳞', '八卦', '碧霄', '太清',
+    ],
+    nouns: ['道袍', '法衣', '鹤氅', '仙裳', '灵甲', '云衣', '羽衣', '战袍', '神铠', '玄衫', '道衣', '霞帔'],
   },
   seal: {
     slot: 'seal',
@@ -491,8 +576,11 @@ export const SLOTS: Record<EquipSlot, SlotMeta> = {
     primaryStat: 'def',
     enhanceStatLabel: '护体',
     baseScale: 6.5,
-    prefixes: ['镇岳', '八卦', '灵龟', '玄武', '护心', '乾坤', '青铜', '赤铜', '不动', '金刚'],
-    nouns: ['法印', '护心镜', '宝镜', '灵盾', '番天印', '道徽'],
+    prefixes: [
+      '镇岳', '八卦', '灵龟', '玄武', '护心', '乾坤', '青铜', '赤铜', '不动', '金刚',
+      '山河', '镇海', '昊天', '玄黄', '伏魔', '昆仑', '盘古', '天罡', '镇魂', '九鼎',
+    ],
+    nouns: ['法印', '护心镜', '宝镜', '灵盾', '番天印', '道徽', '镇魂碑', '天印', '玄鉴', '玉玺', '金印', '阵盘'],
   },
   jade: {
     slot: 'jade',
@@ -501,8 +589,11 @@ export const SLOTS: Record<EquipSlot, SlotMeta> = {
     primaryStat: 'atk',
     enhanceStatLabel: '攻击',
     baseScale: 5.2,
-    prefixes: ['温润', '冰心', '墨翠', '凝神', '碧落', '瑶池', '太清', '灵犀', '九窍', '苍穹'],
-    nouns: ['玉佩', '灵珏', '玉符', '道坠', '魂玉', '玉环'],
+    prefixes: [
+      '温润', '冰心', '墨翠', '凝神', '碧落', '瑶池', '太清', '灵犀', '九窍', '苍穹',
+      '寒髓', '赤炎', '星辰', '紫薇', '清虚', '天机', '青龙', '白虎', '朱雀', '玄冰',
+    ],
+    nouns: ['玉佩', '灵珏', '玉符', '道坠', '魂玉', '玉环', '玉简', '心珏', '神璧', '玉髓', '道珠', '灵圭'],
   },
   boots: {
     slot: 'boots',
@@ -511,8 +602,11 @@ export const SLOTS: Record<EquipSlot, SlotMeta> = {
     primaryStat: 'def',
     enhanceStatLabel: '护体',
     baseScale: 4.8,
-    prefixes: ['御风', '踏云', '缩地', '惊雷', '青冥', '逐月', '流云', '凌波', '轻鸿', '逍遥'],
-    nouns: ['云履', '仙靴', '道履', '风靴', '灵履', '星靴'],
+    prefixes: [
+      '御风', '踏云', '缩地', '惊雷', '青冥', '逐月', '流云', '凌波', '轻鸿', '逍遥',
+      '踏星', '追电', '步虚', '乘风', '登霄', '幻影', '疾风', '鹤影', '游龙', '御虚',
+    ],
+    nouns: ['云履', '仙靴', '道履', '风靴', '灵履', '星靴', '神靴', '流履', '步靴', '飞履', '轻靴', '霞履'],
   },
   artifact: {
     slot: 'artifact',
@@ -521,8 +615,11 @@ export const SLOTS: Record<EquipSlot, SlotMeta> = {
     primaryStat: 'maxHp',
     enhanceStatLabel: '气血',
     baseScale: 38,
-    prefixes: ['聚灵', '太极', '紫金', '混元', '山河', '东皇', '青灯', '玄黄', '玲珑', '九幽'],
-    nouns: ['葫芦', '丹鼎', '宝塔', '浮尘', '玉笛', '星盘'],
+    prefixes: [
+      '聚灵', '太极', '紫金', '混元', '山河', '东皇', '青灯', '玄黄', '玲珑', '九幽',
+      '乾坤', '造化', '阴阳', '星河', '混沌', '落宝', '紫微', '万寿', '定海', '天机',
+    ],
+    nouns: ['葫芦', '丹鼎', '宝塔', '浮尘', '玉笛', '星盘', '神钟', '仙幡', '宝莲', '道图', '神灯', '乾坤袋'],
   },
 };
 
@@ -2783,7 +2880,7 @@ export function getTowerStageConfig(stage: number): TowerStageConfig {
   };
 }
 
-/** 计算四大历练各阶推荐战力基准（与对应层数前线预期战力匹配） */
+/** 计算四大历练各阶推荐战力基准（与玩家紧凑对数幂律战力评分同源同标尺） */
 export function getTrialRecommendedPower(mode: ChallengeMode, stage: number): number {
   const recFloor =
     mode === 'tower'
@@ -2794,9 +2891,10 @@ export function getTrialRecommendedPower(mode: ChallengeMode, stage: number): nu
           ? getSwordTrialConfig(stage).powerScaleFloor
           : getHuntTrialConfig(stage).powerScaleFloor;
   const f = Math.max(1, recFloor);
-  const modeFactor = mode === 'sword' ? 1.35 : mode === 'hunt' ? 1.25 : mode === 'herb' ? 1.05 : 1.0;
+  const modeFactor = mode === 'sword' ? 1.45 : mode === 'hunt' ? 1.32 : mode === 'herb' ? 1.08 : 1.0;
   const hpRamp = getEarlyHpRamp(f);
-  return Math.min(1e290, Math.round(9500 * hpRamp * levelScale(f) * enemyPowerMult(f) * modeFactor));
+  const requiredRawStrength = Math.min(1e290, 2200 * hpRamp * levelScale(f) * enemyPowerMult(f) * modeFactor);
+  return calcCombatPowerScore(requiredRawStrength);
 }
 
 export function getSecretRealmTheme(floor: number): SecretRealmTheme {

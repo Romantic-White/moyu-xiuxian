@@ -229,7 +229,7 @@ export function generateEquipment(
   }
 
   let setId: GearSetId | undefined;
-  const setChance = rarity >= 5 ? 1.0 : rarity === 4 ? 0.78 : rarity === 3 ? 0.55 : rarity === 2 ? 0.32 : 0;
+  const setChance = rarity >= 4 ? 1.0 : rarity === 3 ? 0.72 : rarity === 2 ? 0.45 : 0;
   if (Math.random() < setChance) {
     setId = pick(GEAR_SET_ORDER);
   }

@@ -1642,16 +1642,12 @@ export class AppView {
       ['斩妖/最高层', `${formatNum(save.totalKills)} · ${save.maxFloor}层`],
     ];
 
-    const activeSetMultText =
-      stats.setDmgMult > 1.001
-        ? `攻×${stats.setDmgMult.toFixed(2)}`
-        : stats.setSkillMult > 1.001
-          ? `技×${stats.setSkillMult.toFixed(2)}`
-          : stats.setHpMult > 1.001
-            ? `血×${stats.setHpMult.toFixed(2)}`
-            : stats.setPetMult > 1.001
-              ? `兽×${stats.setPetMult.toFixed(2)}`
-              : '×1.00';
+    const activeSetParts: string[] = [];
+    if (stats.setDmgMult > 1.001) activeSetParts.push(`攻×${stats.setDmgMult.toFixed(2)}`);
+    if (stats.setHpMult > 1.001) activeSetParts.push(`血×${stats.setHpMult.toFixed(2)}`);
+    if (stats.setSkillMult > 1.001) activeSetParts.push(`技×${stats.setSkillMult.toFixed(2)}`);
+    if (stats.setPetMult > 1.001) activeSetParts.push(`兽×${stats.setPetMult.toFixed(2)}`);
+    const activeSetMultText = activeSetParts.length > 0 ? activeSetParts.join(' ') : '×1.00';
 
     const multPairs: Array<[string, string]> = [
       ['大境乘区', `×${stats.realmBreakMult.toFixed(2)}`],

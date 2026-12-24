@@ -1,6 +1,7 @@
 import {
   ACTIVE_SKILL_ORDER,
   BASE_BAG_CAPACITY,
+  CLASSIC_REALM_LEVEL_CAP,
   getMaxActivePets,
   getMaxEquippedSkills,
   MAX_BAG_CAPACITY,
@@ -185,8 +186,9 @@ function sanitizeSave(raw: unknown): SaveData {
     Number.isFinite(rawPlayerLv) && rawPlayerLv >= 1
       ? Math.floor(rawPlayerLv)
       : Math.max(1, legacyRealmTier * 5 + 1);
-  // 与每 100 级一次阶段渡劫对齐（0~99 => 0, 100~199 => 1, ..., 2700+ => 27）
-  const tribulationStage = Math.min(27, Math.floor(playerLevel / 100));
+  // 与每 100 级一次阶段渡劫对齐（0~99 => 0, 100~199 => 1, ..., 8100+ => 81）
+  const maxTribStage = Math.floor(CLASSIC_REALM_LEVEL_CAP / 100);
+  const tribulationStage = Math.min(maxTribStage, Math.floor(playerLevel / 100));
   const ascensionCount = Math.max(0, Math.floor(Number(obj.ascensionCount) || 0));
   let ascensionPoints = Math.max(0, Math.floor(Number(obj.ascensionPoints) || 0));
   const ascensionBestFloor = Math.max(0, Math.floor(Number(obj.ascensionBestFloor) || 0));

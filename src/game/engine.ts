@@ -436,7 +436,7 @@ export class GameEngine {
 
     this.processAutoLevelUps(true);
 
-    // 炼气中期（Lv.100）或已完成兵解飞升起支持自动渡劫，沿用相同成功率与连败保底机制
+    // 炼气二重（Lv.100）或已完成兵解飞升起支持自动渡劫，沿用相同成功率与连败保底机制
     if (
       (this.save.playerLevel >= AUTO_BREAKTHROUGH_UNLOCK_LEVEL || (this.save.ascensionCount ?? 0) > 0) &&
       this.save.autoBreakthrough &&
@@ -529,7 +529,7 @@ export class GameEngine {
 
     if (prevLevel < AUTO_BREAKTHROUGH_UNLOCK_LEVEL && this.save.playerLevel >= AUTO_BREAKTHROUGH_UNLOCK_LEVEL) {
       this.save.autoBreakthrough = true;
-      this.pushLog(`踏入炼气中期，解锁自动渡劫`, 'realm');
+      this.pushLog(`踏入炼气二重，解锁自动渡劫`, 'realm');
     }
 
     this.processAutoLevelUps(false);

@@ -29,7 +29,15 @@ export type StatKey =
   | 'petPowerPct'
   | 'finalDmgPct';
 
-export type GearSetId = 'qinglian' | 'jiuxiao' | 'xuanwu' | 'taixu';
+export type GearSetId =
+  | 'qinglian'
+  | 'jiuxiao'
+  | 'xuanwu'
+  | 'taixu'
+  | 'chiyan'
+  | 'youming'
+  | 'xuanbing'
+  | 'hongmeng';
 
 export type ElementRootId = 'metal' | 'wood' | 'water' | 'fire' | 'earth';
 
