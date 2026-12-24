@@ -24,6 +24,7 @@ import {
   getTowerStageConfig,
   HERB_TRIALS,
   HUNT_TRIALS,
+  INFINITE_UPGRADE_CAP,
   isAtTribulationCap,
   isPetUnlocked,
   isPillUnlocked,
@@ -441,6 +442,11 @@ export class AppView {
           keepHigherPower: !this.engine.save.autoSalvage.keepHigherPower,
         });
         this.renderSalvagePopover();
+      } else if (act === 'toggle-salvage-replaced') {
+        this.engine.updateAutoSalvageConfig({
+          salvageReplacedOnEquip: this.engine.save.autoSalvage.salvageReplacedOnEquip === false,
+        });
+        this.renderSalvagePopover();
       } else if (act === 'apply-bag') {
         this.engine.applyAutoSalvageToBag();
         this.renderSalvagePopover();
@@ -636,42 +642,72 @@ export class AppView {
       if (ch.mode === 'tower') {
         const tCfg = getTowerStageConfig(ch.stage);
         this.realmTitleEl.textContent = tCfg.title;
-        this.floorTextEl.textContent = ch.autoRepeat ? `连刷#${roundIdx}` : '至尊试炼';
+        this.floorTextEl.textContent = ch.autoNext
+          ? `连推第${ch.stage}重`
+          : ch.autoRepeat
+            ? `连刷#${roundIdx}`
+            : '至尊试炼';
         this.waveBadgeEl.textContent = isRespawning
-          ? `Boss复活 · ${(ch.respawnTimer ?? 0).toFixed(1)}s`
+          ? ch.autoNext
+            ? `下一重 · ${(ch.respawnTimer ?? 0).toFixed(1)}s`
+            : `Boss复活 · ${(ch.respawnTimer ?? 0).toFixed(1)}s`
           : `镇妖 · ${Math.ceil(runtime.bossTimer)}s`;
       } else if (ch.mode === 'herb') {
         const hCfg = HERB_TRIALS[Math.max(0, Math.min(HERB_TRIALS.length - 1, ch.stage - 1))];
         this.realmTitleEl.textContent = hCfg.title;
         if (isRespawning) {
-          this.floorTextEl.textContent = ch.autoRepeat ? `刷草第${roundIdx}轮` : `妖潮 ${ch.wave}/${ch.totalWaves}`;
-          this.waveBadgeEl.textContent = `Boss复活 · ${(ch.respawnTimer ?? 0).toFixed(1)}s`;
+          this.floorTextEl.textContent = ch.autoNext
+            ? `连推第${ch.stage}阶`
+            : ch.autoRepeat
+              ? `刷草第${roundIdx}轮`
+              : `妖潮 ${ch.wave}/${ch.totalWaves}`;
+          this.waveBadgeEl.textContent = ch.autoNext
+            ? `下一阶 · ${(ch.respawnTimer ?? 0).toFixed(1)}s`
+            : `Boss复活 · ${(ch.respawnTimer ?? 0).toFixed(1)}s`;
         } else {
-          this.floorTextEl.textContent = ch.autoRepeat
-            ? `刷草#${roundIdx} · ${ch.wave}/${ch.totalWaves}`
-            : `妖潮 ${ch.wave}/${ch.totalWaves}`;
+          this.floorTextEl.textContent = ch.autoNext
+            ? `连推#${ch.stage} · ${ch.wave}/${ch.totalWaves}`
+            : ch.autoRepeat
+              ? `刷草#${roundIdx} · ${ch.wave}/${ch.totalWaves}`
+              : `妖潮 ${ch.wave}/${ch.totalWaves}`;
           this.waveBadgeEl.textContent = `护丹 · ${Math.ceil(runtime.bossTimer)}s`;
         }
       } else if (ch.mode === 'sword') {
         const sCfg = SWORD_TRIALS[Math.max(0, Math.min(SWORD_TRIALS.length - 1, ch.stage - 1))];
         this.realmTitleEl.textContent = sCfg.title;
-        this.floorTextEl.textContent = ch.autoRepeat ? `连刷#${roundIdx}` : '20s斩碑';
+        this.floorTextEl.textContent = ch.autoNext
+          ? `连推第${ch.stage}碑`
+          : ch.autoRepeat
+            ? `连刷#${roundIdx}`
+            : '20s斩碑';
         this.waveBadgeEl.textContent = isRespawning
-          ? `剑碑重铸 · ${(ch.respawnTimer ?? 0).toFixed(1)}s`
+          ? ch.autoNext
+            ? `下一碑 · ${(ch.respawnTimer ?? 0).toFixed(1)}s`
+            : `剑碑重铸 · ${(ch.respawnTimer ?? 0).toFixed(1)}s`
           : `竞速 · ${Math.ceil(runtime.bossTimer)}s`;
       } else {
         const uCfg = HUNT_TRIALS[Math.max(0, Math.min(HUNT_TRIALS.length - 1, ch.stage - 1))];
         this.realmTitleEl.textContent = uCfg.title;
-        this.floorTextEl.textContent = ch.autoRepeat ? `连刷#${roundIdx}` : '双王绝境';
+        this.floorTextEl.textContent = ch.autoNext
+          ? `连推第${ch.stage}阶`
+          : ch.autoRepeat
+            ? `连刷#${roundIdx}`
+            : '双王绝境';
         this.waveBadgeEl.textContent = isRespawning
-          ? `双王复活 · ${(ch.respawnTimer ?? 0).toFixed(1)}s`
+          ? ch.autoNext
+            ? `下一阶 · ${(ch.respawnTimer ?? 0).toFixed(1)}s`
+            : `双王复活 · ${(ch.respawnTimer ?? 0).toFixed(1)}s`
           : `围猎 · ${Math.ceil(runtime.bossTimer)}s`;
       }
       this.waveBadgeEl.classList.toggle('is-boss', true);
       this.floorPrevBtn.disabled = true;
       this.floorNextBtn.disabled = true;
       this.bossChallengeBtn.disabled = false;
-      this.bossChallengeBtn.textContent = ch.autoRepeat ? '停止重刷' : '退出试炼';
+      this.bossChallengeBtn.textContent = ch.autoNext
+        ? '停止推关'
+        : ch.autoRepeat
+          ? '停止重刷'
+          : '退出试炼';
     } else {
       const theme = getSecretRealmTheme(save.floor);
       const isTransition = (runtime.floorTransitionTimer ?? 0) > 0;
@@ -723,7 +759,8 @@ export class AppView {
       }
     }
 
-    const autoUnlocked = save.playerLevel >= AUTO_BREAKTHROUGH_UNLOCK_LEVEL;
+    const autoUnlocked =
+      save.playerLevel >= AUTO_BREAKTHROUGH_UNLOCK_LEVEL || (save.ascensionCount ?? 0) > 0;
     this.autoBreakBtn.classList.toggle('hidden', !autoUnlocked);
     this.autoBreakBtn.classList.toggle('active', save.autoBreakthrough);
     this.autoBreakBtn.textContent = save.autoBreakthrough ? '自动:开' : '自动:关';
@@ -757,11 +794,11 @@ export class AppView {
       this.enemyHpTextEl.textContent = `${formatNum(primary.hp)} / ${formatNum(primary.maxHp)}`;
       this.enemyHpFillEl.style.width = `${eHpPct}%`;
     } else if (ch && (ch.respawnTimer ?? 0) > 0) {
-      this.enemyNameEl.textContent = '秘境妖潮重聚中';
-      this.enemyNameEl.style.color = '#82d99b';
+      this.enemyNameEl.textContent = ch.autoNext ? `即将迎战第 ${ch.stage} 阶` : '秘境妖潮重聚中';
+      this.enemyNameEl.style.color = ch.autoNext ? '#f4d38d' : '#82d99b';
       this.enemyNameEl.classList.remove('is-boss');
-      this.enemySubEl.textContent = `${(ch.respawnTimer ?? 0).toFixed(1)}s 后刷新`;
-      this.enemyHpTextEl.textContent = 'Boss复活等待';
+      this.enemySubEl.textContent = `${(ch.respawnTimer ?? 0).toFixed(1)}s 后${ch.autoNext ? '开战' : '刷新'}`;
+      this.enemyHpTextEl.textContent = ch.autoNext ? '自动连推过渡' : 'Boss复活等待';
       this.enemyHpFillEl.style.width = '0%';
     } else if (!ch && (runtime.floorTransitionTimer ?? 0) > 0) {
       this.enemyNameEl.textContent = `踏入第 ${save.floor} 层`;
@@ -870,7 +907,7 @@ export class AppView {
       const eqSig = SLOT_ORDER.map((s) => `${save.equipped[s]?.id ?? '-'}:${save.slotEnhance[s]}`).join('|');
       const bagSig = save.bag.map((it) => `${it.id}:${it.locked ? 1 : 0}`).join(',');
       const sal = save.autoSalvage;
-      const salSig = `${sal.enabled ? 1 : 0}:${sal.maxRarity}:${sal.salvageLowerPower ? 1 : 0}:${sal.keepSets ? 1 : 0}:${sal.keepHigherPower ? 1 : 0}:${this.salvagePopoverOpen ? 1 : 0}`;
+      const salSig = `${sal.enabled ? 1 : 0}:${sal.maxRarity}:${sal.salvageLowerPower ? 1 : 0}:${sal.keepSets ? 1 : 0}:${sal.keepHigherPower ? 1 : 0}:${sal.salvageReplacedOnEquip !== false ? 1 : 0}:${this.salvagePopoverOpen ? 1 : 0}`;
       return `bag#${fmt}#${this.bagPage}#${this.bagPageSize}#${save.playerLevel}#${save.bagCapacity}#${canExpand}#${save.floor}#${salSig}#${canForge}#${eqSig}#${bagSig}`;
     }
     if (this.activeTab === 'skills') {
@@ -885,7 +922,7 @@ export class AppView {
       const petSig = PET_ORDER.map((id) => {
         const lv = save.pets[id];
         const effMode: BulkMode = lv === 0 ? '1' : this.bulkMode;
-        const p = calcBulkUpgrade(lv, 999, save.stones, effMode, (l) => getPetUpgradeCost(id, l));
+        const p = calcBulkUpgrade(lv, INFINITE_UPGRADE_CAP, save.stones, effMode, (l) => getPetUpgradeCost(id, l));
         return `${lv}:${p.count}:${p.canAfford ? 1 : 0}`;
       }).join(',');
       const avgCnt =
@@ -899,7 +936,7 @@ export class AppView {
     if (this.activeTab === 'cultivate') {
       const rootSig = ELEMENT_ROOT_ORDER.map((id) => {
         const lv = save.roots[id];
-        const p = calcBulkUpgrade(lv, 9999, save.stones, this.bulkMode, getRootUpgradeCost);
+        const p = calcBulkUpgrade(lv, INFINITE_UPGRADE_CAP, save.stones, this.bulkMode, getRootUpgradeCost);
         return `${lv}:${p.count}:${p.canAfford ? 1 : 0}`;
       }).join(',');
       const pillSig = PILL_ORDER.map((id) => {
@@ -915,7 +952,7 @@ export class AppView {
     }
     const enhSig = SLOT_ORDER.map((s) => {
       const lv = save.slotEnhance[s];
-      const p = calcBulkUpgrade(lv, 9999, save.stones, this.bulkMode, getSlotEnhanceCost);
+      const p = calcBulkUpgrade(lv, INFINITE_UPGRADE_CAP, save.stones, this.bulkMode, getSlotEnhanceCost);
       return `${lv}:${p.count}:${p.canAfford ? 1 : 0}`;
     }).join(',');
     const avgEnh = this.engine.previewAverageEnhance();
@@ -974,10 +1011,15 @@ export class AppView {
       `;
     }).join('');
 
+    const setResTag =
+      stats.setBonusScale > 1.001
+        ? `<div class="bag-set-line"><strong style="color:#f2c15a">星图套装共鸣</strong><span class="set-on">套装效果 ×${stats.setBonusScale.toFixed(2)}</span></div>`
+        : '';
     const setsHtml =
       stats.activeSets.length === 0
-        ? `<div class="bag-sets-empty">套装：暂无</div>`
-        : stats.activeSets
+        ? `<div class="bag-sets-empty">套装：暂无${stats.setBonusScale > 1.001 ? `（星图共鸣 ×${stats.setBonusScale.toFixed(2)}）` : ''}</div>`
+        : setResTag +
+          stats.activeSets
             .map((s) => {
               const col = GEAR_SETS[s.id].color;
               return `
@@ -1267,7 +1309,7 @@ export class AppView {
       const unlocked = isPetUnlocked(save, id);
       const active = save.activePets.includes(id);
       const effMode: BulkMode = lv === 0 ? '1' : this.bulkMode;
-      const plan = calcBulkUpgrade(lv, 999, save.stones, effMode, (l) => getPetUpgradeCost(id, l));
+      const plan = calcBulkUpgrade(lv, INFINITE_UPGRADE_CAP, save.stones, effMode, (l) => getPetUpgradeCost(id, l));
       const canPay = unlocked && plan.canAfford && plan.count > 0;
       const petLabel = !unlocked
         ? getPetUnlockText(id)
@@ -1350,7 +1392,7 @@ export class AppView {
       const rootsHtml = ELEMENT_ROOT_ORDER.map((id) => {
         const meta = ELEMENT_ROOTS[id];
         const lv = save.roots[id] ?? 0;
-        const plan = calcBulkUpgrade(lv, 9999, save.stones, this.bulkMode, getRootUpgradeCost);
+        const plan = calcBulkUpgrade(lv, INFINITE_UPGRADE_CAP, save.stones, this.bulkMode, getRootUpgradeCost);
         const maxed = plan.count <= 0;
         const label = maxed
           ? '满级'
@@ -1449,7 +1491,7 @@ export class AppView {
     const enhanceRows = SLOT_ORDER.map((slot) => {
       const meta = SLOTS[slot];
       const lv = save.slotEnhance[slot] ?? 0;
-      const plan = calcBulkUpgrade(lv, 9999, save.stones, this.bulkMode, getSlotEnhanceCost);
+      const plan = calcBulkUpgrade(lv, INFINITE_UPGRADE_CAP, save.stones, this.bulkMode, getSlotEnhanceCost);
       const maxed = plan.count <= 0;
       const label = maxed
         ? '满级'
@@ -1475,6 +1517,7 @@ export class AppView {
       ['护体防御', formatNum(stats.def)],
       ['攻击速度', `${stats.atkSpeed.toFixed(2)}/s`],
       ['最终伤害', `+${Math.round((stats.finalDmgMult - 1) * 100)}%`],
+      ['斩神真伤', stats.pctHpDmg > 0 ? `${(stats.pctHpDmg * 100).toFixed(1)}%最大血` : '0%'],
       ['会心率', formatPct(stats.critChance)],
       ['会心伤害', `${Math.round(stats.critMult * 100)}%`],
       ['破甲穿透', formatPct(stats.penetration)],
@@ -1491,6 +1534,17 @@ export class AppView {
       ['斩妖/最高层', `${formatNum(save.totalKills)} · ${save.maxFloor}层`],
     ];
 
+    const activeSetMultText =
+      stats.setDmgMult > 1.001
+        ? `攻×${stats.setDmgMult.toFixed(2)}`
+        : stats.setSkillMult > 1.001
+          ? `技×${stats.setSkillMult.toFixed(2)}`
+          : stats.setHpMult > 1.001
+            ? `血×${stats.setHpMult.toFixed(2)}`
+            : stats.setPetMult > 1.001
+              ? `兽×${stats.setPetMult.toFixed(2)}`
+              : '×1.00';
+
     const multPairs: Array<[string, string]> = [
       ['大境乘区', `×${stats.realmBreakMult.toFixed(2)}`],
       ['灵根共鸣', `×${stats.rootMult.toFixed(2)}`],
@@ -1498,6 +1552,7 @@ export class AppView {
       ['灵兽共鸣', `×${stats.petAuraMult.toFixed(2)}`],
       ['万妖图鉴', `×${stats.bestiaryDmgMult.toFixed(2)}`],
       ['道果星图', `×${stats.talentDmgMult.toFixed(2)}`],
+      ['套装独立', activeSetMultText],
       ['溢出转化', `×${stats.overflowDmgMult.toFixed(2)}`],
       ['轮回飞升', `×${stats.ascensionMult.toFixed(2)}`],
     ];
@@ -1697,7 +1752,7 @@ export class AppView {
           <div class="modal-card">
             <div class="modal-head-row">
               <h2 class="serif">设置</h2>
-              <span class="version-tag mono">V0.3.1</span>
+              <span class="version-tag mono">V0.4.0</span>
             </div>
 
             <div class="setting-row">
@@ -1784,7 +1839,7 @@ export class AppView {
 
   private openSalvagePopover(triggerBtn: HTMLElement): void {
     const rect = triggerBtn.getBoundingClientRect();
-    const estH = 455;
+    const estH = 520;
     const top =
       rect.bottom + 6 + estH > window.innerHeight
         ? Math.max(10, window.innerHeight - estH - 10)
@@ -1887,6 +1942,13 @@ export class AppView {
               <small>战力高于当前同槽位穿戴的始终保留</small>
             </div>
             <span class="sal-cond-pill">${cfg.keepHigherPower ? '✓ 保留' : '不保留'}</span>
+          </button>
+          <button class="sal-cond-row ${cfg.salvageReplacedOnEquip !== false ? 'on' : ''}" type="button" data-pop-act="toggle-salvage-replaced">
+            <div class="sal-cond-copy">
+              <strong>换装自动炼化旧装</strong>
+              <small>点「一键换装」时，被换下的未上锁旧装备直接炼化为灵石</small>
+            </div>
+            <span class="sal-cond-pill">${cfg.salvageReplacedOnEquip !== false ? '✓ 开启' : '关闭'}</span>
           </button>
         </div>
 

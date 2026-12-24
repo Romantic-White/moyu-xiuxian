@@ -23,7 +23,7 @@ const STORAGE_KEY = 'moyu_xiuxian_save_v1';
 export function createInitialSave(): SaveData {
   const now = Date.now();
   return {
-    version: 4,
+    version: 5,
     daoName: '摸鱼散修',
     playerLevel: 1,
     tribulationStage: 0,
@@ -38,7 +38,8 @@ export function createInitialSave(): SaveData {
     wave: 1,
     autoAdvance: true,
     autoBreakthrough: false,
-    trialAutoRepeat: true,
+    trialAutoRepeat: false,
+    trialMode: 'auto_next',
     autoSalvageRarity: -1,
     autoSalvage: {
       enabled: false,
@@ -46,6 +47,7 @@ export function createInitialSave(): SaveData {
       salvageLowerPower: false,
       keepSets: true,
       keepHigherPower: true,
+      salvageReplacedOnEquip: true,
     },
     equipped: {
       weapon: createStarterWeapon(),
@@ -151,6 +153,7 @@ function sanitizeSave(raw: unknown): SaveData {
   const rawVersion = Number(obj.version) || 1;
   const isLegacyV1 = rawVersion === 1;
   const needsSlotStarMigration = rawVersion < 4;
+  const needsV5TalentComp = rawVersion < 5;
 
   const rawBag = Array.isArray(obj.bag) ? (obj.bag as SaveData['bag']) : [];
   const migratedBag = rawBag.slice(0, MAX_BAG_CAPACITY).map((it) => ({
@@ -180,13 +183,29 @@ function sanitizeSave(raw: unknown): SaveData {
   // 与每 100 级一次阶段渡劫对齐（0~99 => 0, 100~199 => 1, ..., 2700+ => 27）
   const tribulationStage = Math.min(27, Math.floor(playerLevel / 100));
   const ascensionCount = Math.max(0, Math.floor(Number(obj.ascensionCount) || 0));
-  const ascensionPoints = Math.max(0, Math.floor(Number(obj.ascensionPoints) || 0));
+  let ascensionPoints = Math.max(0, Math.floor(Number(obj.ascensionPoints) || 0));
   const ascensionBestFloor = Math.max(0, Math.floor(Number(obj.ascensionBestFloor) || 0));
   const towerCleared = Math.max(0, Math.floor(Number(obj.towerCleared) || 0));
   const herbCleared = Math.max(0, Math.floor(Number(obj.herbCleared) || 0));
   const swordCleared = Math.max(0, Math.floor(Number(obj.swordCleared) || 0));
   const huntCleared = Math.max(0, Math.floor(Number(obj.huntCleared) || 0));
+  const rawMaxFloor = Math.max(1, Math.floor(Number(obj.maxFloor) || Number(obj.floor) || 1));
   let migrationTalentBonus = Math.max(0, Math.floor(Number(obj.migrationTalentBonus) || 0));
+
+  // v4→v5 旧档一次性星图道果补偿：按历史最高层数与历练进度补发等值飞升道果，解决旧档切入“仅兵解获取”后星图点数归零的问题
+  if (
+    needsV5TalentComp &&
+    (rawMaxFloor >= 30 ||
+      playerLevel >= 50 ||
+      towerCleared + herbCleared + swordCleared + huntCleared > 0)
+  ) {
+    const legacyFloorPts = Math.floor(Math.pow(Math.max(1, rawMaxFloor) / 14, 0.88) * 6.5) + 10;
+    const legacyTrialPts = (towerCleared + herbCleared + swordCleared + huntCleared) * 2;
+    const targetLegacyPts = legacyFloorPts + legacyTrialPts;
+    if (ascensionPoints < targetLegacyPts) {
+      ascensionPoints = targetLegacyPts;
+    }
+  }
 
   const mergedPets: SaveData['pets'] = {
     ...fresh.pets,
@@ -335,6 +354,10 @@ function sanitizeSave(raw: unknown): SaveData {
       keepSets: rawSalCfg.keepSets !== undefined ? Boolean(rawSalCfg.keepSets) : true,
       keepHigherPower:
         rawSalCfg.keepHigherPower !== undefined ? Boolean(rawSalCfg.keepHigherPower) : true,
+      salvageReplacedOnEquip:
+        rawSalCfg.salvageReplacedOnEquip !== undefined
+          ? Boolean(rawSalCfg.salvageReplacedOnEquip)
+          : true,
     };
   } else if (Number.isFinite(rawLegacySal) && rawLegacySal >= 0) {
     autoSalvage = {
@@ -343,19 +366,27 @@ function sanitizeSave(raw: unknown): SaveData {
       salvageLowerPower: false,
       keepSets: true,
       keepHigherPower: true,
+      salvageReplacedOnEquip: true,
     };
   } else {
     autoSalvage = { ...fresh.autoSalvage };
   }
 
+  const rawTrialMode = obj.trialMode;
+  const trialMode: SaveData['trialMode'] =
+    rawTrialMode === 'single' || rawTrialMode === 'auto_next' || rawTrialMode === 'auto_repeat'
+      ? rawTrialMode
+      : 'auto_next';
+
   const merged: SaveData = {
     ...fresh,
     ...(obj as Partial<SaveData>),
-    version: 4,
+    version: 5,
     playerLevel,
     tribulationStage,
     bagCapacity: computedCap,
-    trialAutoRepeat: obj.trialAutoRepeat !== undefined ? Boolean(obj.trialAutoRepeat) : true,
+    trialAutoRepeat: trialMode === 'auto_repeat',
+    trialMode,
     autoSalvage,
     autoSalvageRarity: autoSalvage.enabled ? autoSalvage.maxRarity : -1,
     equipped: {
@@ -428,7 +459,7 @@ export function loadSave(): SaveData {
     if (!raw) return createInitialSave();
     const parsed = JSON.parse(raw);
     const sanitized = sanitizeSave(parsed);
-    if (parsed && typeof parsed === 'object' && (Number((parsed as Record<string, unknown>).version) || 1) < 4) {
+    if (parsed && typeof parsed === 'object' && (Number((parsed as Record<string, unknown>).version) || 1) < 5) {
       writeSave(sanitized);
     }
     return sanitized;
@@ -461,13 +492,14 @@ export function exportSaveCode(save: SaveData): string {
   for (let i = 0; i < bytes.length; i += 1) {
     binary += String.fromCharCode(bytes[i]);
   }
-  return `MOYU4:${btoa(binary)}`;
+  return `MOYU5:${btoa(binary)}`;
 }
 
 export function importSaveCode(code: string): SaveData | null {
   try {
     const trimmed = code.trim();
     const payload =
+      trimmed.startsWith('MOYU5:') ||
       trimmed.startsWith('MOYU4:') ||
       trimmed.startsWith('MOYU3:') ||
       trimmed.startsWith('MOYU2:') ||
@@ -484,7 +516,11 @@ export function importSaveCode(code: string): SaveData | null {
     if (
       !parsed ||
       typeof parsed !== 'object' ||
-      (parsed.version !== 1 && parsed.version !== 2 && parsed.version !== 3 && parsed.version !== 4)
+      (parsed.version !== 1 &&
+        parsed.version !== 2 &&
+        parsed.version !== 3 &&
+        parsed.version !== 4 &&
+        parsed.version !== 5)
     ) {
       return null;
     }

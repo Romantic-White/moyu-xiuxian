@@ -67,8 +67,10 @@ export function computePlayerStats(
   const stage = Math.max(0, save.tribulationStage);
   const majorRealmCount = Math.floor(stage / 3);
 
-  // 独立乘区 1：大境界与渡劫质变乘区（每小阶 ×1.16，每大境额外 ×1.30，稳健跃迁不崩盘）
-  const realmBreakMult = Math.pow(1.16, stage) * Math.pow(1.3, majorRealmCount);
+  // 独立乘区 1：大境界与渡劫质变乘区（每小阶 ×1.16，每大境额外 ×1.30；鸿蒙境每 500 级额外 ×1.35 鸿蒙跃迁）
+  const hongmengTier = Math.max(0, Math.floor((lv - 2700) / 500));
+  const realmBreakMult =
+    Math.pow(1.16, stage) * Math.pow(1.3, majorRealmCount) * Math.pow(1.35, hongmengTier);
 
   const base: Record<StatKey, number> = {
     maxHp: Math.round(145 * scale),
@@ -157,10 +159,12 @@ export function computePlayerStats(
     });
   }
 
-  // 3. 五行灵根 + 收敛灵根共鸣乘区
+  // 3. 五行灵根 + 收敛灵根共鸣乘区（每 50 重里程碑额外 ×1.12，匹配无限成长）
   const roots = save.roots;
   const totalRootLv = ELEMENT_ROOT_ORDER.reduce((acc, id) => acc + (roots[id] ?? 0), 0);
-  const rootMult = 1 + Math.pow(totalRootLv, 0.78) * 0.08 + Math.floor(totalRootLv / 10) * 0.06;
+  const rootMult =
+    (1 + Math.pow(totalRootLv, 0.78) * 0.08 + Math.floor(totalRootLv / 10) * 0.06) *
+    Math.pow(1.12, Math.floor(totalRootLv / 50));
   pct.atk += (roots.metal ?? 0) * 0.04;
   flat.penetration += (roots.metal ?? 0) * 0.014;
   flat.comboChance += (roots.metal ?? 0) * 0.01;
@@ -204,7 +208,9 @@ export function computePlayerStats(
     nNiepan +
     nTaixuPill +
     nHongmengPill;
-  const pillMult = 1 + Math.pow(totalPills, 0.76) * 0.09 + nHongmengPill * 0.03;
+  const pillMult =
+    (1 + Math.pow(totalPills, 0.76) * 0.09 + nHongmengPill * 0.03) *
+    Math.pow(1.1, Math.floor(totalPills / 40));
 
   flat.maxHp += nPeiyuan * 60;
   pct.maxHp += nPeiyuan * 0.02;
@@ -264,7 +270,8 @@ export function computePlayerStats(
     (pets.roc ?? 0) +
     (pets.ice_phoenix ?? 0) +
     (pets.chaos_beast ?? 0);
-  const petAuraMult = 1 + Math.pow(totalPetLv, 0.75) * 0.07;
+  const petAuraMult =
+    (1 + Math.pow(totalPetLv, 0.75) * 0.07) * Math.pow(1.1, Math.floor(totalPetLv / 50));
 
   const petWeight = (id: PetId): number => {
     const plv = pets[id] ?? 0;
@@ -381,10 +388,43 @@ export function computePlayerStats(
   const passDaoLv = save.skills.tower_pass_dao ?? 0;
   const daoPassiveMult = 1 + Math.pow(passDaoLv * 0.035 + passDevourLv * 0.025, 0.85);
 
-  // 7. 妖兽图鉴独立乘区 & 道果星图独立乘区 & 轮回飞升独立乘区
+  // 7. 妖兽图鉴独立乘区 & 道果星图独立乘区 & 指数轮回飞升乘区（1.45^N）
   const bestiary = computeBestiarySummary(save);
   const talent = computeTalentBonuses(save);
-  const ascensionMult = 1 + Math.max(0, save.ascensionCount ?? 0) * 0.35;
+  const ascensionMult = Math.pow(1.45, Math.max(0, save.ascensionCount ?? 0));
+
+  // 7.5 四件套独立乘区与百分比/机制联动（受星图套装共鸣增幅放大，后期永不过时）
+  const setBonusScale = 1 + talent.setEffectMult;
+  let setDmgMult = 1;
+  let setHpMult = 1;
+  let setSkillMult = 1;
+  let setPetMult = 1;
+  let setResMult = 1;
+  let setPctHpDmg = 0;
+  let setCdRefundBonus = 0;
+  let setReflectPct = 0;
+  let setShieldOnHitPct = 0;
+  if (setCounts.qinglian >= 4) {
+    setDmgMult *= 1 + 0.55 * setBonusScale;
+    setPctHpDmg += 0.018 * setBonusScale;
+  }
+  if (setCounts.jiuxiao >= 4) {
+    setSkillMult *= 1 + 0.65 * setBonusScale;
+    setCdRefundBonus += 0.15;
+    setPctHpDmg += 0.022 * setBonusScale;
+  }
+  if (setCounts.xuanwu >= 4) {
+    setHpMult *= 1 + 0.6 * setBonusScale;
+    setReflectPct += 0.04 * setBonusScale;
+    setShieldOnHitPct += 0.25;
+  }
+  if (setCounts.taixu >= 4) {
+    setPetMult *= 1 + 0.7 * setBonusScale;
+    setResMult *= 1 + 0.45 * setBonusScale;
+    setPctHpDmg += 0.016 * setBonusScale;
+  }
+  const pctHpDmg = Math.min(0.18, talent.pctHpDmg + setPctHpDmg);
+  const skillCdRefundChance = Math.min(0.75, talent.skillCdRefundChance + setCdRefundBonus);
 
   flat.critChance += talent.critChance;
   flat.critMult += talent.critMult;
@@ -441,6 +481,7 @@ export function computePlayerStats(
     bestiary.hpMult *
     talent.hpMult *
     ascensionMult *
+    setHpMult *
     huntApexMult *
     overflowHpMult;
 
@@ -450,6 +491,7 @@ export function computePlayerStats(
     bestiary.dmgMult *
     talent.dmgMult *
     ascensionMult *
+    setDmgMult *
     huntApexMult *
     overflowDmgMult;
 
@@ -466,23 +508,27 @@ export function computePlayerStats(
   const atk = Math.max(5, Math.round((rawAtk + hpBonusAtk) * finalDmgMult));
   const def = Math.max(
     0,
-    Math.round((base.def + flat.def) * (1 + softCapPct(pct.def)) * realmBreakMult * cultivationMult)
+    Math.round((base.def + flat.def) * (1 + softCapPct(pct.def)) * realmBreakMult * cultivationMult * setHpMult)
   );
 
   const critMult = clamp(base.critMult + flat.critMult + overflowCritBonus, 1.5, 8.0);
   const atkSpeed = clamp((base.atkSpeed + flat.atkSpeed) * (1 + Math.min(2.2, pct.atkSpeed)), 0.6, 4.2);
 
-  const resMult = Math.pow(bestiary.resMult * talent.resMult * ascensionMult * daoPassiveMult, 0.75);
+  const resMult =
+    Math.pow(bestiary.resMult * talent.resMult * ascensionMult * daoPassiveMult, 0.72) * setResMult;
   const qiGainMult = Math.max(1, (1 + softCapPct(base.qiGainPct + flat.qiGainPct)) * resMult);
   const stoneGainMult = Math.max(1, (1 + softCapPct(base.stoneGainPct + flat.stoneGainPct)) * resMult);
   const dropLuck = clamp(base.dropLuck + flat.dropLuck, 0, 5.0);
   const skillPowerMult = Math.max(
     1,
-    (1 + softCapPct(base.skillPowerPct + flat.skillPowerPct)) * talent.skillMult * overflowSkillMult
+    (1 + softCapPct(base.skillPowerPct + flat.skillPowerPct)) *
+      talent.skillMult *
+      setSkillMult *
+      overflowSkillMult
   );
   const petPowerMult = Math.max(
     1,
-    (1 + softCapPct(base.petPowerPct + flat.petPowerPct)) * talent.petMult
+    (1 + softCapPct(base.petPowerPct + flat.petPowerPct)) * talent.petMult * setPetMult
   );
 
   const maxEquippedSkills = getMaxEquippedSkills(talent.maxSkillsBonus);
@@ -491,13 +537,15 @@ export function computePlayerStats(
   const avgCritFactor = 1 + critChance * (critMult - 1);
   const comboFactor = 1 + comboChance * 0.75 + talent.extraSlashChance * 0.65;
   const penFactor = 1 + penetration * 0.55;
+  const pctHpFactor = 1 + pctHpDmg * 4.5;
   const effectiveDps =
     atk *
     atkSpeed *
     avgCritFactor *
     comboFactor *
     penFactor *
-    (1 + (skillPowerMult - 1) * 0.45 + cdReduce * 0.4 + talent.skillCdRefundChance * 0.25);
+    pctHpFactor *
+    (1 + (skillPowerMult - 1) * 0.45 + cdReduce * 0.4 + skillCdRefundChance * 0.25);
 
   const defK = 100 * scale;
   const survivability =
@@ -540,8 +588,17 @@ export function computePlayerStats(
     maxEquippedSkills,
     maxActivePets,
     extraSlashChance: talent.extraSlashChance,
-    skillCdRefundChance: talent.skillCdRefundChance,
+    skillCdRefundChance,
     petSpeedBoost: talent.petSpeedBoost,
+    pctHpDmg,
+    setDmgMult,
+    setHpMult,
+    setSkillMult,
+    setPetMult,
+    setResMult,
+    setBonusScale,
+    setReflectPct,
+    setShieldOnHitPct,
     offlineMult: talent.offlineMult,
     extraOfflineHours: talent.extraOfflineHours,
   };

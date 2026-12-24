@@ -136,7 +136,7 @@ export function spawnTowerWave(stage: number): EnemyState[] {
   const realmTierBump = 1 + Math.floor((floor - 1) / 10) * 0.14;
   const rewardScale = Math.pow(Math.max(1, cfg.recommendedFloor), 1.4) * (1 + cfg.recommendedFloor * 0.012);
   const theme = getSecretRealmByIndex(cfg.realmIndex);
-  const maxHp = Math.round(2800 * scale * powerMult * realmTierBump * endlessHpMult);
+  const maxHp = Math.min(1e300, Math.round(2800 * scale * powerMult * realmTierBump * endlessHpMult));
 
   const boss: EnemyState = {
     id: enemyUid++,
@@ -150,8 +150,8 @@ export function spawnTowerWave(stage: number): EnemyState[] {
     level: cfg.recommendedFloor + 5,
     maxHp,
     hp: maxHp,
-    atk: Math.round(36 * scale * atkMult * realmTierBump * endlessAtkMult),
-    def: Math.round(58 * scale * defTier * realmTierBump * endlessDefMult),
+    atk: Math.min(1e300, Math.round(36 * scale * atkMult * realmTierBump * endlessAtkMult)),
+    def: Math.min(1e300, Math.round(58 * scale * defTier * realmTierBump * endlessDefMult)),
     atkInterval: 1.6,
     atkTimer: 1.05,
     qiReward: Math.round(65 * rewardScale),
@@ -350,6 +350,7 @@ export interface TickCallbacks {
   onVisual: (event: VisualEvent) => void;
   onLog: (text: string, tone: 'normal' | 'crit' | 'loot' | 'realm' | 'boss' | 'system') => void;
   onItemDrop: (item: EquipmentItem, salvaged: boolean, stones: number) => void;
+  onStatsDirty?: () => void;
 }
 
 /**
@@ -467,6 +468,7 @@ function handleSingleEnemyKill(
         type: 'breakthrough',
         label: `镇妖第${enemy.towerStage}重首通`,
       });
+      cb.onStatsDirty?.();
       const unlockTip = cfg.unlockRewardText ? ` · 解锁【${cfg.unlockRewardText}】` : '';
       cb.onLog(
         `首通【${cfg.title} · ${enemy.name}】！获保底${RARITIES[cfg.minDropRarity].name}法宝${unlockTip}`,
@@ -612,6 +614,19 @@ function handleWaveCleared(
   if (runtime.activeChallenge) {
     const ch = runtime.activeChallenge;
     if (ch.mode === 'tower') {
+      if (ch.autoNext) {
+        ch.stage += 1;
+        ch.wave = 1;
+        ch.respawnTimer = 2.0;
+        runtime.activeTowerStage = ch.stage;
+        runtime.enemies = [];
+        runtime.playerHp = stats.maxHp;
+        runtime.playerShield = 0;
+        runtime.bossTimer = TOWER_TIME_LIMIT;
+        const nextCfg = getTowerStageConfig(ch.stage);
+        cb.onLog(`连推镇妖塔：2s 后自动迎战【${nextCfg.title} · ${nextCfg.name}】`, 'realm');
+        return;
+      }
       if (ch.autoRepeat) {
         const cfg = getTowerStageConfig(ch.stage);
         ch.repeatCount = (ch.repeatCount ?? 0) + 1;
@@ -674,6 +689,18 @@ function handleWaveCleared(
       } else {
         cb.onLog(`扫荡【${cfg.title}】成功！获 +${formatNum(herbGain)}灵草`, 'loot');
       }
+      if (ch.autoNext && ch.stage < HERB_TRIALS.length) {
+        ch.stage += 1;
+        ch.wave = 1;
+        ch.respawnTimer = 2.0;
+        runtime.enemies = [];
+        runtime.playerHp = stats.maxHp;
+        runtime.playerShield = 0;
+        runtime.bossTimer = 75;
+        const nextCfg = HERB_TRIALS[ch.stage - 1];
+        cb.onLog(`连推灵药秘境：2s 后自动进入【${nextCfg.title}】`, 'realm');
+        return;
+      }
       runtime.activeChallenge = null;
       runtime.playerHp = stats.maxHp;
       runtime.enemies = spawnWave(save.floor, false);
@@ -698,6 +725,7 @@ function handleWaveCleared(
           type: 'breakthrough',
           label: `斩破【${cfg.name}】`,
         });
+        cb.onStatsDirty?.();
         cb.onLog(
           `首通【${cfg.title}】！领悟【${cfg.unlockRewardText}】`,
           'realm'
@@ -714,6 +742,18 @@ function handleWaveCleared(
         return;
       } else {
         cb.onLog(`再破【${cfg.name}】！剑意精进`, 'boss');
+      }
+      if (ch.autoNext && ch.stage < SWORD_TRIALS.length) {
+        ch.stage += 1;
+        ch.wave = 1;
+        ch.respawnTimer = 2.0;
+        runtime.enemies = [];
+        runtime.playerHp = stats.maxHp;
+        runtime.playerShield = 0;
+        const nextCfg = SWORD_TRIALS[ch.stage - 1];
+        runtime.bossTimer = nextCfg.timeLimitSec;
+        cb.onLog(`连推古剑试炼：2s 后自动迎战【${nextCfg.title} · ${nextCfg.name}】`, 'realm');
+        return;
       }
       runtime.activeChallenge = null;
       runtime.playerHp = stats.maxHp;
@@ -747,6 +787,7 @@ function handleWaveCleared(
           type: 'breakthrough',
           label: `猎场第${ch.stage}阶首通`,
         });
+        cb.onStatsDirty?.();
         cb.onLog(
           `首通【${cfg.title} · ${cfg.name}】！获保底${RARITIES[cfg.minDropRarity].name}法宝 · 解锁【${cfg.unlockRewardText}】`,
           'realm'
@@ -766,6 +807,18 @@ function handleWaveCleared(
         return;
       } else {
         cb.onLog(`再斩【${cfg.name}】！获保底${RARITIES[cfg.minDropRarity].name}法宝`, 'boss');
+      }
+      if (ch.autoNext && ch.stage < HUNT_TRIALS.length) {
+        ch.stage += 1;
+        ch.wave = 1;
+        ch.respawnTimer = 2.0;
+        runtime.enemies = [];
+        runtime.playerHp = stats.maxHp;
+        runtime.playerShield = 0;
+        runtime.bossTimer = 60;
+        const nextCfg = HUNT_TRIALS[ch.stage - 1];
+        cb.onLog(`连推洪荒猎场：2s 后自动迎战【${nextCfg.title} · ${nextCfg.name}】`, 'realm');
+        return;
       }
       runtime.activeChallenge = null;
       runtime.playerHp = stats.maxHp;
@@ -833,18 +886,30 @@ function hitEnemy(
   cb: TickCallbacks
 ): void {
   if (target.hp <= 0) return;
-  target.hp = Math.max(0, target.hp - damage);
-  runtime.dpsWindowDamage += damage;
+  // 斩神百分比真伤（套装 4 件与星图基石联动，对抗无限高层血牛永不过时）
+  let finalDamage = damage;
+  if (stats.pctHpDmg > 0) {
+    const bossFactor = target.isBoss ? 0.28 : 0.75;
+    const pctBonus = Math.min(
+      Math.round(stats.atk * 22),
+      Math.round(target.maxHp * stats.pctHpDmg * bossFactor)
+    );
+    if (pctBonus > 0) {
+      finalDamage += pctBonus;
+    }
+  }
+  target.hp = Math.max(0, target.hp - finalDamage);
+  runtime.dpsWindowDamage += finalDamage;
 
   if (stats.lifesteal > 0) {
-    const heal = Math.max(1, Math.round(damage * stats.lifesteal));
+    const heal = Math.max(1, Math.round(finalDamage * stats.lifesteal));
     runtime.playerHp = Math.min(stats.maxHp, runtime.playerHp + heal);
   }
 
   cb.onVisual({
     type: visualType,
     targetSlot: target.slotIndex,
-    value: damage,
+    value: finalDamage,
     isCrit,
     label,
     color,
@@ -1555,6 +1620,12 @@ export function stepCombat(
         enemyArmorKMult
       );
       let remaining = Math.max(1, Math.round(hit.damage * (1 - stats.dmgReduce)));
+      // 玄武镇岳 4 件：将本次受击部分伤害转化为护盾（先由既有护盾与气血承伤，转化护盾留作后续抵挡）
+      let shieldGainAfterHit = 0;
+      if (stats.setShieldOnHitPct > 0) {
+        shieldGainAfterHit = Math.round(remaining * stats.setShieldOnHitPct);
+        remaining = Math.max(1, remaining - shieldGainAfterHit);
+      }
       if (runtime.playerShield > 0) {
         const absorbed = Math.min(runtime.playerShield, remaining);
         runtime.playerShield -= absorbed;
@@ -1563,6 +1634,12 @@ export function stepCombat(
       if (remaining > 0) {
         runtime.playerHp = Math.max(0, runtime.playerHp - remaining);
       }
+      if (shieldGainAfterHit > 0 && runtime.playerHp > 0) {
+        runtime.playerShield = Math.min(
+          Math.round(stats.maxHp * 1.5),
+          runtime.playerShield + shieldGainAfterHit
+        );
+      }
       cb.onVisual({
         type: 'enemy_hit',
         targetSlot: enemy.slotIndex,
@@ -1570,6 +1647,25 @@ export function stepCombat(
         isCrit: hit.isCrit || isHeavyBossBlow,
         label: isHeavyBossBlow ? `重击 -${formatNum(remaining)}` : undefined,
       });
+
+      if (stats.setReflectPct > 0 && runtime.playerHp > 0 && enemy.hp > 0) {
+        const refDmg = Math.min(
+          Math.round(stats.atk * 18),
+          Math.max(1, Math.round(stats.maxHp * stats.setReflectPct))
+        );
+        enemy.hp = Math.max(0, enemy.hp - refDmg);
+        runtime.dpsWindowDamage += refDmg;
+        cb.onVisual({
+          type: 'player_slash',
+          targetSlot: enemy.slotIndex,
+          value: refDmg,
+          label: `反震 ${formatNum(refDmg)}`,
+          color: '#b684e8',
+        });
+        if (enemy.hp <= 0) {
+          handleSingleEnemyKill(enemy, save, runtime, stats, cb);
+        }
+      }
 
       if (runtime.playerHp <= 0) {
         if (runtime.activeChallenge || runtime.activeTowerStage !== null) {

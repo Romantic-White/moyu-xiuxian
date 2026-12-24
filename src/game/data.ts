@@ -57,33 +57,33 @@ export function enemyPowerMult(floor: number): number {
   const pos20 = f % 20;
 
   // 20 层阶梯段内严格单调平滑曲线（幅值始终小于下一级阶梯倍率，杜绝跨层数值倒挂）
-  const intraMax = s20 < 5 ? 0.22 : s20 < 15 ? 0.16 : s20 < 40 ? 0.11 : 0.07;
+  const intraMax = s20 < 5 ? 0.22 : s20 < 15 ? 0.16 : s20 < 40 ? 0.12 : 0.08;
   const intra = 1 + intraMax * (pos20 / 19);
 
   // 早期平滑抬底（1 层保持轻快开局，10~49 层逐步抬升并自然衔接 50 层首道硬阈值）
-  const earlyRamp = 1 + Math.min(f, 49) * 0.56;
+  const earlyRamp = 1 + Math.min(f, 49) * 0.52;
 
   // 每 20 层中阶垂直阶梯（21, 41, 61 ...）
   const step20 =
-    Math.pow(1.52, Math.min(s20, 5)) *
-    Math.pow(1.32, Math.max(0, Math.min(s20 - 5, 10))) *
-    Math.pow(1.16, Math.max(0, Math.min(s20 - 15, 25))) *
-    Math.pow(1.09, Math.max(0, s20 - 40));
+    Math.pow(1.5, Math.min(s20, 5)) *
+    Math.pow(1.3, Math.max(0, Math.min(s20 - 5, 10))) *
+    Math.pow(1.18, Math.max(0, Math.min(s20 - 15, 25))) *
+    Math.pow(1.12, Math.max(0, s20 - 40));
 
   // 每 50 层硬阈值大瓶颈（51, 101, 151, 201 ...）
   const s50 = Math.floor(f / 50);
   const step50 =
-    Math.pow(2.95, Math.min(s50, 2)) *
+    Math.pow(2.85, Math.min(s50, 2)) *
     Math.pow(1.75, Math.max(0, Math.min(s50 - 2, 4))) *
-    Math.pow(1.36, Math.max(0, Math.min(s50 - 6, 8))) *
-    Math.pow(1.22, Math.max(0, s50 - 14));
+    Math.pow(1.42, Math.max(0, Math.min(s50 - 6, 8))) *
+    Math.pow(1.26, Math.max(0, s50 - 14));
 
   // 每 100 层大境天堑额外断层（101, 201, 301 ...）
   const c100 = Math.floor(f / 100);
   const cliff100 =
     Math.pow(1.55, Math.min(c100, 3)) *
-    Math.pow(1.24, Math.max(0, Math.min(c100 - 3, 7))) *
-    Math.pow(1.14, Math.max(0, c100 - 10));
+    Math.pow(1.28, Math.max(0, Math.min(c100 - 3, 7))) *
+    Math.pow(1.18, Math.max(0, c100 - 10));
 
   return earlyRamp * intra * step20 * step50 * cliff100;
 }
@@ -134,13 +134,14 @@ export function getBreakthroughConfig(playerLevel: number): BreakthroughConfig {
   return { isMajor: false, successRate: 0.7, failLossRatio: 0.3 };
 }
 
-/** 升级到下一道行等级（或冲破当前百级阶段瓶颈）所需的修为 */
+/** 升级到下一道行等级（或冲破当前百级阶段瓶颈）所需的修为；鸿蒙境起每 500 级温和指数抬升防等级爆冲 */
 export function getQiRequired(playerLevel: number, tribulationStage: number): number {
   const lv = Math.max(1, playerLevel);
   const atCap = isAtTribulationCap(lv, tribulationStage);
   const isMajorJump = atCap && lv % 300 === 299;
   const base = 55 * Math.pow(lv, 1.52) * (1 + lv * 0.012);
-  return Math.round(isMajorJump ? base * 3.0 : atCap ? base * 2.0 : base);
+  const hmMult = lv >= CLASSIC_REALM_LEVEL_CAP ? Math.pow(1.55, (lv - CLASSIC_REALM_LEVEL_CAP) / 500) : 1;
+  return Math.round((isMajorJump ? base * 3.0 : atCap ? base * 2.0 : base) * hmMult);
 }
 
 export const BASE_BAG_CAPACITY = 24;
@@ -338,15 +339,15 @@ export const GEAR_SETS: Record<GearSetId, GearSetMeta> = {
     name: '青莲剑宗',
     tag: '青莲',
     color: '#5ed6ac',
-    bonus2Text: '连击+10% 攻速+12%',
-    bonus4Text: '攻击+22% 会伤+40%',
+    bonus2Text: '连击+12% 攻速+15% 终伤+10%',
+    bonus4Text: '独立终伤×1.55 · 斩神真伤+1.8%目标气血',
     mods2: [
-      { stat: 'comboChance', kind: 'flat', value: 0.1 },
-      { stat: 'atkSpeed', kind: 'pct', value: 0.12 },
+      { stat: 'comboChance', kind: 'flat', value: 0.12 },
+      { stat: 'atkSpeed', kind: 'pct', value: 0.15 },
+      { stat: 'finalDmgPct', kind: 'flat', value: 0.1 },
     ],
     mods4: [
-      { stat: 'atk', kind: 'pct', value: 0.22 },
-      { stat: 'critMult', kind: 'flat', value: 0.4 },
+      { stat: 'critMult', kind: 'flat', value: 0.45 },
     ],
   },
   jiuxiao: {
@@ -354,15 +355,15 @@ export const GEAR_SETS: Record<GearSetId, GearSetMeta> = {
     name: '九霄雷殿',
     tag: '九霄',
     color: '#6bb8f0',
-    bonus2Text: '破甲+14% 神通+18%',
-    bonus4Text: '神通+35% 会心+10%',
+    bonus2Text: '破甲+16% 神通+25% 终伤+8%',
+    bonus4Text: '独立神通×1.65 · 返冷+15% · 斩神真伤+2.2%',
     mods2: [
-      { stat: 'penetration', kind: 'flat', value: 0.14 },
-      { stat: 'skillPowerPct', kind: 'flat', value: 0.18 },
+      { stat: 'penetration', kind: 'flat', value: 0.16 },
+      { stat: 'skillPowerPct', kind: 'flat', value: 0.25 },
+      { stat: 'finalDmgPct', kind: 'flat', value: 0.08 },
     ],
     mods4: [
-      { stat: 'skillPowerPct', kind: 'flat', value: 0.35 },
-      { stat: 'critChance', kind: 'flat', value: 0.1 },
+      { stat: 'critChance', kind: 'flat', value: 0.12 },
     ],
   },
   xuanwu: {
@@ -370,14 +371,14 @@ export const GEAR_SETS: Record<GearSetId, GearSetMeta> = {
     name: '玄武镇岳',
     tag: '玄武',
     color: '#b684e8',
-    bonus2Text: '减伤+10% 气血+18%',
-    bonus4Text: '闪避+10% 吸血+8%',
+    bonus2Text: '减伤+14% 闪避+12% 气血+25%',
+    bonus4Text: '独立气血护体×1.60 · 受击25%转盾 · 反震4%气血',
     mods2: [
-      { stat: 'dmgReduce', kind: 'flat', value: 0.1 },
-      { stat: 'maxHp', kind: 'pct', value: 0.18 },
+      { stat: 'dmgReduce', kind: 'flat', value: 0.14 },
+      { stat: 'dodgeChance', kind: 'flat', value: 0.12 },
+      { stat: 'maxHp', kind: 'pct', value: 0.25 },
     ],
     mods4: [
-      { stat: 'dodgeChance', kind: 'flat', value: 0.1 },
       { stat: 'lifesteal', kind: 'flat', value: 0.08 },
     ],
   },
@@ -386,15 +387,15 @@ export const GEAR_SETS: Record<GearSetId, GearSetMeta> = {
     name: '太虚丹阁',
     tag: '太虚',
     color: '#e5ae4d',
-    bonus2Text: '修为+24% 财运+20%',
-    bonus4Text: '气运+25% 灵兽+40%',
+    bonus2Text: '修为+30% 财运+25% 气运+25%',
+    bonus4Text: '独立灵兽×1.70 · 全收益×1.45 · 斩神真伤+1.6%',
     mods2: [
-      { stat: 'qiGainPct', kind: 'flat', value: 0.24 },
-      { stat: 'stoneGainPct', kind: 'flat', value: 0.2 },
+      { stat: 'qiGainPct', kind: 'flat', value: 0.3 },
+      { stat: 'stoneGainPct', kind: 'flat', value: 0.25 },
+      { stat: 'dropLuck', kind: 'flat', value: 0.25 },
     ],
     mods4: [
-      { stat: 'dropLuck', kind: 'flat', value: 0.25 },
-      { stat: 'petPowerPct', kind: 'flat', value: 0.4 },
+      { stat: 'dropLuck', kind: 'flat', value: 0.3 },
     ],
   },
 };
@@ -514,12 +515,15 @@ export function getMaxActivePets(talentBonus = 0): number {
   return Math.min(5, 1 + Math.max(0, talentBonus));
 }
 
-/** 中后期平滑费用增长曲线：保持升级决策节奏，防止灵石充裕后瞬间点满百级 */
+/** 无限养成统一安全大上限（彻底解除 200 / 999 / 9999 低级硬顶） */
+export const INFINITE_UPGRADE_CAP = 999999;
+
+/** 中后期温和指数费用曲线：前期平滑，过 pivot 后按 1.135^extra 稳健增长，与无限养成及指数层数对立统一 */
 function softExpScale(level: number, rate: number, pivot = 14): number {
   const lv = Math.max(0, level);
-  const effPivot = Math.min(18, pivot + 3);
-  if (lv <= effPivot) return Math.pow(rate, lv);
-  return Math.pow(rate, effPivot) * Math.pow(1 + (lv - effPivot) * 0.34, 2.75);
+  if (lv <= pivot) return Math.pow(rate, lv);
+  const extra = lv - pivot;
+  return Math.pow(rate, pivot) * Math.pow(1.135, extra) * (1 + extra * 0.08);
 }
 
 export const ACTIVE_SKILL_ORDER: ActiveSkillId[] = [
@@ -568,7 +572,7 @@ export const SKILLS: Record<SkillId, SkillDefinition> = {
     unlockLevel: 1,
     baseCost: 50,
     costGrowth: 1.62,
-    maxLevel: 200,
+    maxLevel: INFINITE_UPGRADE_CAP,
     description: (lv) => `主目标 ${Math.round(165 + lv * 18)}% 伤，溅射2体 55%，会心+12%`,
   },
   sky_thunder: {
@@ -580,7 +584,7 @@ export const SKILLS: Record<SkillId, SkillDefinition> = {
     unlockLevel: 4,
     baseCost: 110,
     costGrowth: 1.65,
-    maxLevel: 200,
+    maxLevel: INFINITE_UPGRADE_CAP,
     description: (lv) => `连锁3体 ${Math.round(180 + lv * 22)}% 伤，附5秒+30%易伤`,
   },
   lotus_guard: {
@@ -592,7 +596,7 @@ export const SKILLS: Record<SkillId, SkillDefinition> = {
     unlockLevel: 8,
     baseCost: 150,
     costGrowth: 1.64,
-    maxLevel: 200,
+    maxLevel: INFINITE_UPGRADE_CAP,
     description: (lv) => `回血 ${Math.round(15 + lv * 1.4)}% + 护盾 ${Math.round(18 + lv * 1.6)}%`,
   },
   flame_ring: {
@@ -604,7 +608,7 @@ export const SKILLS: Record<SkillId, SkillDefinition> = {
     unlockLevel: 12,
     baseCost: 220,
     costGrowth: 1.65,
-    maxLevel: 200,
+    maxLevel: INFINITE_UPGRADE_CAP,
     description: (lv) => `全场灼烧 ${Math.round(145 + lv * 18)}% 伤，短冷却群清`,
   },
   myriad_swords: {
@@ -616,7 +620,7 @@ export const SKILLS: Record<SkillId, SkillDefinition> = {
     unlockLevel: 18,
     baseCost: 300,
     costGrowth: 1.68,
-    maxLevel: 200,
+    maxLevel: INFINITE_UPGRADE_CAP,
     description: (lv) => `全场剑雨 ${Math.round(235 + lv * 28)}% 伤，会心+10%`,
   },
   blood_blade: {
@@ -628,7 +632,7 @@ export const SKILLS: Record<SkillId, SkillDefinition> = {
     unlockLevel: 24,
     baseCost: 380,
     costGrowth: 1.68,
-    maxLevel: 200,
+    maxLevel: INFINITE_UPGRADE_CAP,
     description: (lv) => `单体 ${Math.round(310 + lv * 36)}% 伤，45% 伤害化为气血`,
   },
   frost_bind: {
@@ -640,7 +644,7 @@ export const SKILLS: Record<SkillId, SkillDefinition> = {
     unlockLevel: 35,
     baseCost: 520,
     costGrowth: 1.7,
-    maxLevel: 200,
+    maxLevel: INFINITE_UPGRADE_CAP,
     description: (lv) => `全场 ${Math.round(170 + lv * 22)}% 伤，冰封延迟敌攻 1.8s`,
   },
   star_fall: {
@@ -652,7 +656,7 @@ export const SKILLS: Record<SkillId, SkillDefinition> = {
     unlockLevel: 50,
     baseCost: 850,
     costGrowth: 1.72,
-    maxLevel: 200,
+    maxLevel: INFINITE_UPGRADE_CAP,
     description: (lv) => `无视50%防御，全场星陨 ${Math.round(320 + lv * 38)}% 伤`,
   },
   void_cleave: {
@@ -665,7 +669,7 @@ export const SKILLS: Record<SkillId, SkillDefinition> = {
     unlockSwordStage: 1,
     baseCost: 960,
     costGrowth: 1.66,
-    maxLevel: 200,
+    maxLevel: INFINITE_UPGRADE_CAP,
     description: (lv) => `极速单体 ${Math.round(420 + lv * 42)}% 伤，无视35%防御，会心+18%`,
   },
   nether_flames: {
@@ -678,7 +682,7 @@ export const SKILLS: Record<SkillId, SkillDefinition> = {
     unlockSwordStage: 2,
     baseCost: 1450,
     costGrowth: 1.68,
-    maxLevel: 200,
+    maxLevel: INFINITE_UPGRADE_CAP,
     description: (lv) => `全场冥火 ${Math.round(260 + lv * 30)}% 伤，附6s易伤并吸血20%`,
   },
   dao_aegis: {
@@ -691,7 +695,7 @@ export const SKILLS: Record<SkillId, SkillDefinition> = {
     unlockSwordStage: 3,
     baseCost: 2100,
     costGrowth: 1.68,
-    maxLevel: 200,
+    maxLevel: INFINITE_UPGRADE_CAP,
     description: (lv) => `回血20%+护盾26%，反击全场 ${Math.round(220 + lv * 26)}% 伤`,
   },
   heaven_tribulation: {
@@ -704,7 +708,7 @@ export const SKILLS: Record<SkillId, SkillDefinition> = {
     unlockSwordStage: 4,
     baseCost: 2900,
     costGrowth: 1.7,
-    maxLevel: 200,
+    maxLevel: INFINITE_UPGRADE_CAP,
     description: (lv) => `全场天劫 ${Math.round(350 + lv * 40)}% 伤，无视60%防御并冰封1.2s`,
   },
   beast_roar: {
@@ -717,7 +721,7 @@ export const SKILLS: Record<SkillId, SkillDefinition> = {
     unlockSwordStage: 5,
     baseCost: 3900,
     costGrowth: 1.7,
-    maxLevel: 200,
+    maxLevel: INFINITE_UPGRADE_CAP,
     description: (lv) => `全场 ${Math.round(300 + lv * 35)}%×灵兽威力伤害，并立即重置灵兽攻冷`,
   },
   primordial_slash: {
@@ -730,7 +734,7 @@ export const SKILLS: Record<SkillId, SkillDefinition> = {
     unlockSwordStage: 6,
     baseCost: 5600,
     costGrowth: 1.72,
-    maxLevel: 200,
+    maxLevel: INFINITE_UPGRADE_CAP,
     description: (lv) => `全场开天 ${Math.round(520 + lv * 55)}% 伤，无视75%防御，会心+25%`,
   },
   spirit_focus: {
@@ -742,7 +746,7 @@ export const SKILLS: Record<SkillId, SkillDefinition> = {
     unlockLevel: 1,
     baseCost: 85,
     costGrowth: 1.68,
-    maxLevel: 200,
+    maxLevel: INFINITE_UPGRADE_CAP,
     description: (lv) => `修为+${lv * 8}% 财运+${lv * 7}% 气运+${lv * 5}%`,
   },
   iron_body: {
@@ -754,7 +758,7 @@ export const SKILLS: Record<SkillId, SkillDefinition> = {
     unlockLevel: 15,
     baseCost: 240,
     costGrowth: 1.68,
-    maxLevel: 200,
+    maxLevel: INFINITE_UPGRADE_CAP,
     description: (lv) => `气血+${lv * 6}% 护体+${lv * 6}% 减伤+${(lv * 0.8).toFixed(1)}%`,
   },
   tower_pass_fox: {
@@ -767,7 +771,7 @@ export const SKILLS: Record<SkillId, SkillDefinition> = {
     unlockTowerStage: 1,
     baseCost: 420,
     costGrowth: 1.66,
-    maxLevel: 200,
+    maxLevel: INFINITE_UPGRADE_CAP,
     description: (lv) => `闪避+${(lv * 1.2).toFixed(1)}% 攻速+${(lv * 2.5).toFixed(1)}% 气运+${lv * 3}%`,
   },
   tower_pass_flame: {
@@ -780,7 +784,7 @@ export const SKILLS: Record<SkillId, SkillDefinition> = {
     unlockTowerStage: 3,
     baseCost: 780,
     costGrowth: 1.68,
-    maxLevel: 200,
+    maxLevel: INFINITE_UPGRADE_CAP,
     description: (lv) => `攻击+${lv * 5}% 神通+${lv * 4}% 会伤+${lv * 5}%`,
   },
   tower_pass_sword: {
@@ -793,7 +797,7 @@ export const SKILLS: Record<SkillId, SkillDefinition> = {
     unlockTowerStage: 4,
     baseCost: 1100,
     costGrowth: 1.68,
-    maxLevel: 200,
+    maxLevel: INFINITE_UPGRADE_CAP,
     description: (lv) => `连击+${(lv * 1.2).toFixed(1)}% 破甲+${(lv * 1.6).toFixed(1)}% 会心+${(lv * 0.8).toFixed(1)}%`,
   },
   tower_pass_soul: {
@@ -806,7 +810,7 @@ export const SKILLS: Record<SkillId, SkillDefinition> = {
     unlockTowerStage: 6,
     baseCost: 1600,
     costGrowth: 1.7,
-    maxLevel: 200,
+    maxLevel: INFINITE_UPGRADE_CAP,
     description: (lv) => `吸血+${(lv * 0.7).toFixed(1)}% 气血+${lv * 6}% 减伤+${(lv * 0.8).toFixed(1)}%`,
   },
   tower_pass_thunder: {
@@ -819,7 +823,7 @@ export const SKILLS: Record<SkillId, SkillDefinition> = {
     unlockTowerStage: 8,
     baseCost: 2200,
     costGrowth: 1.7,
-    maxLevel: 200,
+    maxLevel: INFINITE_UPGRADE_CAP,
     description: (lv) => `冷却-${(lv * 0.9).toFixed(1)}% 神通+${lv * 5}% 破甲+${(lv * 1.4).toFixed(1)}%`,
   },
   tower_pass_star: {
@@ -832,7 +836,7 @@ export const SKILLS: Record<SkillId, SkillDefinition> = {
     unlockTowerStage: 10,
     baseCost: 3000,
     costGrowth: 1.72,
-    maxLevel: 200,
+    maxLevel: INFINITE_UPGRADE_CAP,
     description: (lv) => `灵兽+${lv * 7}% 修为+${lv * 6}% 财运+${lv * 6}%`,
   },
   tower_pass_dao: {
@@ -845,7 +849,7 @@ export const SKILLS: Record<SkillId, SkillDefinition> = {
     unlockTowerStage: 12,
     baseCost: 4500,
     costGrowth: 1.74,
-    maxLevel: 200,
+    maxLevel: INFINITE_UPGRADE_CAP,
     description: (lv) => `独立攻血+${lv * 3}% 全收益+${lv * 3}%`,
   },
   hunt_pass_slayer: {
@@ -858,7 +862,7 @@ export const SKILLS: Record<SkillId, SkillDefinition> = {
     unlockHuntStage: 1,
     baseCost: 920,
     costGrowth: 1.67,
-    maxLevel: 200,
+    maxLevel: INFINITE_UPGRADE_CAP,
     description: (lv) => `攻击+${lv * 6}% 会伤+${lv * 6}% 破甲+${(lv * 1.5).toFixed(1)}%`,
   },
   hunt_pass_devour: {
@@ -871,7 +875,7 @@ export const SKILLS: Record<SkillId, SkillDefinition> = {
     unlockHuntStage: 4,
     baseCost: 2600,
     costGrowth: 1.71,
-    maxLevel: 200,
+    maxLevel: INFINITE_UPGRADE_CAP,
     description: (lv) => `独立攻血+${(lv * 2).toFixed(0)}% 吸血+${(lv * 0.8).toFixed(1)}% 掉宝+${lv * 4}%`,
   },
 };
@@ -1188,7 +1192,7 @@ export const PILLS: Record<PillId, PillMeta> = {
     color: '#5ec28f',
     herbBaseCost: 18,
     stoneBaseCost: 220,
-    maxCount: 200,
+    maxCount: INFINITE_UPGRADE_CAP,
     effectText: (n) => `气血+${n * 60}(+${n * 2}%) · 护体+${n * 7}`,
   },
   juqi: {
@@ -1198,7 +1202,7 @@ export const PILLS: Record<PillId, PillMeta> = {
     color: '#e5ae4d',
     herbBaseCost: 22,
     stoneBaseCost: 280,
-    maxCount: 200,
+    maxCount: INFINITE_UPGRADE_CAP,
     effectText: (n) => `攻击+${n * 9}(+${n * 2}%) · 破甲+${(n * 1.0).toFixed(1)}%`,
   },
   xisui: {
@@ -1209,7 +1213,7 @@ export const PILLS: Record<PillId, PillMeta> = {
     unlockLevel: 30,
     herbBaseCost: 26,
     stoneBaseCost: 340,
-    maxCount: 200,
+    maxCount: INFINITE_UPGRADE_CAP,
     effectText: (n) => `会心+${(n * 0.8).toFixed(1)}% · 连击+${(n * 0.9).toFixed(1)}% · 闪避+${(n * 0.7).toFixed(1)}%`,
   },
   wudao: {
@@ -1220,7 +1224,7 @@ export const PILLS: Record<PillId, PillMeta> = {
     unlockLevel: 60,
     herbBaseCost: 28,
     stoneBaseCost: 360,
-    maxCount: 200,
+    maxCount: INFINITE_UPGRADE_CAP,
     effectText: (n) => `修为+${n * 4}% · 财运+${n * 4}% · 气运+${(n * 2.5).toFixed(1)}%`,
   },
   jiuzhuan: {
@@ -1231,7 +1235,7 @@ export const PILLS: Record<PillId, PillMeta> = {
     unlockHerbStage: 1,
     herbBaseCost: 34,
     stoneBaseCost: 480,
-    maxCount: 200,
+    maxCount: INFINITE_UPGRADE_CAP,
     effectText: (n) => `神通+${n * 5}% · 会伤+${n * 5}% · 破甲+${(n * 0.8).toFixed(1)}%`,
   },
   hunyuan: {
@@ -1242,7 +1246,7 @@ export const PILLS: Record<PillId, PillMeta> = {
     unlockHerbStage: 2,
     herbBaseCost: 38,
     stoneBaseCost: 540,
-    maxCount: 200,
+    maxCount: INFINITE_UPGRADE_CAP,
     effectText: (n) => `灵兽+${n * 6}% · 攻击+${n * 2}% · 气血+${n * 3}%`,
   },
   zixiao: {
@@ -1253,7 +1257,7 @@ export const PILLS: Record<PillId, PillMeta> = {
     unlockHerbStage: 3,
     herbBaseCost: 46,
     stoneBaseCost: 720,
-    maxCount: 200,
+    maxCount: INFINITE_UPGRADE_CAP,
     effectText: (n) => `冷却-${(n * 0.5).toFixed(1)}% · 会伤+${n * 6}% · 破甲+${(n * 1.0).toFixed(1)}%`,
   },
   niepan: {
@@ -1264,7 +1268,7 @@ export const PILLS: Record<PillId, PillMeta> = {
     unlockHerbStage: 4,
     herbBaseCost: 56,
     stoneBaseCost: 960,
-    maxCount: 200,
+    maxCount: INFINITE_UPGRADE_CAP,
     effectText: (n) => `吸血+${(n * 0.5).toFixed(1)}% · 减伤+${(n * 0.6).toFixed(1)}% · 气血+${n * 4}%`,
   },
   taixu_pill: {
@@ -1275,7 +1279,7 @@ export const PILLS: Record<PillId, PillMeta> = {
     unlockHerbStage: 5,
     herbBaseCost: 68,
     stoneBaseCost: 1300,
-    maxCount: 200,
+    maxCount: INFINITE_UPGRADE_CAP,
     effectText: (n) => `攻击+${n * 4}% · 连击+${(n * 0.8).toFixed(1)}% · 攻速+${(n * 1.5).toFixed(1)}%`,
   },
   hongmeng_pill: {
@@ -1286,7 +1290,7 @@ export const PILLS: Record<PillId, PillMeta> = {
     unlockHerbStage: 6,
     herbBaseCost: 85,
     stoneBaseCost: 1850,
-    maxCount: 200,
+    maxCount: INFINITE_UPGRADE_CAP,
     effectText: (n) => `独立攻血+${(n * 1.5).toFixed(1)}% · 气运+${n * 3}%`,
   },
 };
@@ -2598,22 +2602,24 @@ export function calcBulkUpgrade(
     const cap = Math.min(remaining, 500);
     for (let i = 0; i < cap; i += 1) {
       const c = costFn(currentLevel + i);
-      if (total + c > stones) break;
+      if (!Number.isFinite(c) || !Number.isFinite(total + c) || total + c > stones) break;
       total += c;
       count += 1;
     }
     if (count > 0) {
-      return { count, cost: total, canAfford: true };
+      return { count, cost: total, canAfford: Number.isFinite(total) && stones >= total };
     }
-    return { count: 1, cost: costFn(currentLevel), canAfford: false };
+    const one = costFn(currentLevel);
+    return { count: 1, cost: one, canAfford: false };
   }
 
   const target = Math.min(remaining, Number(mode));
   let total = 0;
   for (let i = 0; i < target; i += 1) {
     total += costFn(currentLevel + i);
+    if (!Number.isFinite(total)) break;
   }
-  return { count: target, cost: total, canAfford: stones >= total };
+  return { count: target, cost: total, canAfford: Number.isFinite(total) && stones >= total };
 }
 
 export interface BulkPillPlan {
@@ -2640,15 +2646,30 @@ export function calcBulkPill(
     let count = 0;
     let totalH = 0;
     let totalS = 0;
-    for (let i = 0; i < remaining; i += 1) {
+    const cap = Math.min(remaining, 500);
+    for (let i = 0; i < cap; i += 1) {
       const c = getPillCost(pillId, eaten + i);
-      if (totalH + c.herbs > herbs || totalS + c.stones > stones) break;
+      if (
+        !Number.isFinite(c.herbs) ||
+        !Number.isFinite(c.stones) ||
+        !Number.isFinite(totalH + c.herbs) ||
+        !Number.isFinite(totalS + c.stones) ||
+        totalH + c.herbs > herbs ||
+        totalS + c.stones > stones
+      ) {
+        break;
+      }
       totalH += c.herbs;
       totalS += c.stones;
       count += 1;
     }
     if (count > 0) {
-      return { count, herbs: totalH, stones: totalS, canAfford: true };
+      return {
+        count,
+        herbs: totalH,
+        stones: totalS,
+        canAfford: Number.isFinite(totalH) && Number.isFinite(totalS) && herbs >= totalH && stones >= totalS,
+      };
     }
     const one = getPillCost(pillId, eaten);
     return { count: 1, herbs: one.herbs, stones: one.stones, canAfford: false };
@@ -2661,11 +2682,16 @@ export function calcBulkPill(
     const c = getPillCost(pillId, eaten + i);
     totalH += c.herbs;
     totalS += c.stones;
+    if (!Number.isFinite(totalH) || !Number.isFinite(totalS)) break;
   }
   return {
     count: target,
     herbs: totalH,
     stones: totalS,
-    canAfford: herbs >= totalH && stones >= totalS,
+    canAfford:
+      Number.isFinite(totalH) &&
+      Number.isFinite(totalS) &&
+      herbs >= totalH &&
+      stones >= totalS,
   };
 }

@@ -28,6 +28,8 @@ export interface TalentEffects {
   maxPetsBonus?: number; // 额外同时出战灵兽位
   maxSkillsBonus?: number; // 额外主动神通出战槽
   petSpeedBoost?: number; // 灵兽攻速缩短比例
+  pctHpDmg?: number; // 斩神百分比真伤（附加目标最大气血比例）
+  setEffectMult?: number; // 套装独立效果增幅比例
 }
 
 export interface TalentNodeDef {
@@ -130,8 +132,8 @@ const BLUEPRINTS: SectorBlueprint[] = [
     },
     outerKeystone: {
       name: '诛仙剑意',
-      desc: '【终极基石】主动神通出战槽 +1 · 最终伤害+18% · 攻击独立+85% · 会心伤害+120% · 普攻追击+15%',
-      fx: { maxSkillsBonus: 1, finalDmgPct: 0.18, dmgMultAdd: 0.85, critMult: 1.2, extraSlashChance: 0.15 },
+      desc: '【终极基石】主动神通出战槽 +1 · 斩神真伤+1.2%目标气血 · 最终伤害+18% · 攻击独立+65% · 普攻追击+15%',
+      fx: { maxSkillsBonus: 1, pctHpDmg: 0.012, finalDmgPct: 0.18, dmgMultAdd: 0.65, critMult: 0.85, extraSlashChance: 0.15 },
     },
   },
   {
@@ -257,8 +259,8 @@ const BLUEPRINTS: SectorBlueprint[] = [
     },
     midKeystone: {
       name: '天道酬勤',
-      desc: '【基石】离线收益独立 +100%（翻倍），离线结算上限延至 48 小时，修为灵石独立+35%',
-      fx: { offlineMultAdd: 1.0, extraOfflineHours: 24, resMultAdd: 0.35 },
+      desc: '【基石】套装共鸣增幅+15% · 离线收益翻倍(+100%)，离线时长+24小时，修石独立+35%',
+      fx: { setEffectMult: 0.15, offlineMultAdd: 1.0, extraOfflineHours: 24, resMultAdd: 0.35 },
     },
     leftCluster: {
       minors: [
@@ -286,8 +288,8 @@ const BLUEPRINTS: SectorBlueprint[] = [
     },
     outerKeystone: {
       name: '气运之子',
-      desc: '【终极基石】修为与灵石独立+80% · 掉宝气运+80% · 攻击独立+50%',
-      fx: { resMultAdd: 0.8, dropLuck: 0.8, dmgMultAdd: 0.5 },
+      desc: '【终极基石】套装共鸣增幅+25% · 修石独立+65% · 掉宝气运+70% · 攻击独立+45%',
+      fx: { setEffectMult: 0.25, resMultAdd: 0.65, dropLuck: 0.7, dmgMultAdd: 0.45 },
     },
   },
   {
@@ -338,8 +340,8 @@ const BLUEPRINTS: SectorBlueprint[] = [
     },
     outerKeystone: {
       name: '太虚神威',
-      desc: '【终极基石】神通独立威力+95% · 破甲+18% · 神通返还冷却概率+15%',
-      fx: { skillMultAdd: 0.95, penetration: 0.18, skillCdRefundChance: 0.15 },
+      desc: '【终极基石】斩神真伤+1.2%目标气血 · 神通独立威力+75% · 破甲+18% · 神通返冷+15%',
+      fx: { pctHpDmg: 0.012, skillMultAdd: 0.75, penetration: 0.18, skillCdRefundChance: 0.15 },
     },
   },
 ];
@@ -360,18 +362,18 @@ function calcNodeRingAndCost(
     return { ringTier: 1, cost: tier === 'notable' ? 2 : 1 };
   }
   if (dist < 560) {
-    return { ringTier: 2, cost: tier === 'keystone' ? 5 : tier === 'notable' ? 3 : 2 };
+    return { ringTier: 2, cost: tier === 'keystone' ? 3 : tier === 'notable' ? 2 : 1 };
   }
   if (dist < 820) {
-    return { ringTier: 3, cost: tier === 'keystone' ? 8 : tier === 'notable' ? 5 : 3 };
+    return { ringTier: 3, cost: tier === 'keystone' ? 5 : tier === 'notable' ? 3 : 2 };
   }
   if (dist < 1120) {
-    return { ringTier: 4, cost: tier === 'keystone' ? 10 : tier === 'notable' ? 7 : 4 };
+    return { ringTier: 4, cost: tier === 'keystone' ? 6 : tier === 'notable' ? 4 : 2 };
   }
   if (dist < 1420) {
-    return { ringTier: 5, cost: tier === 'keystone' ? 15 : tier === 'notable' ? 10 : 6 };
+    return { ringTier: 5, cost: tier === 'keystone' ? 8 : tier === 'notable' ? 5 : 3 };
   }
-  return { ringTier: 6, cost: tier === 'keystone' ? 22 : tier === 'notable' ? 14 : 9 };
+  return { ringTier: 6, cost: tier === 'keystone' ? 10 : tier === 'notable' ? 6 : 4 };
 }
 
 /** 构造 601 节点（600 可点星 + 原点）对称 POE 风格巨型道果星图（离中心越远、位阶越高，消耗越贵） */
@@ -647,8 +649,8 @@ function buildConstellation(): {
   }> = [
     {
       name: '万古剑祖',
-      desc: '【至圣基石】最终伤害+25% · 攻击独立+140% · 会心伤害+180% · 攻速+25%',
-      fx: { finalDmgPct: 0.25, dmgMultAdd: 1.4, critMult: 1.8, atkSpeed: 0.25 },
+      desc: '【至圣基石】斩神真伤+1.8%目标气血 · 最终伤害+25% · 攻击独立+110% · 会伤+120% · 攻速+25%',
+      fx: { pctHpDmg: 0.018, finalDmgPct: 0.25, dmgMultAdd: 1.1, critMult: 1.2, atkSpeed: 0.25 },
       notL: { name: '剑斩星河', desc: '攻击独立+38% · 连击+10%', fx: { dmgMultAdd: 0.38, comboChance: 0.1 } },
       notC: { name: '剑道通玄', desc: '攻击独立+42% · 破甲+12%', fx: { dmgMultAdd: 0.42, penetration: 0.12 } },
       notR: { name: '一剑破万法', desc: '会心+10% · 会伤+85%', fx: { critChance: 0.1, critMult: 0.85 } },
@@ -671,16 +673,16 @@ function buildConstellation(): {
     },
     {
       name: '大道鸿运',
-      desc: '【至圣基石】修为灵石独立+140% · 离线收益+150% · 掉宝+120%',
-      fx: { resMultAdd: 1.4, offlineMultAdd: 1.5, dropLuck: 1.2 },
+      desc: '【至圣基石】套装共鸣增幅+35% · 修石独立+110% · 离线收益+120% · 掉宝+100%',
+      fx: { setEffectMult: 0.35, resMultAdd: 1.1, offlineMultAdd: 1.2, dropLuck: 1.0 },
       notL: { name: '紫气东来', desc: '修为灵石独立+45% · 离线收益+45%', fx: { resMultAdd: 0.45, offlineMultAdd: 0.45 } },
       notC: { name: '道运加身', desc: '攻击独立+36% · 修为灵石+42%', fx: { dmgMultAdd: 0.36, resMultAdd: 0.42 } },
       notR: { name: '天材地宝', desc: '掉宝气运+48% · 气血独立+32%', fx: { dropLuck: 0.48, hpMultAdd: 0.32 } },
     },
     {
       name: '混沌天雷',
-      desc: '【至圣基石】主动神通出战槽 +1 · 神通独立威力+160% · 神通返冷却+20% · 破甲+25%',
-      fx: { maxSkillsBonus: 1, skillMultAdd: 1.6, skillCdRefundChance: 0.2, penetration: 0.25 },
+      desc: '【至圣基石】主动神通出战槽 +1 · 斩神真伤+1.8%目标气血 · 神通独立+125% · 返冷+20% · 破甲+25%',
+      fx: { maxSkillsBonus: 1, pctHpDmg: 0.018, skillMultAdd: 1.25, skillCdRefundChance: 0.2, penetration: 0.25 },
       notL: { name: '雷狱降世', desc: '神通独立威力+52% · 冷却-8%', fx: { skillMultAdd: 0.52, cdReduce: 0.08 } },
       notC: { name: '法天象地', desc: '神通独立威力+55% · 攻击独立+32%', fx: { skillMultAdd: 0.55, dmgMultAdd: 0.32 } },
       notR: { name: '灭世天罚', desc: '破甲+12% · 会伤+70%', fx: { penetration: 0.12, critMult: 0.7 } },
@@ -959,8 +961,8 @@ function buildConstellation(): {
     {
       sec: 'sword',
       name: '开天剑道圣祖',
-      desc: '【太初神格】最终伤害+40% · 攻击独立+240% · 会心伤害+260% · 普攻追击剑影+25%',
-      fx: { finalDmgPct: 0.4, dmgMultAdd: 2.4, critMult: 2.6, extraSlashChance: 0.25 },
+      desc: '【太初神格】斩神真伤+2.8%目标气血 · 最终伤害+40% · 攻击独立+180% · 追击剑影+25%',
+      fx: { pctHpDmg: 0.028, finalDmgPct: 0.4, dmgMultAdd: 1.8, critMult: 1.6, extraSlashChance: 0.25 },
     },
     {
       sec: 'pet',
@@ -977,14 +979,14 @@ function buildConstellation(): {
     {
       sec: 'fortune',
       name: '太初气运天尊',
-      desc: '【太初神格】修石独立+240% · 掉宝+100% · 离线收益+200% · 离线+24时',
-      fx: { resMultAdd: 2.4, dropLuck: 1.0, offlineMultAdd: 2.0, extraOfflineHours: 24 },
+      desc: '【太初神格】套装共鸣增幅+50% · 修石独立+180% · 掉宝+100% · 离线收益+160% · 离线+24时',
+      fx: { setEffectMult: 0.5, resMultAdd: 1.8, dropLuck: 1.0, offlineMultAdd: 1.6, extraOfflineHours: 24 },
     },
     {
       sec: 'thunder',
       name: '九霄天劫道主',
-      desc: '【太初神格】主动神通出战槽 +1 · 神通独立+280% · 神通返冷+22% · 攻击独立+140%',
-      fx: { maxSkillsBonus: 1, skillMultAdd: 2.8, skillCdRefundChance: 0.22, dmgMultAdd: 1.4 },
+      desc: '【太初神格】主动神通出战槽 +1 · 斩神真伤+2.5%目标气血 · 神通独立+210% · 返冷+22% · 攻击+110%',
+      fx: { maxSkillsBonus: 1, pctHpDmg: 0.025, skillMultAdd: 2.1, skillCdRefundChance: 0.22, dmgMultAdd: 1.1 },
     },
   ];
 
@@ -1415,6 +1417,8 @@ export interface AggregatedTalentBonus {
   maxPetsBonus: number;
   maxSkillsBonus: number;
   petSpeedBoost: number;
+  pctHpDmg: number;
+  setEffectMult: number;
 }
 
 export function computeTalentBonuses(save: SaveData): AggregatedTalentBonus {
@@ -1445,6 +1449,8 @@ export function computeTalentBonuses(save: SaveData): AggregatedTalentBonus {
   let maxPetsBonus = 0;
   let maxSkillsBonus = 0;
   let petSpeedBoost = 0;
+  let pctHpDmg = 0;
+  let setEffectMult = 0;
 
   for (const id of allocated) {
     const node = TALENT_TREE.byId.get(id);
@@ -1474,6 +1480,8 @@ export function computeTalentBonuses(save: SaveData): AggregatedTalentBonus {
     maxPetsBonus += fx.maxPetsBonus ?? 0;
     maxSkillsBonus += fx.maxSkillsBonus ?? 0;
     petSpeedBoost += fx.petSpeedBoost ?? 0;
+    pctHpDmg += fx.pctHpDmg ?? 0;
+    setEffectMult += fx.setEffectMult ?? 0;
   }
 
   return {
@@ -1501,10 +1509,12 @@ export function computeTalentBonuses(save: SaveData): AggregatedTalentBonus {
     maxPetsBonus,
     maxSkillsBonus,
     petSpeedBoost: Math.min(0.45, petSpeedBoost),
+    pctHpDmg: Math.min(0.12, pctHpDmg),
+    setEffectMult: Math.min(2.0, setEffectMult),
   };
 }
 
-/** 飞升轮回（兵解飞升）结算：达到 50 层起即可飞升，每次突破历史飞升层数获得大量道果与永久倍率 */
+/** 飞升轮回（兵解飞升）结算：达到 50 层起即可飞升，每次突破历史飞升层数获得指数轮回倍率 (1.45^N) 与星图道果点 */
 export const ASCENSION_MIN_FLOOR = 50;
 
 export function calcAscensionPreview(save: SaveData): {
@@ -1518,15 +1528,15 @@ export function calcAscensionPreview(save: SaveData): {
   const minFloorRequired = best > 0 ? best + 20 : ASCENSION_MIN_FLOOR;
   const canAscend = save.maxFloor >= minFloorRequired;
   const curCount = Math.max(0, save.ascensionCount ?? 0);
-  const totalForCur = Math.floor(Math.pow(save.maxFloor / 15, 0.92) * 6);
-  const totalForPrev = best > 0 ? Math.floor(Math.pow(best / 15, 0.92) * 6) : 0;
-  // 适配离中心越远越贵的 POE 梯度星图：深层推进与多次飞升均稳定提供可观道果，但拉满 1100+ 点星图仍需长期轮回规划
-  const pointsGain = canAscend ? Math.max(12, totalForCur - totalForPrev + 8 + curCount * 4) : 0;
+  const totalForCur = Math.floor(Math.pow(save.maxFloor / 14, 0.88) * 6.5);
+  const totalForPrev = best > 0 ? Math.floor(Math.pow(best / 14, 0.88) * 6.5) : 0;
+  // 适配 1~10 点阶梯星图（总消耗约 2200 点），保证每次轮回稳定点亮多颗核心星点
+  const pointsGain = canAscend ? Math.max(14, totalForCur - totalForPrev + 10 + curCount * 3) : 0;
   return {
     canAscend,
     minFloorRequired,
     pointsGain,
-    currentAscensionMult: 1 + curCount * 0.35,
-    nextAscensionMult: 1 + (curCount + 1) * 0.35,
+    currentAscensionMult: Math.pow(1.45, curCount),
+    nextAscensionMult: Math.pow(1.45, curCount + 1),
   };
 }

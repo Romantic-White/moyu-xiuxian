@@ -34,6 +34,7 @@ import {
   getTowerStageConfig,
   HERB_TRIALS,
   HUNT_TRIALS,
+  INFINITE_UPGRADE_CAP,
   isAtTribulationCap,
   isPetUnlocked,
   isPillUnlocked,
@@ -51,7 +52,7 @@ import {
   SWORD_TRIALS,
   type BulkMode,
 } from './data';
-import { generateEquipment, getSalvageValue } from './loot';
+import { createStarterWeapon, generateEquipment, getSalvageValue } from './loot';
 import { clearSave, createInitialSave, exportSaveCode, importSaveCode, loadSave, writeSave } from './save';
 import { canEquipItem, computePlayerStats, getEquipPowerDelta } from './stats';
 import {
@@ -77,6 +78,7 @@ import type {
   RuntimeState,
   SaveData,
   SkillId,
+  TrialRunMode,
   VisualEvent,
 } from './types';
 
@@ -387,6 +389,7 @@ export class GameEngine {
   }
 
   private tick(dt: number): void {
+    let statsDirty = false;
     stepCombat(dt, this.save, this.runtime, this.stats, {
       onVisual: (ev) => this.emitVisual(ev),
       onLog: (text, tone) => this.pushLog(text, tone),
@@ -398,13 +401,19 @@ export class GameEngine {
           this.pushLog(`掉落 ${rName} Lv.${item.itemLevel}【${item.name}】`, 'loot');
         }
       },
+      onStatsDirty: () => {
+        statsDirty = true;
+      },
     });
+    if (statsDirty) {
+      this.recomputeStatsPreserveHp();
+    }
 
     this.processAutoLevelUps(true);
 
-    // 金丹（Lv.600）起支持自动渡劫，沿用相同固定成功率与失败损耗
+    // 金丹（Lv.600）或已完成兵解飞升起支持自动渡劫，沿用相同固定成功率与失败损耗
     if (
-      this.save.playerLevel >= AUTO_BREAKTHROUGH_UNLOCK_LEVEL &&
+      (this.save.playerLevel >= AUTO_BREAKTHROUGH_UNLOCK_LEVEL || (this.save.ascensionCount ?? 0) > 0) &&
       this.save.autoBreakthrough &&
       this.canBreakthrough()
     ) {
@@ -457,7 +466,7 @@ export class GameEngine {
   }
 
   toggleAutoBreakthrough(): void {
-    if (this.save.playerLevel < AUTO_BREAKTHROUGH_UNLOCK_LEVEL) return;
+    if (this.save.playerLevel < AUTO_BREAKTHROUGH_UNLOCK_LEVEL && (this.save.ascensionCount ?? 0) <= 0) return;
     this.save.autoBreakthrough = !this.save.autoBreakthrough;
     this.autoBreakTimer = 0;
     writeSave(this.save);
@@ -566,6 +575,9 @@ export class GameEngine {
 
   equipBestAll(): number {
     let swapped = 0;
+    let autoSalvaged = 0;
+    let salvagedStones = 0;
+    const salvageReplaced = this.save.autoSalvage.salvageReplacedOnEquip !== false;
     for (const slot of SLOT_ORDER) {
       let bestIdx = -1;
       let bestDelta = 0;
@@ -582,13 +594,27 @@ export class GameEngine {
         const chosen = this.save.bag.splice(bestIdx, 1)[0];
         const prev = this.save.equipped[slot];
         this.save.equipped[slot] = chosen;
-        if (prev) this.save.bag.push(prev);
+        if (prev) {
+          if (salvageReplaced && !prev.locked) {
+            const val = getSalvageValue(prev);
+            this.save.stones += val;
+            salvagedStones += val;
+            autoSalvaged += 1;
+          } else {
+            this.save.bag.push(prev);
+          }
+        }
         swapped += 1;
       }
     }
     if (swapped > 0) {
       this.recomputeStatsPreserveHp();
-      this.pushLog(`换装 ${swapped} 件`, 'loot');
+      this.pushLog(
+        autoSalvaged > 0
+          ? `换装 ${swapped} 件，自动炼化旧装 ${autoSalvaged} 件 +${formatNum(salvagedStones)}灵石`
+          : `换装 ${swapped} 件`,
+        'loot'
+      );
       writeSave(this.save);
       this.emitState();
     }
@@ -692,6 +718,10 @@ export class GameEngine {
       keepSets: patch.keepSets !== undefined ? patch.keepSets : cur.keepSets,
       keepHigherPower:
         patch.keepHigherPower !== undefined ? patch.keepHigherPower : cur.keepHigherPower,
+      salvageReplacedOnEquip:
+        patch.salvageReplacedOnEquip !== undefined
+          ? patch.salvageReplacedOnEquip
+          : cur.salvageReplacedOnEquip !== false,
     };
     this.save.autoSalvageRarity = this.save.autoSalvage.enabled
       ? this.save.autoSalvage.maxRarity
@@ -733,7 +763,7 @@ export class GameEngine {
 
   enhanceSlot(slot: EquipSlot, mode: BulkMode = '1'): boolean {
     const lv = this.save.slotEnhance[slot] ?? 0;
-    const plan = calcBulkUpgrade(lv, 9999, this.save.stones, mode, getSlotEnhanceCost);
+    const plan = calcBulkUpgrade(lv, INFINITE_UPGRADE_CAP, this.save.stones, mode, getSlotEnhanceCost);
     if (!plan.canAfford || plan.count <= 0) return false;
     this.save.stones -= plan.cost;
     this.save.slotEnhance[slot] = lv + plan.count;
@@ -800,7 +830,7 @@ export class GameEngine {
 
   upgradeRoot(rootId: ElementRootId, mode: BulkMode = '1'): boolean {
     const lv = this.save.roots[rootId] ?? 0;
-    const plan = calcBulkUpgrade(lv, 9999, this.save.stones, mode, getRootUpgradeCost);
+    const plan = calcBulkUpgrade(lv, INFINITE_UPGRADE_CAP, this.save.stones, mode, getRootUpgradeCost);
     if (!plan.canAfford || plan.count <= 0) return false;
     this.save.stones -= plan.cost;
     this.save.roots[rootId] = lv + plan.count;
@@ -815,7 +845,7 @@ export class GameEngine {
     if (!isPetUnlocked(this.save, petId)) return false;
     const lv = this.save.pets[petId] ?? 0;
     const effMode: BulkMode = lv === 0 ? '1' : mode;
-    const plan = calcBulkUpgrade(lv, 999, this.save.stones, effMode, (l) =>
+    const plan = calcBulkUpgrade(lv, INFINITE_UPGRADE_CAP, this.save.stones, effMode, (l) =>
       getPetUpgradeCost(petId, l)
     );
     if (!plan.canAfford || plan.count <= 0) return false;
@@ -997,16 +1027,29 @@ export class GameEngine {
     this.emitState();
   }
 
-  /** 兵解飞升：重置爬塔层数，永久保留境界/图鉴/装备/星图，结算轮回道果点与永久乘区 */
+  /** 兵解飞升（V0.4 轮回闭环）：重置层数、道行等级/修为、身上装备与行囊；永久保留灵根/丹药/淬炼/功法/灵兽/灵石灵草/图鉴/历练与星图，叠加 1.45^N 指数轮回乘区 */
   performAscension(): boolean {
     const preview = calcAscensionPreview(this.save);
     if (!preview.canAscend) return false;
     this.save.ascensionBestFloor = Math.max(this.save.ascensionBestFloor ?? 0, this.save.maxFloor);
     this.save.ascensionCount = (this.save.ascensionCount ?? 0) + 1;
     this.save.ascensionPoints = (this.save.ascensionPoints ?? 0) + preview.pointsGain;
+    // 重置爬塔层数 + 道行境界/修为 + 装备与行囊（重发初始飞剑）
     this.save.floor = 1;
     this.save.maxFloor = 1;
     this.save.wave = 1;
+    this.save.playerLevel = 1;
+    this.save.qi = 0;
+    this.save.tribulationStage = 0;
+    this.save.equipped = {
+      weapon: createStarterWeapon(),
+      armor: null,
+      seal: null,
+      jade: null,
+      boots: null,
+      artifact: null,
+    };
+    this.save.bag = [];
     this.save.autoAdvance = true;
     this.runtime.activeTowerStage = null;
     this.runtime.activeChallenge = null;
@@ -1065,7 +1108,7 @@ export class GameEngine {
         const curLv = nextLevels.get(id) ?? 0;
         if (curLv >= getMax(id)) continue;
         const c = getCost(id, curLv);
-        if (c > stonesLeft) continue;
+        if (!Number.isFinite(c) || c > stonesLeft) continue;
         if (curLv < bestLv || (curLv === bestLv && c < bestCost)) {
           bestLv = curLv;
           bestCost = c;
@@ -1146,7 +1189,7 @@ export class GameEngine {
     return this.simulateStoneAverage(
       targets,
       (id) => this.save.pets[id] ?? 0,
-      () => 999,
+      () => INFINITE_UPGRADE_CAP,
       (id, lv) => getPetUpgradeCost(id, lv)
     ).totalSteps;
   }
@@ -1156,7 +1199,7 @@ export class GameEngine {
     const sim = this.simulateStoneAverage(
       targets,
       (id) => this.save.pets[id] ?? 0,
-      () => 999,
+      () => INFINITE_UPGRADE_CAP,
       (id, lv) => getPetUpgradeCost(id, lv)
     );
     if (sim.totalSteps <= 0) return 0;
@@ -1175,7 +1218,7 @@ export class GameEngine {
     return this.simulateStoneAverage(
       ELEMENT_ROOT_ORDER,
       (id) => this.save.roots[id] ?? 0,
-      () => 9999,
+      () => INFINITE_UPGRADE_CAP,
       (_id, lv) => getRootUpgradeCost(lv)
     ).totalSteps;
   }
@@ -1184,7 +1227,7 @@ export class GameEngine {
     const sim = this.simulateStoneAverage(
       ELEMENT_ROOT_ORDER,
       (id) => this.save.roots[id] ?? 0,
-      () => 9999,
+      () => INFINITE_UPGRADE_CAP,
       (_id, lv) => getRootUpgradeCost(lv)
     );
     if (sim.totalSteps <= 0) return 0;
@@ -1222,7 +1265,7 @@ export class GameEngine {
         const cur = nextCounts.get(id) ?? 0;
         if (cur >= PILLS[id].maxCount) continue;
         const c = getPillCost(id, cur);
-        if (c.herbs > herbsLeft || c.stones > stonesLeft) continue;
+        if (!Number.isFinite(c.herbs) || !Number.isFinite(c.stones) || c.herbs > herbsLeft || c.stones > stonesLeft) continue;
         if (cur < bestCnt || (cur === bestCnt && c.stones < bestCost.stones)) {
           bestCnt = cur;
           bestCost = c;
@@ -1263,7 +1306,7 @@ export class GameEngine {
     return this.simulateStoneAverage(
       SLOT_ORDER,
       (slot) => this.save.slotEnhance[slot] ?? 0,
-      () => 9999,
+      () => INFINITE_UPGRADE_CAP,
       (_slot, lv) => getSlotEnhanceCost(lv)
     ).totalSteps;
   }
@@ -1272,7 +1315,7 @@ export class GameEngine {
     const sim = this.simulateStoneAverage(
       SLOT_ORDER,
       (slot) => this.save.slotEnhance[slot] ?? 0,
-      () => 9999,
+      () => INFINITE_UPGRADE_CAP,
       (_slot, lv) => getSlotEnhanceCost(lv)
     );
     if (sim.totalSteps <= 0) return 0;
@@ -1312,8 +1355,23 @@ export class GameEngine {
     this.emitState();
   }
 
-  toggleTrialAutoRepeat(): void {
-    this.save.trialAutoRepeat = !(this.save.trialAutoRepeat !== false);
+  getTrialMode(): TrialRunMode {
+    if (
+      this.save.trialMode === 'auto_next' ||
+      this.save.trialMode === 'auto_repeat' ||
+      this.save.trialMode === 'single'
+    ) {
+      return this.save.trialMode;
+    }
+    return this.save.trialAutoRepeat === false ? 'single' : 'auto_next';
+  }
+
+  cycleTrialMode(): TrialRunMode {
+    const cur = this.getTrialMode();
+    const next: TrialRunMode =
+      cur === 'auto_next' ? 'auto_repeat' : cur === 'auto_repeat' ? 'single' : 'auto_next';
+    this.save.trialMode = next;
+    this.save.trialAutoRepeat = next === 'auto_repeat';
     if (this.runtime.activeChallenge) {
       const ch = this.runtime.activeChallenge;
       const isCleared =
@@ -1324,16 +1382,24 @@ export class GameEngine {
             : ch.mode === 'sword'
               ? ch.stage <= (this.save.swordCleared ?? 0)
               : ch.stage <= (this.save.huntCleared ?? 0);
-      ch.autoRepeat = isCleared && this.save.trialAutoRepeat;
+      ch.autoNext = next === 'auto_next';
+      ch.autoRepeat = next === 'auto_repeat' && isCleared;
     }
     writeSave(this.save);
     this.emitState();
+    return next;
   }
 
-  /** 通用四大历练试炼入口（镇妖塔 / 灵药秘境 / 古剑试炼 / 洪荒猎场，已通关关卡支持自动重刷） */
+  toggleTrialAutoRepeat(): void {
+    this.cycleTrialMode();
+  }
+
+  /** 通用四大历练试炼入口（镇妖塔 / 灵药秘境 / 古剑试炼 / 洪荒猎场，支持自动推关 / 自动重刷 / 单次挑战） */
   challengeTrial(mode: ChallengeMode, stage: number): boolean {
     const s = Math.max(1, Math.floor(stage));
-    const wantRepeat = this.save.trialAutoRepeat !== false;
+    const trialMode = this.getTrialMode();
+    const wantNext = trialMode === 'auto_next';
+    const wantRepeat = trialMode === 'auto_repeat';
     if (mode === 'tower') {
       if (s > (this.save.towerCleared ?? 0) + 1) return false;
       this.runtime.floorTransitionTimer = 0;
@@ -1346,6 +1412,7 @@ export class GameEngine {
         wave: 1,
         totalWaves: 1,
         autoRepeat,
+        autoNext: wantNext,
         respawnTimer: 0,
         repeatCount: 0,
       };
@@ -1355,9 +1422,11 @@ export class GameEngine {
       this.runtime.playerHp = this.stats.maxHp;
       this.runtime.playerShield = 0;
       this.pushLog(
-        autoRepeat
-          ? `开启自动重刷【${cfg.title} · ${cfg.name}】（Boss 复活 2s，点「停止重刷」退出）`
-          : `开启试炼【${cfg.title} · ${cfg.name}】`,
+        wantNext
+          ? `开启自动推关【${cfg.title} · ${cfg.name}】（通关后 2s 自动进入下一重）`
+          : autoRepeat
+            ? `开启自动重刷【${cfg.title} · ${cfg.name}】（Boss 复活 2s，点「停止重刷」退出）`
+            : `开启试炼【${cfg.title} · ${cfg.name}】`,
         'boss'
       );
       this.emitState();
@@ -1375,6 +1444,7 @@ export class GameEngine {
         wave: 1,
         totalWaves: cfg.waves,
         autoRepeat: isFarmRepeat,
+        autoNext: wantNext,
         respawnTimer: 0,
         repeatCount: 0,
       };
@@ -1384,9 +1454,11 @@ export class GameEngine {
       this.runtime.playerHp = this.stats.maxHp;
       this.runtime.playerShield = 0;
       this.pushLog(
-        isFarmRepeat
-          ? `开启持续刷灵草【${cfg.title} · ${cfg.name}】（每轮结束 2s 后自动刷新，点「停止重刷」退出）`
-          : `踏入【${cfg.title} · ${cfg.name}】（3 波妖潮连战）`,
+        wantNext
+          ? `开启自动推关【${cfg.title} · ${cfg.name}】（通关后 2s 自动进入下一阶）`
+          : isFarmRepeat
+            ? `开启持续刷灵草【${cfg.title} · ${cfg.name}】（每轮结束 2s 后自动刷新，点「停止重刷」退出）`
+            : `踏入【${cfg.title} · ${cfg.name}】（3 波妖潮连战）`,
         'boss'
       );
       this.emitState();
@@ -1404,6 +1476,7 @@ export class GameEngine {
         wave: 1,
         totalWaves: 1,
         autoRepeat,
+        autoNext: wantNext,
         respawnTimer: 0,
         repeatCount: 0,
       };
@@ -1413,9 +1486,11 @@ export class GameEngine {
       this.runtime.playerHp = this.stats.maxHp;
       this.runtime.playerShield = 0;
       this.pushLog(
-        autoRepeat
-          ? `开启自动重刷【${cfg.title} · ${cfg.name}】（2s 重铸剑碑）`
-          : `开启【${cfg.title} · ${cfg.name}】（限时 ${cfg.timeLimitSec}s 极速输出）`,
+        wantNext
+          ? `开启自动推关【${cfg.title} · ${cfg.name}】（斩破后 2s 自动迎战下一碑）`
+          : autoRepeat
+            ? `开启自动重刷【${cfg.title} · ${cfg.name}】（2s 重铸剑碑）`
+            : `开启【${cfg.title} · ${cfg.name}】（限时 ${cfg.timeLimitSec}s 极速输出）`,
         'boss'
       );
       this.emitState();
@@ -1433,6 +1508,7 @@ export class GameEngine {
         wave: 1,
         totalWaves: 1,
         autoRepeat,
+        autoNext: wantNext,
         respawnTimer: 0,
         repeatCount: 0,
       };
@@ -1442,9 +1518,11 @@ export class GameEngine {
       this.runtime.playerHp = this.stats.maxHp;
       this.runtime.playerShield = 0;
       this.pushLog(
-        autoRepeat
-          ? `开启自动重刷【${cfg.title} · ${cfg.name}】（双王复活 2s，持续刷高品法宝）`
-          : `开启【${cfg.title} · ${cfg.name}】（双王夹击）`,
+        wantNext
+          ? `开启自动推关【${cfg.title} · ${cfg.name}】（通关后 2s 自动迎战下一阶双王）`
+          : autoRepeat
+            ? `开启自动重刷【${cfg.title} · ${cfg.name}】（双王复活 2s，持续刷高品法宝）`
+            : `开启【${cfg.title} · ${cfg.name}】（双王夹击）`,
         'boss'
       );
       this.emitState();

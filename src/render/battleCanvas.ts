@@ -836,7 +836,7 @@ export class BattleCanvas {
       this.drawEnemy(enemy, primary?.id === enemy.id);
     }
 
-    // 历练循环（如刷灵草）2s 复活等待 / 推图跨层 0.5s 过渡提示牌
+    // 历练循环（自动推关 / 自动重刷）2s 过渡等待 / 推图跨层 0.5s 过渡提示牌
     const transTimer = this.engine.runtime.floorTransitionTimer ?? 0;
     if (ch && (ch.respawnTimer ?? 0) > 0) {
       const boxW = Math.min(260, w * 0.62);
@@ -845,7 +845,7 @@ export class BattleCanvas {
       const by = h * 0.42 - boxH / 2;
       ctx.save();
       ctx.fillStyle = 'rgba(10, 18, 22, 0.84)';
-      ctx.strokeStyle = 'rgba(130, 217, 155, 0.62)';
+      ctx.strokeStyle = ch.autoNext ? 'rgba(242, 193, 90, 0.65)' : 'rgba(130, 217, 155, 0.62)';
       ctx.lineWidth = 1.5;
       ctx.beginPath();
       ctx.roundRect(bx, by, boxW, boxH, 9);
@@ -854,8 +854,14 @@ export class BattleCanvas {
       ctx.font = '700 14px "JetBrains Mono", "PingFang SC", "Microsoft YaHei", sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillStyle = '#9ef5b8';
-      ctx.fillText(`秘境妖王复活中 · ${(ch.respawnTimer ?? 0).toFixed(1)}s`, w / 2, by + boxH / 2);
+      ctx.fillStyle = ch.autoNext ? '#ffe299' : '#9ef5b8';
+      ctx.fillText(
+        ch.autoNext
+          ? `即将进入第 ${ch.stage} 阶 · ${(ch.respawnTimer ?? 0).toFixed(1)}s`
+          : `秘境妖王复活中 · ${(ch.respawnTimer ?? 0).toFixed(1)}s`,
+        w / 2,
+        by + boxH / 2
+      );
       ctx.restore();
     } else if (!ch && transTimer > 0) {
       const boxW = Math.min(230, w * 0.56);

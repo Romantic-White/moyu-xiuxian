@@ -125,7 +125,7 @@ export class TowerModal {
         `;
       }).join('');
     } else if (this.activeMode === 'herb') {
-      ruleBanner = `3 波密集 1v4 妖潮连战（波间不回满血，限时75秒）· 首通解锁古丹方并赐巨额灵草，已通关卡点「刷灵草」将持续自动刷取（每轮 Boss 复活 2s）`;
+      ruleBanner = `3 波密集 1v4 妖潮连战（波间不回满血，限时75秒）· 首通解锁古丹方并赐巨额灵草 · 右上可切换「自动推关 / 自动重刷 / 单次挑战」`;
       cardsHtml = HERB_TRIALS.map((cfg) => {
         const isCleared = cfg.stage <= herbCleared;
         const isUnlocked = cfg.stage <= herbCleared + 1;
@@ -270,7 +270,24 @@ export class TowerModal {
 
     const totalCleared = Math.min(12, towerCleared) + herbCleared + swordCleared + huntCleared;
     const totalStages = 12 + HERB_TRIALS.length + SWORD_TRIALS.length + HUNT_TRIALS.length;
-    const autoRepeatOn = save.trialAutoRepeat !== false;
+    const trialMode = engine.getTrialMode();
+    const modeLabel =
+      trialMode === 'auto_next'
+        ? '模式：自动推关'
+        : trialMode === 'auto_repeat'
+          ? '模式：自动重刷'
+          : '模式：单次挑战';
+    const modeTitle =
+      trialMode === 'auto_next'
+        ? '通关当前阶后 2s 自动进入下一阶，无需反复打开历练面板（点击切换模式）'
+        : trialMode === 'auto_repeat'
+          ? '已通关关卡将持续自动重刷当前阶（每轮 Boss 复活 2s，点击切换模式）'
+          : '通关一次后立即返回挂机层（点击切换模式）';
+    const exitLabel = activeCh?.autoNext
+      ? '停止推关'
+      : activeCh?.autoRepeat
+        ? '停止重刷'
+        : '退出试炼';
 
     host.innerHTML = `
       <div class="modal-backdrop">
@@ -281,13 +298,13 @@ export class TowerModal {
               <span class="version-tag mono">总进度 ${totalCleared}/${totalStages}</span>
             </div>
             <div class="tower-head-actions">
-              <button class="act-btn ${autoRepeatOn ? 'primary' : ''}" type="button" data-trial-auto-repeat
-                      title="开启后，挑战任意已通关试炼将持续自动重刷（每轮 Boss 复活 2s）">
-                自动重刷：${autoRepeatOn ? '开' : '关'}
+              <button class="act-btn ${trialMode === 'auto_next' ? 'gold' : trialMode === 'auto_repeat' ? 'primary' : ''}" type="button" data-trial-mode-cycle
+                      title="${modeTitle}">
+                ${modeLabel}
               </button>
               ${
                 activeCh !== null
-                  ? `<button class="act-btn danger-btn" type="button" data-tower-exit>${activeCh.autoRepeat ? '停止重刷' : '退出试炼'}</button>`
+                  ? `<button class="act-btn danger-btn" type="button" data-tower-exit>${exitLabel}</button>`
                   : ''
               }
               <button class="act-btn" type="button" data-tower-close>关闭</button>
@@ -304,8 +321,8 @@ export class TowerModal {
     `;
 
     host.querySelector('[data-tower-close]')?.addEventListener('click', onClose);
-    host.querySelector('[data-trial-auto-repeat]')?.addEventListener('click', () => {
-      engine.toggleTrialAutoRepeat();
+    host.querySelector('[data-trial-mode-cycle]')?.addEventListener('click', () => {
+      engine.cycleTrialMode();
       this.render(host, engine, onClose, onStartTrial);
     });
     host.querySelector('[data-tower-exit]')?.addEventListener('click', () => {

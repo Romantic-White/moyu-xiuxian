@@ -163,9 +163,9 @@ export class TalentTreeModal {
       const msg =
         `确认进行第 ${this.engine.save.ascensionCount + 1} 次【兵解飞升】？\n\n` +
         `• 永久获得 +${pv.pointsGain} 点道果天赋点\n` +
-        `• 轮回独立乘区提升至 ×${pv.nextAscensionMult.toFixed(2)}\n` +
-        `• 保留：道行境界、全部装备/功法/灵兽/灵根/丹药、妖兽图鉴与已点星图\n` +
-        `• 重置：当前爬塔层数回到第 1 层重新爽快横推`;
+        `• 轮回独立乘区指数提升至 ×${pv.nextAscensionMult.toFixed(2)}（1.45^N）\n` +
+        `• 永久保留：灵根/丹药/淬炼/功法/灵兽等级、灵石灵草、万妖图鉴、历练进度与已点星图\n` +
+        `• 重置：爬塔层数、道行境界/修为、身上装备与行囊（重发初始飞剑，带星图与永久养成重新爽快横推）`;
       if (window.confirm(msg)) {
         this.engine.performAscension();
         this.syncHeaderMeta();
@@ -210,7 +210,7 @@ export class TalentTreeModal {
         ? `兵解飞升 +${pv.pointsGain}点`
         : `飞升(${this.engine.save.maxFloor}/${pv.minFloorRequired}层)`;
       this.ascBtnEl.title = pv.canAscend
-        ? `保留境界/装备/图鉴，重置层数并永久获 +${pv.pointsGain} 道果与轮回乘区 ×${pv.nextAscensionMult.toFixed(2)}`
+        ? `保留灵根/丹药/淬炼/功法/灵兽/图鉴/星图，重置层数/境界/装备并获 +${pv.pointsGain} 道果与 ×${pv.nextAscensionMult.toFixed(2)} 轮回乘区`
         : `最高层数达到第 ${pv.minFloorRequired} 层即可兵解飞升`;
     }
     this.renderStatsSummary();
@@ -248,6 +248,8 @@ export class TalentTreeModal {
     const mechRows: Array<[string, string]> = [];
     if (b.maxSkillsBonus > 0) mechRows.push(['主动神通槽', `+${b.maxSkillsBonus} 槽`]);
     if (b.maxPetsBonus > 0) mechRows.push(['灵兽出战位', `+${b.maxPetsBonus} 兽`]);
+    if (b.pctHpDmg > 0) mechRows.push(['斩神真伤', `${(b.pctHpDmg * 100).toFixed(1).replace(/\.0$/, '')}%目标最大血`]);
+    if (b.setEffectMult > 0) mechRows.push(['套装共鸣增幅', pct(b.setEffectMult)]);
     if (b.extraSlashChance > 0) mechRows.push(['普攻追击剑影', `${Math.round(b.extraSlashChance * 100)}%`]);
     if (b.skillCdRefundChance > 0) mechRows.push(['神通返还45%冷却', `${Math.round(b.skillCdRefundChance * 100)}%`]);
     if (b.hpToAtkRatio > 0) mechRows.push(['气血转化攻击', `${(b.hpToAtkRatio * 100).toFixed(1).replace(/\.0$/, '')}%`]);
@@ -614,11 +616,11 @@ export class TalentTreeModal {
     // 环域费用刻度水印（沿左上角对角线轻轻标出）
     const zoneLabels = [
       { r: 225, txt: '内环 · 1-2点' },
-      { r: 440, txt: '中环 · 2-5点' },
-      { r: 695, txt: '外环 · 3-8点' },
-      { r: 965, txt: '天冠环 · 4-10点' },
-      { r: 1265, txt: '星宿域 · 6-15点' },
-      { r: 1560, txt: '太初穹顶 · 9-22点' },
+      { r: 440, txt: '中环 · 1-3点' },
+      { r: 695, txt: '外环 · 2-5点' },
+      { r: 965, txt: '天冠环 · 2-6点' },
+      { r: 1265, txt: '星宿域 · 3-8点' },
+      { r: 1560, txt: '太初穹顶 · 4-10点' },
     ];
     ctx.font = '600 18px "JetBrains Mono", "PingFang SC", sans-serif';
     ctx.fillStyle = 'rgba(170, 196, 224, 0.44)';

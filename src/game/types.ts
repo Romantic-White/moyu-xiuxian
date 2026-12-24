@@ -59,12 +59,15 @@ export type PillId =
 
 export type ChallengeMode = 'tower' | 'herb' | 'sword' | 'hunt';
 
+export type TrialRunMode = 'single' | 'auto_next' | 'auto_repeat';
+
 export interface ActiveChallengeState {
   mode: ChallengeMode;
   stage: number;
   wave: number;
   totalWaves: number;
   autoRepeat?: boolean;
+  autoNext?: boolean;
   respawnTimer?: number;
   repeatCount?: number;
 }
@@ -202,6 +205,15 @@ export interface ComputedStats {
   extraSlashChance: number;
   skillCdRefundChance: number;
   petSpeedBoost: number;
+  pctHpDmg: number; // 斩神百分比真伤比例（目标最大气血%）
+  setDmgMult: number; // 套装独立伤害乘区
+  setHpMult: number; // 套装独立气血乘区
+  setSkillMult: number; // 套装独立神通乘区
+  setPetMult: number; // 套装独立灵兽乘区
+  setResMult: number; // 套装独立收益乘区
+  setBonusScale: number; // 星图套装共鸣增幅倍率
+  setReflectPct: number; // 玄武4件反震自身最大气血%
+  setShieldOnHitPct: number; // 玄武4件受击免伤转盾比例
   offlineMult: number;
   extraOfflineHours: number;
 }
@@ -212,10 +224,11 @@ export interface AutoSalvageConfig {
   salvageLowerPower: boolean; // 无论品质高低或是否套装，战力 <= 当前穿戴同槽位装备即自动炼化
   keepSets: boolean; // 品质炼化时保留套装装备
   keepHigherPower: boolean; // 保留战力高于当前穿戴的装备
+  salvageReplacedOnEquip?: boolean; // 一键换装时直接炼化换下来的未锁定旧装备
 }
 
 export interface SaveData {
-  version: 4;
+  version: 5;
   daoName: string;
   playerLevel: number; // 道行等级 Lv.1 ~ 无限（每 10 级一次大劫突破）
   tribulationStage: number; // 已完成的渡劫次数（0, 1, 2...）
@@ -231,6 +244,7 @@ export interface SaveData {
   autoAdvance: boolean;
   autoBreakthrough: boolean;
   trialAutoRepeat?: boolean;
+  trialMode?: TrialRunMode;
   autoSalvageRarity: number;
   autoSalvage: AutoSalvageConfig;
   equipped: Record<EquipSlot, EquipmentItem | null>;
