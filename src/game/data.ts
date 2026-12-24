@@ -1510,8 +1510,8 @@ export function getPillCost(pillId: PillId, eaten: number): { herbs: number; sto
   const pillScale =
     n <= 12 ? Math.pow(1.30, n) : Math.pow(1.30, 12) * Math.pow(1.12, n - 12);
   return {
-    herbs: Math.min(1e280, Math.round(meta.herbBaseCost * pillScale)),
-    stones: Math.min(1e280, Math.round(meta.stoneBaseCost * pillScale)),
+    herbs: Math.min(1e295, Math.round(meta.herbBaseCost * pillScale)),
+    stones: Math.min(1e295, Math.round(meta.stoneBaseCost * pillScale)),
   };
 }
 
@@ -2944,10 +2944,9 @@ export function calcBulkUpgrade(
   if (mode === 'max') {
     let count = 0;
     let total = 0;
-    const cap = Math.min(remaining, 500);
-    for (let i = 0; i < cap; i += 1) {
+    for (let i = 0; i < remaining; i += 1) {
       const c = costFn(currentLevel + i);
-      if (!Number.isFinite(c) || !Number.isFinite(total + c) || total + c > stones) break;
+      if (!Number.isFinite(c) || c <= 0 || !Number.isFinite(total + c) || total + c > stones) break;
       total += c;
       count += 1;
     }
@@ -2991,12 +2990,12 @@ export function calcBulkPill(
     let count = 0;
     let totalH = 0;
     let totalS = 0;
-    const cap = Math.min(remaining, 500);
-    for (let i = 0; i < cap; i += 1) {
+    for (let i = 0; i < remaining; i += 1) {
       const c = getPillCost(pillId, eaten + i);
       if (
         !Number.isFinite(c.herbs) ||
         !Number.isFinite(c.stones) ||
+        (c.herbs <= 0 && c.stones <= 0) ||
         !Number.isFinite(totalH + c.herbs) ||
         !Number.isFinite(totalS + c.stones) ||
         totalH + c.herbs > herbs ||

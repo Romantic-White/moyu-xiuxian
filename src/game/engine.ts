@@ -1147,41 +1147,90 @@ export class GameEngine {
     return true;
   }
 
-  // ===== 六大养成模块：一键平均升级（总是优先抬升当前最低等级目标） =====
+  // ===== 六大养成模块：无上限一键平均升级（总是优先抬升最低等级目标，直达当前资源可负担的真实最高级） =====
 
   private simulateStoneAverage<T extends string>(
     targets: T[],
     getLv: (id: T) => number,
     getMax: (id: T) => number,
-    getCost: (id: T, lv: number) => number,
-    cap = 600
+    getCost: (id: T, lv: number) => number
   ): { totalSteps: number; totalCost: number; nextLevels: Map<T, number> } {
+    const n = targets.length;
     const nextLevels = new Map<T, number>();
-    for (const id of targets) nextLevels.set(id, getLv(id));
+    if (n === 0) return { totalSteps: 0, totalCost: 0, nextLevels };
+
+    const lvs = new Array<number>(n);
+    const maxLvs = new Array<number>(n);
+    const costs = new Array<number>(n);
+    for (let i = 0; i < n; i += 1) {
+      const id = targets[i];
+      const lv = getLv(id);
+      const maxLv = getMax(id);
+      lvs[i] = lv;
+      maxLvs[i] = maxLv;
+      costs[i] = lv < maxLv ? getCost(id, lv) : Infinity;
+    }
+
     let stonesLeft = this.save.stones;
     let totalSteps = 0;
     let totalCost = 0;
 
-    for (let iter = 0; iter < cap; iter += 1) {
-      let bestId: T | null = null;
-      let bestLv = Infinity;
-      let bestCost = Infinity;
-      for (const id of targets) {
-        const curLv = nextLevels.get(id) ?? 0;
-        if (curLv >= getMax(id)) continue;
-        const c = getCost(id, curLv);
-        if (!Number.isFinite(c) || c > stonesLeft) continue;
-        if (curLv < bestLv || (curLv === bestLv && c < bestCost)) {
-          bestLv = curLv;
-          bestCost = c;
-          bestId = id;
+    // 每次仅重算被升级的那 1 项费用，并按同最低等级整轮推进，兼顾零步数上限与毫秒级性能
+    while (true) {
+      let minLv = Infinity;
+      for (let i = 0; i < n; i += 1) {
+        const c = costs[i];
+        if (lvs[i] < maxLvs[i] && Number.isFinite(c) && c > 0 && c <= stonesLeft) {
+          if (lvs[i] < minLv) minLv = lvs[i];
         }
       }
-      if (!bestId) break;
+      if (minLv === Infinity) break;
+
+      // 优先检查能否将当前全部处于 minLv 且可负担的目标整轮各升 1 级
+      let roundCost = 0;
+      const roundIdx: number[] = [];
+      for (let i = 0; i < n; i += 1) {
+        if (lvs[i] === minLv && lvs[i] < maxLvs[i]) {
+          const c = costs[i];
+          if (Number.isFinite(c) && c > 0 && c <= stonesLeft) {
+            roundCost += c;
+            roundIdx.push(i);
+          }
+        }
+      }
+
+      if (roundIdx.length > 1 && Number.isFinite(roundCost) && roundCost <= stonesLeft) {
+        stonesLeft -= roundCost;
+        totalCost += roundCost;
+        totalSteps += roundIdx.length;
+        for (const i of roundIdx) {
+          const nl = lvs[i] + 1;
+          lvs[i] = nl;
+          costs[i] = nl < maxLvs[i] ? getCost(targets[i], nl) : Infinity;
+        }
+        continue;
+      }
+
+      // 余额不足以整轮升时，选出同最低等级里最便宜的 1 项升级
+      let bestIdx = -1;
+      let bestCost = Infinity;
+      for (const i of roundIdx) {
+        if (costs[i] < bestCost) {
+          bestCost = costs[i];
+          bestIdx = i;
+        }
+      }
+      if (bestIdx < 0) break;
       stonesLeft -= bestCost;
       totalCost += bestCost;
       totalSteps += 1;
-      nextLevels.set(bestId, (nextLevels.get(bestId) ?? 0) + 1);
+      const nl = lvs[bestIdx] + 1;
+      lvs[bestIdx] = nl;
+      costs[bestIdx] = nl < maxLvs[bestIdx] ? getCost(targets[bestIdx], nl) : Infinity;
+    }
+
+    for (let i = 0; i < n; i += 1) {
+      nextLevels.set(targets[i], lvs[i]);
     }
     return { totalSteps, totalCost, nextLevels };
   }
@@ -1304,43 +1353,140 @@ export class GameEngine {
     return sim.totalSteps;
   }
 
-  private simulatePillAverage(cap = 400): {
+  private simulatePillAverage(): {
     totalSteps: number;
     totalHerbs: number;
     totalStones: number;
     nextCounts: Map<PillId, number>;
   } {
+    const unlocked = PILL_ORDER.filter((id) => isPillUnlocked(this.save, id));
+    const n = unlocked.length;
     const nextCounts = new Map<PillId, number>();
     for (const id of PILL_ORDER) nextCounts.set(id, this.save.pills[id] ?? 0);
+    if (n === 0) return { totalSteps: 0, totalHerbs: 0, totalStones: 0, nextCounts };
+
+    const cnts = new Array<number>(n);
+    const maxCnts = new Array<number>(n);
+    const herbCosts = new Array<number>(n);
+    const stoneCosts = new Array<number>(n);
+    for (let i = 0; i < n; i += 1) {
+      const id = unlocked[i];
+      const cur = this.save.pills[id] ?? 0;
+      const mx = PILLS[id].maxCount;
+      cnts[i] = cur;
+      maxCnts[i] = mx;
+      if (cur < mx) {
+        const c = getPillCost(id, cur);
+        herbCosts[i] = c.herbs;
+        stoneCosts[i] = c.stones;
+      } else {
+        herbCosts[i] = Infinity;
+        stoneCosts[i] = Infinity;
+      }
+    }
+
     let herbsLeft = this.save.herbs;
     let stonesLeft = this.save.stones;
     let totalSteps = 0;
     let totalHerbs = 0;
     let totalStones = 0;
 
-    for (let iter = 0; iter < cap; iter += 1) {
-      let bestId: PillId | null = null;
-      let bestCnt = Infinity;
-      let bestCost = { herbs: Infinity, stones: Infinity };
-      for (const id of PILL_ORDER) {
-        if (!isPillUnlocked(this.save, id)) continue;
-        const cur = nextCounts.get(id) ?? 0;
-        if (cur >= PILLS[id].maxCount) continue;
-        const c = getPillCost(id, cur);
-        if (!Number.isFinite(c.herbs) || !Number.isFinite(c.stones) || c.herbs > herbsLeft || c.stones > stonesLeft) continue;
-        if (cur < bestCnt || (cur === bestCnt && c.stones < bestCost.stones)) {
-          bestCnt = cur;
-          bestCost = c;
-          bestId = id;
+    while (true) {
+      let minCnt = Infinity;
+      for (let i = 0; i < n; i += 1) {
+        const hc = herbCosts[i];
+        const sc = stoneCosts[i];
+        if (
+          cnts[i] < maxCnts[i] &&
+          Number.isFinite(hc) &&
+          Number.isFinite(sc) &&
+          (hc > 0 || sc > 0) &&
+          hc <= herbsLeft &&
+          sc <= stonesLeft
+        ) {
+          if (cnts[i] < minCnt) minCnt = cnts[i];
         }
       }
-      if (!bestId) break;
-      herbsLeft -= bestCost.herbs;
-      stonesLeft -= bestCost.stones;
-      totalHerbs += bestCost.herbs;
-      totalStones += bestCost.stones;
+      if (minCnt === Infinity) break;
+
+      let roundH = 0;
+      let roundS = 0;
+      let roundCount = 0;
+      const roundIdx: number[] = [];
+      for (let i = 0; i < n; i += 1) {
+        if (cnts[i] === minCnt && cnts[i] < maxCnts[i]) {
+          const hc = herbCosts[i];
+          const sc = stoneCosts[i];
+          if (
+            Number.isFinite(hc) &&
+            Number.isFinite(sc) &&
+            (hc > 0 || sc > 0) &&
+            hc <= herbsLeft &&
+            sc <= stonesLeft
+          ) {
+            roundH += hc;
+            roundS += sc;
+            roundCount += 1;
+            roundIdx.push(i);
+          }
+        }
+      }
+
+      if (
+        roundCount > 1 &&
+        Number.isFinite(roundH) &&
+        Number.isFinite(roundS) &&
+        roundH <= herbsLeft &&
+        roundS <= stonesLeft
+      ) {
+        herbsLeft -= roundH;
+        stonesLeft -= roundS;
+        totalHerbs += roundH;
+        totalStones += roundS;
+        totalSteps += roundCount;
+        for (const i of roundIdx) {
+          const nc = cnts[i] + 1;
+          cnts[i] = nc;
+          if (nc < maxCnts[i]) {
+            const c = getPillCost(unlocked[i], nc);
+            herbCosts[i] = c.herbs;
+            stoneCosts[i] = c.stones;
+          } else {
+            herbCosts[i] = Infinity;
+            stoneCosts[i] = Infinity;
+          }
+        }
+        continue;
+      }
+
+      let bestIdx = -1;
+      let bestStoneCost = Infinity;
+      for (const i of roundIdx) {
+        if (stoneCosts[i] < bestStoneCost) {
+          bestStoneCost = stoneCosts[i];
+          bestIdx = i;
+        }
+      }
+      if (bestIdx < 0) break;
+      herbsLeft -= herbCosts[bestIdx];
+      stonesLeft -= stoneCosts[bestIdx];
+      totalHerbs += herbCosts[bestIdx];
+      totalStones += stoneCosts[bestIdx];
       totalSteps += 1;
-      nextCounts.set(bestId, (nextCounts.get(bestId) ?? 0) + 1);
+      const nc = cnts[bestIdx] + 1;
+      cnts[bestIdx] = nc;
+      if (nc < maxCnts[bestIdx]) {
+        const c = getPillCost(unlocked[bestIdx], nc);
+        herbCosts[bestIdx] = c.herbs;
+        stoneCosts[bestIdx] = c.stones;
+      } else {
+        herbCosts[bestIdx] = Infinity;
+        stoneCosts[bestIdx] = Infinity;
+      }
+    }
+
+    for (let i = 0; i < n; i += 1) {
+      nextCounts.set(unlocked[i], cnts[i]);
     }
     return { totalSteps, totalHerbs, totalStones, nextCounts };
   }
