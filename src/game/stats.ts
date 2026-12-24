@@ -345,85 +345,103 @@ function buildNonEquipSnapshot(save: SaveData): NonEquipSnapshot {
   flat.lifesteal += wChaosBeast * 0.01;
   flat.critMult += wChaosBeast * 0.08;
 
-  // 4. 被动心法（11 门，归入桶 2B 修行养成累加池，取消独立 daoPassiveMult）
-  const focusLv = save.skills.spirit_focus ?? 0;
-  if (focusLv > 0) {
-    flat.qiGainPct += focusLv * 0.08;
-    flat.stoneGainPct += focusLv * 0.07;
-    flat.dropLuck += focusLv * 0.05;
+  // 4. 被动心法（20 门专精 1~2 词条心法，归入桶 2B 修行养成累加池 + 阶梯质变）
+  const sk = save.skills;
+  const focusLv = sk.spirit_focus ?? 0;
+  if (focusLv > 0) flat.qiGainPct += focusLv * 0.08;
+
+  const fortuneVeinLv = sk.pass_fortune_vein ?? 0;
+  if (fortuneVeinLv > 0) flat.stoneGainPct += fortuneVeinLv * 0.08;
+
+  const ironLv = sk.iron_body ?? 0;
+  if (ironLv > 0) pct.maxHp += ironLv * 0.07;
+
+  const aegisWallLv = sk.pass_aegis_wall ?? 0;
+  if (aegisWallLv > 0) {
+    pct.def += aegisWallLv * 0.08;
+    flat.dmgReduce += aegisWallLv * 0.007;
   }
-  const ironLv = save.skills.iron_body ?? 0;
-  if (ironLv > 0) {
-    pct.maxHp += ironLv * 0.06;
-    pct.def += ironLv * 0.06;
-    flat.dmgReduce += ironLv * 0.008;
+
+  const bladeEdgeLv = sk.pass_blade_edge ?? 0;
+  if (bladeEdgeLv > 0) pct.atk += bladeEdgeLv * 0.06;
+
+  const swiftWindLv = sk.pass_swift_wind ?? 0;
+  if (swiftWindLv > 0) pct.atkSpeed += swiftWindLv * 0.028;
+
+  const keenEyeLv = sk.pass_keen_eye ?? 0;
+  if (keenEyeLv > 0) flat.critChance += keenEyeLv * 0.011;
+
+  const armorPierceLv = sk.pass_armor_pierce ?? 0;
+  if (armorPierceLv > 0) flat.penetration += armorPierceLv * 0.016;
+
+  const zenCdLv = sk.pass_zen_cd ?? 0;
+  if (zenCdLv > 0) rawCdReduce += zenCdLv * 0.009;
+
+  const luckyStarLv = sk.pass_lucky_star ?? 0;
+  if (luckyStarLv > 0) flat.dropLuck += luckyStarLv * 0.05;
+
+  const finalDaoLv = sk.pass_final_dao ?? 0;
+  if (finalDaoLv > 0) flat.finalDmgPct += finalDaoLv * 0.015;
+
+  const passFoxLv = sk.tower_pass_fox ?? 0;
+  if (passFoxLv > 0) flat.dodgeChance += passFoxLv * 0.014;
+
+  const passFlameLv = sk.tower_pass_flame ?? 0;
+  if (passFlameLv > 0) flat.critMult += passFlameLv * 0.07;
+
+  const passSwordLv = sk.tower_pass_sword ?? 0;
+  if (passSwordLv > 0) flat.comboChance += passSwordLv * 0.015;
+
+  const passSoulLv = sk.tower_pass_soul ?? 0;
+  if (passSoulLv > 0) flat.lifesteal += passSoulLv * 0.009;
+
+  const passThunderLv = sk.tower_pass_thunder ?? 0;
+  if (passThunderLv > 0) flat.skillPowerPct += passThunderLv * 0.07;
+
+  const passStarLv = sk.tower_pass_star ?? 0;
+  if (passStarLv > 0) flat.petPowerPct += passStarLv * 0.08;
+
+  const passDaoLv = sk.tower_pass_dao ?? 0;
+  if (passDaoLv > 0) {
+    flat.finalDmgPct += passDaoLv * 0.018;
+    flat.qiGainPct += passDaoLv * 0.04;
   }
-  const passFoxLv = save.skills.tower_pass_fox ?? 0;
-  if (passFoxLv > 0) {
-    flat.dodgeChance += passFoxLv * 0.012;
-    pct.atkSpeed += passFoxLv * 0.025;
-    flat.dropLuck += passFoxLv * 0.03;
-  }
-  const passFlameLv = save.skills.tower_pass_flame ?? 0;
-  if (passFlameLv > 0) {
-    pct.atk += passFlameLv * 0.05;
-    flat.skillPowerPct += passFlameLv * 0.04;
-    flat.critMult += passFlameLv * 0.05;
-  }
-  const passSwordLv = save.skills.tower_pass_sword ?? 0;
-  if (passSwordLv > 0) {
-    flat.comboChance += passSwordLv * 0.012;
-    flat.penetration += passSwordLv * 0.016;
-    flat.critChance += passSwordLv * 0.008;
-  }
-  const passSoulLv = save.skills.tower_pass_soul ?? 0;
-  if (passSoulLv > 0) {
-    flat.lifesteal += passSoulLv * 0.007;
-    pct.maxHp += passSoulLv * 0.06;
-    flat.dmgReduce += passSoulLv * 0.008;
-  }
-  const passThunderLv = save.skills.tower_pass_thunder ?? 0;
-  if (passThunderLv > 0) {
-    rawCdReduce += passThunderLv * 0.009;
-    flat.skillPowerPct += passThunderLv * 0.05;
-    flat.penetration += passThunderLv * 0.014;
-  }
-  const passStarLv = save.skills.tower_pass_star ?? 0;
-  if (passStarLv > 0) {
-    flat.petPowerPct += passStarLv * 0.07;
-    flat.qiGainPct += passStarLv * 0.06;
-    flat.stoneGainPct += passStarLv * 0.06;
-  }
-  const passSlayerLv = save.skills.hunt_pass_slayer ?? 0;
+
+  const passSlayerLv = sk.hunt_pass_slayer ?? 0;
   if (passSlayerLv > 0) {
-    pct.atk += passSlayerLv * 0.06;
-    flat.critMult += passSlayerLv * 0.06;
-    flat.penetration += passSlayerLv * 0.015;
+    pct.atk += passSlayerLv * 0.07;
+    flat.critMult += passSlayerLv * 0.05;
   }
-  const passDevourLv = save.skills.hunt_pass_devour ?? 0;
+
+  const passDevourLv = sk.hunt_pass_devour ?? 0;
   if (passDevourLv > 0) {
     flat.lifesteal += passDevourLv * 0.008;
     flat.dropLuck += passDevourLv * 0.04;
   }
-  const passDaoLv = save.skills.tower_pass_dao ?? 0;
-  if (passDaoLv > 0) {
-    flat.qiGainPct += passDaoLv * 0.03;
-    flat.stoneGainPct += passDaoLv * 0.03;
-  }
+
   const totalPassiveLv =
     focusLv +
+    fortuneVeinLv +
     ironLv +
+    aegisWallLv +
+    bladeEdgeLv +
+    swiftWindLv +
+    keenEyeLv +
+    armorPierceLv +
+    zenCdLv +
+    luckyStarLv +
+    finalDaoLv +
     passFoxLv +
     passFlameLv +
     passSwordLv +
     passSoulLv +
     passThunderLv +
     passStarLv +
+    passDaoLv +
     passSlayerLv +
-    passDevourLv +
-    passDaoLv;
+    passDevourLv;
   const passiveTier = getCultivationStaircaseInfo(totalPassiveLv);
-  const passiveBonus = Math.pow(totalPassiveLv, 0.62) * 0.07 * passiveTier.mult;
+  const passiveBonus = Math.pow(totalPassiveLv, 0.62) * 0.055 * passiveTier.mult;
 
   // 桶 2B：单一修行养成累加池（灵根 + 丹道 + 灵兽 + 心法）
   const cultivationMult = 1 + rootBonus + pillBonus + petBonus + passiveBonus;

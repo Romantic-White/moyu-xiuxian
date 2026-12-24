@@ -141,7 +141,16 @@ export type ActiveSkillId =
 
 export type PassiveSkillId =
   | 'spirit_focus'
+  | 'pass_fortune_vein'
   | 'iron_body'
+  | 'pass_aegis_wall'
+  | 'pass_blade_edge'
+  | 'pass_swift_wind'
+  | 'pass_keen_eye'
+  | 'pass_armor_pierce'
+  | 'pass_zen_cd'
+  | 'pass_lucky_star'
+  | 'pass_final_dao'
   | 'tower_pass_fox'
   | 'tower_pass_flame'
   | 'tower_pass_sword'
