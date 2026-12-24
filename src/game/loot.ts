@@ -1,4 +1,5 @@
 import {
+  floorEconScale,
   GEAR_SET_ORDER,
   GEAR_SETS,
   levelScale,
@@ -270,7 +271,10 @@ export function generateEquipment(
 
 export function getSalvageValue(item: EquipmentItem): number {
   const rMeta = RARITIES[item.rarity];
-  return Math.max(3, Math.round(4 * levelScale(item.itemLevel) * 0.45 * rMeta.salvageMult));
+  return Math.min(
+    1e270,
+    Math.max(4, Math.round(1.6 * floorEconScale(item.itemLevel) * Math.pow(rMeta.salvageMult, 0.55)))
+  );
 }
 
 export function createStarterWeapon(): EquipmentItem {

@@ -1,15 +1,15 @@
 import { getPrimaryEnemy } from '../game/combat';
 import {
+  getHerbTrialConfig,
+  getHuntTrialConfig,
   getRealmMajorIndexByLevel,
   getSecretRealmByIndex,
   getSecretRealmTheme,
+  getSwordTrialConfig,
   getTowerStageConfig,
-  HERB_TRIALS,
-  HUNT_TRIALS,
   MONSTER_RARITIES,
   PETS,
   RARITIES,
-  SWORD_TRIALS,
 } from '../game/data';
 import type { GameEngine } from '../game/engine';
 import type { EnemyState, VisualEvent } from '../game/types';
@@ -768,10 +768,10 @@ export class BattleCanvas {
           ch.mode === 'tower'
             ? getTowerStageConfig(ch.stage).realmIndex
             : ch.mode === 'herb'
-              ? HERB_TRIALS[Math.max(0, Math.min(HERB_TRIALS.length - 1, ch.stage - 1))].realmIndex
+              ? getHerbTrialConfig(ch.stage).realmIndex
               : ch.mode === 'sword'
-                ? SWORD_TRIALS[Math.max(0, Math.min(SWORD_TRIALS.length - 1, ch.stage - 1))].realmIndex
-                : HUNT_TRIALS[Math.max(0, Math.min(HUNT_TRIALS.length - 1, ch.stage - 1))].realmIndex
+                ? getSwordTrialConfig(ch.stage).realmIndex
+                : getHuntTrialConfig(ch.stage).realmIndex
         )
       : getSecretRealmTheme(this.engine.save.floor);
 

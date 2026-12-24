@@ -1,5 +1,8 @@
 import { getBestiaryStar } from '../game/bestiary';
 import {
+  getHerbTrialConfig,
+  getHuntTrialConfig,
+  getSwordTrialConfig,
   getTowerStageConfig,
   HERB_TRIALS,
   HUNT_TRIALS,
@@ -29,12 +32,14 @@ export class TowerModal {
     const herbCleared = save.herbCleared ?? 0;
     const swordCleared = save.swordCleared ?? 0;
     const huntCleared = save.huntCleared ?? 0;
+    const formatTabProg = (cleared: number, fixedTotal: number): string =>
+      cleared > fixedTotal ? `${fixedTotal}+${cleared - fixedTotal}` : `${cleared}/${fixedTotal}`;
 
     const modeTabs: Array<{ id: ChallengeMode; name: string; prog: string; sub: string }> = [
-      { id: 'tower', name: '镇妖塔', prog: `${towerCleared}/12`, sub: '被动 · 灵兽 · 至尊图鉴' },
-      { id: 'herb', name: '灵药秘境', prog: `${herbCleared}/${HERB_TRIALS.length}`, sub: '妖潮连战 · 解锁古丹方' },
-      { id: 'sword', name: '古剑试炼', prog: `${swordCleared}/${SWORD_TRIALS.length}`, sub: '20s竞速 · 解锁主动神通' },
-      { id: 'hunt', name: '洪荒猎场', prog: `${huntCleared}/${HUNT_TRIALS.length}`, sub: '双王夹击 · 灵兽/被动/终极增幅' },
+      { id: 'tower', name: '镇妖塔', prog: formatTabProg(towerCleared, TOWER_STAGES.length), sub: '被动 · 灵兽 · 至尊图鉴' },
+      { id: 'herb', name: '灵药秘境', prog: formatTabProg(herbCleared, HERB_TRIALS.length), sub: '妖潮连战 · 解锁古丹方' },
+      { id: 'sword', name: '古剑试炼', prog: formatTabProg(swordCleared, SWORD_TRIALS.length), sub: '20s竞速 · 解锁主动神通' },
+      { id: 'hunt', name: '洪荒猎场', prog: formatTabProg(huntCleared, HUNT_TRIALS.length), sub: '双王夹击 · 灵兽/被动/终极增幅' },
     ];
 
     const tabsHtml = modeTabs
@@ -61,13 +66,14 @@ export class TowerModal {
         const nextEndless = towerCleared + 1;
         const cfg = getTowerStageConfig(nextEndless);
         const dropMeta = RARITIES[cfg.minDropRarity];
+        const isCurrentEndless = activeCh?.mode === 'tower' && activeCh.stage === nextEndless;
         extraBar = `
           <div class="tower-endless-bar">
             <div class="tower-endless-info">
               <strong class="serif" style="color:#ffe875">无尽镇妖已开启 · 第 ${nextEndless} 重【${cfg.name}】</strong>
               <span class="mono">推荐 ${cfg.recommendedFloor}层 · 保底<em style="color:${dropMeta.color};font-style:normal">${dropMeta.name}</em></span>
             </div>
-            <button class="act-btn gold" type="button" data-trial-go="tower:${nextEndless}">挑战第 ${nextEndless} 重</button>
+            <button class="act-btn gold" type="button" data-trial-go="tower:${nextEndless}" ${isCurrentEndless ? 'disabled' : ''}>${isCurrentEndless ? '激战中' : `挑战第 ${nextEndless} 重`}</button>
           </div>
         `;
       }
@@ -126,6 +132,28 @@ export class TowerModal {
       }).join('');
     } else if (this.activeMode === 'herb') {
       ruleBanner = `3 波密集 1v4 妖潮连战（波间不回满血，限时75秒）· 首通解锁古丹方并赐巨额灵草 · 右上可切换「自动推关 / 自动重刷 / 单次挑战」`;
+      if (herbCleared >= HERB_TRIALS.length) {
+        const nextEndless = herbCleared + 1;
+        const cfg = getHerbTrialConfig(nextEndless);
+        const isCurrentNext = activeCh?.mode === 'herb' && activeCh.stage === nextEndless;
+        const isCurrentFarm = activeCh?.mode === 'herb' && activeCh.stage === herbCleared;
+        const farmBtn =
+          herbCleared > HERB_TRIALS.length
+            ? `<button class="act-btn primary" type="button" data-trial-go="herb:${herbCleared}" ${isCurrentFarm ? 'disabled' : ''}>${isCurrentFarm ? '刷草中' : `重刷第 ${herbCleared} 阶`}</button>`
+            : '';
+        extraBar = `
+          <div class="tower-endless-bar">
+            <div class="tower-endless-info">
+              <strong class="serif" style="color:#82d99b">无尽药境已开启 · 第 ${nextEndless} 阶【${cfg.name}】</strong>
+              <span class="mono">推荐 ${cfg.recommendedFloor}层 · 首通 +${formatNum(cfg.herbReward)}灵草 · 重刷 +${formatNum(cfg.repeatHerbReward)}灵草</span>
+            </div>
+            <div style="display:flex;gap:8px;flex-shrink:0">
+              ${farmBtn}
+              <button class="act-btn gold" type="button" data-trial-go="herb:${nextEndless}" ${isCurrentNext ? 'disabled' : ''}>${isCurrentNext ? '激战中' : `挑战第 ${nextEndless} 阶`}</button>
+            </div>
+          </div>
+        `;
+      }
       cardsHtml = HERB_TRIALS.map((cfg) => {
         const isCleared = cfg.stage <= herbCleared;
         const isUnlocked = cfg.stage <= herbCleared + 1;
@@ -162,7 +190,11 @@ export class TowerModal {
                 <span>推荐 ${cfg.recommendedFloor}层 · 1v4×${cfg.waves}</span>
                 <span class="accent-herb">${isCleared ? `重复 +${formatNum(cfg.repeatHerbReward)}灵草` : `首通 +${formatNum(cfg.herbReward)}灵草`}</span>
               </div>
-              <div class="tower-unlock-line ${isCleared ? 'done' : ''}">${isCleared ? '✓ 已解锁' : '★ 首通解锁'} ${cfg.unlockRewardText}</div>
+              ${
+                cfg.unlockRewardText
+                  ? `<div class="tower-unlock-line ${isCleared ? 'done' : ''}">${isCleared ? '✓ 已解锁' : '★ 首通解锁'} ${cfg.unlockRewardText}</div>`
+                  : ''
+              }
               <div class="tower-reward-row">
                 <span class="tower-reward-chip gold">${isCleared ? '丹方已录' : `首通 +${formatNum(cfg.herbReward)}灵草`}</span>
                 <button class="mini-act-btn ${isUnlocked && !isCurrent ? 'primary' : ''}" type="button"
@@ -174,6 +206,20 @@ export class TowerModal {
       }).join('');
     } else if (this.activeMode === 'sword') {
       ruleBanner = `20 秒极速输出斩碑（剑碑极低伤害、高护甲，纯考验爆发配置）· 首通领悟高阶主动神通`;
+      if (swordCleared >= SWORD_TRIALS.length) {
+        const nextEndless = swordCleared + 1;
+        const cfg = getSwordTrialConfig(nextEndless);
+        const isCurrentEndless = activeCh?.mode === 'sword' && activeCh.stage === nextEndless;
+        extraBar = `
+          <div class="tower-endless-bar">
+            <div class="tower-endless-info">
+              <strong class="serif" style="color:#94fff6">无尽剑碑已开启 · 第 ${nextEndless} 碑【${cfg.name}】</strong>
+              <span class="mono">推荐 ${cfg.recommendedFloor}层 · ${cfg.timeLimitSec}s竞速 · 海量修石</span>
+            </div>
+            <button class="act-btn gold" type="button" data-trial-go="sword:${nextEndless}" ${isCurrentEndless ? 'disabled' : ''}>${isCurrentEndless ? '激战中' : `挑战第 ${nextEndless} 碑`}</button>
+          </div>
+        `;
+      }
       cardsHtml = SWORD_TRIALS.map((cfg) => {
         const isCleared = cfg.stage <= swordCleared;
         const isUnlocked = cfg.stage <= swordCleared + 1;
@@ -206,7 +252,11 @@ export class TowerModal {
                 <span>推荐 ${cfg.recommendedFloor}层 · 极速爆发</span>
                 <span>限时 ${cfg.timeLimitSec} 秒</span>
               </div>
-              <div class="tower-unlock-line ${isCleared ? 'done' : ''}">${isCleared ? '✓ 已领悟' : '★ 首通领悟'} ${cfg.unlockRewardText}</div>
+              ${
+                cfg.unlockRewardText
+                  ? `<div class="tower-unlock-line ${isCleared ? 'done' : ''}">${isCleared ? '✓ 已领悟' : '★ 首通领悟'} ${cfg.unlockRewardText}</div>`
+                  : ''
+              }
               <div class="tower-reward-row">
                 <span class="tower-reward-chip gold">${isCleared ? '神通已悟' : '首通领悟'}</span>
                 <button class="mini-act-btn ${isUnlocked && !isCurrent ? 'gold' : ''}" type="button"
@@ -218,6 +268,21 @@ export class TowerModal {
       }).join('');
     } else {
       ruleBanner = `双古神同屏夹击（1v2 硬核决战，限时60秒）· 首通解锁猎场专属灵兽、被动与六阶终极全攻血 +25% 特权`;
+      if (huntCleared >= HUNT_TRIALS.length) {
+        const nextEndless = huntCleared + 1;
+        const cfg = getHuntTrialConfig(nextEndless);
+        const dropMeta = RARITIES[cfg.minDropRarity];
+        const isCurrentEndless = activeCh?.mode === 'hunt' && activeCh.stage === nextEndless;
+        extraBar = `
+          <div class="tower-endless-bar">
+            <div class="tower-endless-info">
+              <strong class="serif" style="color:#ff9e7d">无尽猎场已开启 · 第 ${nextEndless} 阶【${cfg.name}】</strong>
+              <span class="mono">推荐 ${cfg.recommendedFloor}层 · 保底<em style="color:${dropMeta.color};font-style:normal">${dropMeta.name}</em> · 灵石灵草</span>
+            </div>
+            <button class="act-btn gold" type="button" data-trial-go="hunt:${nextEndless}" ${isCurrentEndless ? 'disabled' : ''}>${isCurrentEndless ? '激战中' : `挑战第 ${nextEndless} 阶`}</button>
+          </div>
+        `;
+      }
       cardsHtml = HUNT_TRIALS.map((cfg) => {
         const isCleared = cfg.stage <= huntCleared;
         const isUnlocked = cfg.stage <= huntCleared + 1;
@@ -255,7 +320,11 @@ export class TowerModal {
               <div class="tower-meta-row mono">
                 <span>推荐 ${cfg.recommendedFloor}层 · ${cfg.bossA.name} & ${cfg.bossB.name}</span>
               </div>
-              <div class="tower-unlock-line ${isCleared ? 'done' : ''}">${isCleared ? '✓ 已解锁' : '★ 首通解锁'} ${cfg.unlockRewardText}</div>
+              ${
+                cfg.unlockRewardText
+                  ? `<div class="tower-unlock-line ${isCleared ? 'done' : ''}">${isCleared ? '✓ 已解锁' : '★ 首通解锁'} ${cfg.unlockRewardText}</div>`
+                  : ''
+              }
               <div class="tower-reward-row">
                 <span class="tower-reward-chip" style="color:${dropMeta.color};border-color:${dropMeta.border};background:${dropMeta.bgTint}">保底${dropMeta.name}</span>
                 <span class="tower-reward-chip gold">${isCleared ? '已通关' : '首通解锁'}</span>
@@ -268,8 +337,22 @@ export class TowerModal {
       }).join('');
     }
 
-    const totalCleared = Math.min(12, towerCleared) + herbCleared + swordCleared + huntCleared;
-    const totalStages = 12 + HERB_TRIALS.length + SWORD_TRIALS.length + HUNT_TRIALS.length;
+    const totalCleared =
+      Math.min(TOWER_STAGES.length, towerCleared) +
+      Math.min(HERB_TRIALS.length, herbCleared) +
+      Math.min(SWORD_TRIALS.length, swordCleared) +
+      Math.min(HUNT_TRIALS.length, huntCleared);
+    const totalStages =
+      TOWER_STAGES.length + HERB_TRIALS.length + SWORD_TRIALS.length + HUNT_TRIALS.length;
+    const totalEndless =
+      Math.max(0, towerCleared - TOWER_STAGES.length) +
+      Math.max(0, herbCleared - HERB_TRIALS.length) +
+      Math.max(0, swordCleared - SWORD_TRIALS.length) +
+      Math.max(0, huntCleared - HUNT_TRIALS.length);
+    const headerProgressText =
+      totalEndless > 0
+        ? `总进度 ${totalCleared}/${totalStages} · 无尽 +${totalEndless}`
+        : `总进度 ${totalCleared}/${totalStages}`;
     const trialMode = engine.getTrialMode();
     const modeLabel =
       trialMode === 'auto_next'
@@ -295,7 +378,7 @@ export class TowerModal {
           <div class="modal-head-row">
             <div class="bestiary-title-wrap">
               <h2 class="serif">秘境历练 · 四大试炼</h2>
-              <span class="version-tag mono">总进度 ${totalCleared}/${totalStages}</span>
+              <span class="version-tag mono">${headerProgressText}</span>
             </div>
             <div class="tower-head-actions">
               <button class="act-btn ${trialMode === 'auto_next' ? 'gold' : trialMode === 'auto_repeat' ? 'primary' : ''}" type="button" data-trial-mode-cycle

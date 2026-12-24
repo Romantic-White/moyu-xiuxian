@@ -48,6 +48,12 @@ function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v));
 }
 
+/** 双曲边际递减曲线：消除死墙硬顶，任意高投入始终保有渐近提升 */
+function hyperbolicCap(raw: number, cap: number, halfPoint: number): number {
+  const x = Math.max(0, raw);
+  return (cap * x) / (x + halfPoint);
+}
+
 /** 百分比加法池软递减（300% 以内 100% 实算，超过后平滑收敛，避免多养成叠加导致战力崩坏） */
 function softCapPct(v: number): number {
   if (v <= 3) return Math.max(0, v);
@@ -67,10 +73,10 @@ export function computePlayerStats(
   const stage = Math.max(0, save.tribulationStage);
   const majorRealmCount = Math.floor(stage / 3);
 
-  // 独立乘区 1：大境界与渡劫质变乘区（每小阶 ×1.16，每大境额外 ×1.30；鸿蒙境每 500 级额外 ×1.35 鸿蒙跃迁）
+  // 独立乘区 1：大境界与渡劫质变乘区（每小阶 ×1.13，每大境额外 ×1.22；鸿蒙境每 500 级额外 ×1.28 鸿蒙跃迁）
   const hongmengTier = Math.max(0, Math.floor((lv - 2700) / 500));
   const realmBreakMult =
-    Math.pow(1.16, stage) * Math.pow(1.3, majorRealmCount) * Math.pow(1.35, hongmengTier);
+    Math.pow(1.13, stage) * Math.pow(1.22, majorRealmCount) * Math.pow(1.28, hongmengTier);
 
   const base: Record<StatKey, number> = {
     maxHp: Math.round(145 * scale),
@@ -78,7 +84,7 @@ export function computePlayerStats(
     def: Math.round(11 * scale),
     critChance: 0.06 + stage * 0.012,
     critMult: 1.6,
-    atkSpeed: 1.0 + Math.min(0.6, stage * 0.025),
+    atkSpeed: 1.05 + stage * 0.025,
     lifesteal: 0,
     penetration: stage * 0.015,
     comboChance: 0.04,
@@ -159,12 +165,12 @@ export function computePlayerStats(
     });
   }
 
-  // 3. 五行灵根 + 收敛灵根共鸣乘区（每 50 重里程碑额外 ×1.12，匹配无限成长）
+  // 3. 五行灵根 + 收敛灵根共鸣乘区（每 100 重里程碑额外 ×1.08，匹配无限成长）
   const roots = save.roots;
   const totalRootLv = ELEMENT_ROOT_ORDER.reduce((acc, id) => acc + (roots[id] ?? 0), 0);
   const rootMult =
-    (1 + Math.pow(totalRootLv, 0.78) * 0.08 + Math.floor(totalRootLv / 10) * 0.06) *
-    Math.pow(1.12, Math.floor(totalRootLv / 50));
+    (1 + Math.pow(totalRootLv, 0.72) * 0.06 + Math.floor(totalRootLv / 10) * 0.05) *
+    Math.pow(1.08, Math.floor(totalRootLv / 100));
   pct.atk += (roots.metal ?? 0) * 0.04;
   flat.penetration += (roots.metal ?? 0) * 0.014;
   flat.comboChance += (roots.metal ?? 0) * 0.01;
@@ -209,8 +215,8 @@ export function computePlayerStats(
     nTaixuPill +
     nHongmengPill;
   const pillMult =
-    (1 + Math.pow(totalPills, 0.76) * 0.09 + nHongmengPill * 0.03) *
-    Math.pow(1.1, Math.floor(totalPills / 40));
+    (1 + Math.pow(totalPills, 0.7) * 0.07 + nHongmengPill * 0.02) *
+    Math.pow(1.07, Math.floor(totalPills / 100));
 
   flat.maxHp += nPeiyuan * 60;
   pct.maxHp += nPeiyuan * 0.02;
@@ -271,7 +277,7 @@ export function computePlayerStats(
     (pets.ice_phoenix ?? 0) +
     (pets.chaos_beast ?? 0);
   const petAuraMult =
-    (1 + Math.pow(totalPetLv, 0.75) * 0.07) * Math.pow(1.1, Math.floor(totalPetLv / 50));
+    (1 + Math.pow(totalPetLv, 0.7) * 0.06) * Math.pow(1.07, Math.floor(totalPetLv / 100));
 
   const petWeight = (id: PetId): number => {
     const plv = pets[id] ?? 0;
@@ -438,39 +444,34 @@ export function computePlayerStats(
   flat.finalDmgPct += talent.finalDmgPct;
   flat.dropLuck += talent.dropLuck + bestiary.dropLuckBonus;
 
-  // 8. 属性溢出软收敛转化（撞上限仍有持续收益，避免无限线性放大撑爆战力）
-  const rawCritChance = base.critChance + flat.critChance;
-  const critChance = clamp(rawCritChance, 0.05, 0.9);
-  const overflowCritBonus = Math.min(3.5, Math.sqrt(Math.max(0, rawCritChance - 0.9)) * 1.4);
+  // 8. 双曲平滑边际递减曲线 + 温和精通转化（取消硬上限死墙，每级堆叠始终有实效）
+  const rawCrit = base.critChance + flat.critChance;
+  const critChance = hyperbolicCap(rawCrit, 0.92, 0.45);
+  const overflowCritBonus = Math.log1p(Math.max(0, rawCrit - 1.0)) * 0.35;
 
-  const cdReduce = clamp(rawCdReduce, 0, 0.4);
-  const overflowSkillMult = 1 + Math.log1p(Math.max(0, rawCdReduce - 0.4) * 4) * 0.35;
+  const cdReduce = hyperbolicCap(rawCdReduce, 0.55, 0.45);
+  const overflowSkillMult = 1 + Math.log1p(Math.max(0, rawCdReduce - 0.8)) * 0.16;
 
   const rawPen = base.penetration + flat.penetration;
-  const penetration = clamp(rawPen, 0, 0.78);
-  const overflowPenDmg = Math.max(0, rawPen - 0.78) * 1.4;
+  const penetration = hyperbolicCap(rawPen, 0.82, 0.7);
 
   const rawCombo = base.comboChance + flat.comboChance;
-  const comboChance = clamp(rawCombo, 0, 0.72);
-  const overflowComboDmg = Math.max(0, rawCombo - 0.72) * 1.2;
+  const comboChance = hyperbolicCap(rawCombo, 0.78, 0.65);
 
   const rawDodge = base.dodgeChance + flat.dodgeChance;
-  const dodgeChance = clamp(rawDodge, 0, 0.72);
-  const overflowDodgeDmg = Math.max(0, rawDodge - 0.72) * 1.1;
+  const dodgeChance = hyperbolicCap(rawDodge, 0.76, 0.75);
 
-  const overflowDmgMult = 1 + Math.log1p((overflowPenDmg + overflowComboDmg + overflowDodgeDmg) * 2.5) * 0.35;
+  const overflowDmgMult = 1 + Math.log1p(Math.max(0, rawPen + rawCombo + rawDodge - 1.5)) * 0.18;
 
-  const rawDmgReduce = base.dmgReduce + flat.dmgReduce;
-  const dmgReduce = clamp(rawDmgReduce, 0, 0.78);
-  const overflowDrHp = Math.max(0, rawDmgReduce - 0.78) * 1.6;
+  const rawDr = base.dmgReduce + flat.dmgReduce;
+  const dmgReduce = hyperbolicCap(rawDr, 0.8, 0.65);
 
-  const rawLifesteal = base.lifesteal + flat.lifesteal;
-  const lifesteal = clamp(rawLifesteal, 0, 0.38);
-  const overflowLsHp = Math.max(0, rawLifesteal - 0.38) * 1.5;
+  const rawLs = base.lifesteal + flat.lifesteal;
+  const lifesteal = hyperbolicCap(rawLs, 0.42, 0.45);
 
-  const overflowHpMult = 1 + Math.log1p((overflowDrHp + overflowLsHp) * 2.5) * 0.35;
+  const overflowHpMult = 1 + Math.log1p(Math.max(0, rawDr + rawLs - 1.0)) * 0.18;
 
-  // 9. 汇总五大收敛独立乘区（境界 / 日常修为养成融合池 / 收集探索 / 星图轮回 / 溢出微增）
+  // 9. 汇总五大收敛独立乘区（境界 / 日常修为养成融合池 / 收集探索 / 星图轮回 / 精通微增）
   const huntApexMult = (save.huntCleared ?? 0) >= 6 ? 1.25 : 1;
   const cultivationMult =
     (1 + (rootMult - 1) + (pillMult - 1) + (petAuraMult - 1)) * daoPassiveMult;
@@ -504,32 +505,44 @@ export function computePlayerStats(
     5,
     Math.round((base.atk + flat.atk) * (1 + softCapPct(pct.atk)) * totalDmgMult)
   );
-  const hpBonusAtk = talent.hpToAtkRatio > 0 ? Math.round(maxHp * talent.hpToAtkRatio) : 0;
+  const cappedHpToAtk = Math.min(0.08, talent.hpToAtkRatio);
+  const hpBonusAtk = cappedHpToAtk > 0 ? Math.round(maxHp * cappedHpToAtk) : 0;
   const atk = Math.max(5, Math.round((rawAtk + hpBonusAtk) * finalDmgMult));
   const def = Math.max(
     0,
-    Math.round((base.def + flat.def) * (1 + softCapPct(pct.def)) * realmBreakMult * cultivationMult * setHpMult)
+    Math.round((base.def + flat.def) * (1 + softCapPct(pct.def)) * totalHpMult)
   );
 
-  const critMult = clamp(base.critMult + flat.critMult + overflowCritBonus, 1.5, 8.0);
-  const atkSpeed = clamp((base.atkSpeed + flat.atkSpeed) * (1 + Math.min(2.2, pct.atkSpeed)), 0.6, 4.2);
+  const rawCritMult = Math.max(1.5, base.critMult + flat.critMult + overflowCritBonus);
+  const critMult =
+    rawCritMult <= 2.5 ? rawCritMult : 2.5 + Math.pow(rawCritMult - 2.5, 0.45) * 0.95;
+  const atkSpeed = clamp(
+    (base.atkSpeed + flat.atkSpeed) * (1 + hyperbolicCap(pct.atkSpeed, 2.8, 1.8)),
+    0.6,
+    4.8
+  );
 
-  const resMult =
-    Math.pow(bestiary.resMult * talent.resMult * ascensionMult * daoPassiveMult, 0.72) * setResMult;
-  const qiGainMult = Math.max(1, (1 + softCapPct(base.qiGainPct + flat.qiGainPct)) * resMult);
-  const stoneGainMult = Math.max(1, (1 + softCapPct(base.stoneGainPct + flat.stoneGainPct)) * resMult);
-  const dropLuck = clamp(base.dropLuck + flat.dropLuck, 0, 5.0);
+  const rawRes = bestiary.resMult * talent.resMult * ascensionMult * daoPassiveMult;
+  const resMult = Math.pow(Math.max(1, rawRes), 0.36) * setResMult;
+  const qiGainMult = Math.max(
+    1,
+    (1 + Math.pow(Math.max(0, flat.qiGainPct), 0.65) * 0.85) * Math.min(25, resMult)
+  );
+  const stoneGainMult = Math.max(
+    1,
+    (1 + Math.pow(Math.max(0, flat.stoneGainPct), 0.7) * 0.9) * resMult
+  );
+  const rawDropLuck = base.dropLuck + flat.dropLuck;
+  const dropLuck = hyperbolicCap(rawDropLuck, 6.0, 4.5);
+  const rawSkillFactor =
+    (1 + Math.max(0, base.skillPowerPct + flat.skillPowerPct)) * Math.max(1, talent.skillMult);
   const skillPowerMult = Math.max(
     1,
-    (1 + softCapPct(base.skillPowerPct + flat.skillPowerPct)) *
-      talent.skillMult *
-      setSkillMult *
-      overflowSkillMult
+    Math.pow(rawSkillFactor, 0.22) * setSkillMult * overflowSkillMult
   );
-  const petPowerMult = Math.max(
-    1,
-    (1 + softCapPct(base.petPowerPct + flat.petPowerPct)) * talent.petMult * setPetMult
-  );
+  const rawPetFactor =
+    (1 + Math.max(0, base.petPowerPct + flat.petPowerPct)) * Math.max(1, talent.petMult);
+  const petPowerMult = Math.max(1, Math.pow(rawPetFactor, 0.22) * setPetMult);
 
   const maxEquippedSkills = getMaxEquippedSkills(talent.maxSkillsBonus);
   const maxActivePets = getMaxActivePets(talent.maxPetsBonus);

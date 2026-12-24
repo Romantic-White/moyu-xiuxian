@@ -11,6 +11,8 @@ import {
   getBagExpandCost,
   getBreakthroughConfig,
   getForgeCost,
+  getHerbTrialConfig,
+  getHuntTrialConfig,
   getPetUnlockText,
   getPetUpgradeCost,
   getPillUnlockText,
@@ -21,6 +23,7 @@ import {
   getSkillUnlockText,
   getSkillUpgradeCost,
   getSlotEnhanceCost,
+  getSwordTrialConfig,
   getTowerStageConfig,
   HERB_TRIALS,
   HUNT_TRIALS,
@@ -42,7 +45,9 @@ import {
   SKILLS,
   SLOT_ORDER,
   SLOTS,
+  softActionScale,
   SWORD_TRIALS,
+  TOWER_STAGES,
   type BulkMode,
 } from '../game/data';
 import type { GameEngine } from '../game/engine';
@@ -616,12 +621,26 @@ export class AppView {
     const availPts = getAvailableTalentPoints(save);
     this.talentPtsDotEl.textContent = availPts > 0 ? `+${availPts}` : '';
     this.talentPtsDotEl.classList.toggle('has-pts', availPts > 0);
+    const towerCleared = save.towerCleared ?? 0;
+    const herbCleared = save.herbCleared ?? 0;
+    const swordCleared = save.swordCleared ?? 0;
+    const huntCleared = save.huntCleared ?? 0;
     const totalTrialsCleared =
-      Math.min(12, save.towerCleared ?? 0) +
-      (save.herbCleared ?? 0) +
-      (save.swordCleared ?? 0) +
-      (save.huntCleared ?? 0);
-    this.towerProgTagEl.textContent = `${totalTrialsCleared}/30`;
+      Math.min(TOWER_STAGES.length, towerCleared) +
+      Math.min(HERB_TRIALS.length, herbCleared) +
+      Math.min(SWORD_TRIALS.length, swordCleared) +
+      Math.min(HUNT_TRIALS.length, huntCleared);
+    const totalTrialsFixed =
+      TOWER_STAGES.length + HERB_TRIALS.length + SWORD_TRIALS.length + HUNT_TRIALS.length;
+    const endlessTrialsCleared =
+      Math.max(0, towerCleared - TOWER_STAGES.length) +
+      Math.max(0, herbCleared - HERB_TRIALS.length) +
+      Math.max(0, swordCleared - SWORD_TRIALS.length) +
+      Math.max(0, huntCleared - HUNT_TRIALS.length);
+    this.towerProgTagEl.textContent =
+      endlessTrialsCleared > 0
+        ? `${totalTrialsCleared}/${totalTrialsFixed}+${endlessTrialsCleared}`
+        : `${totalTrialsCleared}/${totalTrialsFixed}`;
     if (this.talentModalOpen) {
       this.talentModal.syncHeaderMeta();
     }
@@ -653,7 +672,7 @@ export class AppView {
             : `Boss复活 · ${(ch.respawnTimer ?? 0).toFixed(1)}s`
           : `镇妖 · ${Math.ceil(runtime.bossTimer)}s`;
       } else if (ch.mode === 'herb') {
-        const hCfg = HERB_TRIALS[Math.max(0, Math.min(HERB_TRIALS.length - 1, ch.stage - 1))];
+        const hCfg = getHerbTrialConfig(ch.stage);
         this.realmTitleEl.textContent = hCfg.title;
         if (isRespawning) {
           this.floorTextEl.textContent = ch.autoNext
@@ -673,7 +692,7 @@ export class AppView {
           this.waveBadgeEl.textContent = `护丹 · ${Math.ceil(runtime.bossTimer)}s`;
         }
       } else if (ch.mode === 'sword') {
-        const sCfg = SWORD_TRIALS[Math.max(0, Math.min(SWORD_TRIALS.length - 1, ch.stage - 1))];
+        const sCfg = getSwordTrialConfig(ch.stage);
         this.realmTitleEl.textContent = sCfg.title;
         this.floorTextEl.textContent = ch.autoNext
           ? `连推第${ch.stage}碑`
@@ -686,7 +705,7 @@ export class AppView {
             : `剑碑重铸 · ${(ch.respawnTimer ?? 0).toFixed(1)}s`
           : `竞速 · ${Math.ceil(runtime.bossTimer)}s`;
       } else {
-        const uCfg = HUNT_TRIALS[Math.max(0, Math.min(HUNT_TRIALS.length - 1, ch.stage - 1))];
+        const uCfg = getHuntTrialConfig(ch.stage);
         this.realmTitleEl.textContent = uCfg.title;
         this.floorTextEl.textContent = ch.autoNext
           ? `连推第${ch.stage}阶`
@@ -1225,7 +1244,7 @@ export class AppView {
             }>${upgLabel}</button>
           </div>
         </div>
-        <p class="skill-desc">${def.description(Math.max(1, lv))}</p>
+        <p class="skill-desc">${def.description(def.kind === 'active' ? softActionScale(Math.max(1, lv)) : Math.max(1, lv))}</p>
       </article>
     `;
   }
@@ -1752,7 +1771,7 @@ export class AppView {
           <div class="modal-card">
             <div class="modal-head-row">
               <h2 class="serif">设置</h2>
-              <span class="version-tag mono">V0.4.0</span>
+              <span class="version-tag mono">V0.5.0</span>
             </div>
 
             <div class="setting-row">

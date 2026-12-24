@@ -365,6 +365,7 @@ export interface RuntimeState {
   playerShield: number;
   playerAtkTimer: number;
   petAtkTimer: number;
+  skillAutoCastTimer?: number;
   skillCooldowns: Record<SkillId, number>;
   enemies: EnemyState[];
   activeTowerStage: number | null;

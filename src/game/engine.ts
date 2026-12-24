@@ -2,6 +2,7 @@ import { formatDuration, formatNum, setNumberFormatMode } from '../ui/format';
 import { SoundSynth } from './audio';
 import {
   addItemToBagOrSalvage,
+  BOSS_TIME_LIMIT,
   computeAndApplyOfflineProgress,
   shouldAutoSalvageItem,
   spawnHerbTrialWave,
@@ -24,6 +25,8 @@ import {
   getBagExpandCost,
   getBreakthroughConfig,
   getForgeCost,
+  getHerbTrialConfig,
+  getHuntTrialConfig,
   getPetUpgradeCost,
   getPillCost,
   getQiRequired,
@@ -31,9 +34,8 @@ import {
   getRootUpgradeCost,
   getSkillUpgradeCost,
   getSlotEnhanceCost,
+  getSwordTrialConfig,
   getTowerStageConfig,
-  HERB_TRIALS,
-  HUNT_TRIALS,
   INFINITE_UPGRADE_CAP,
   isAtTribulationCap,
   isPetUnlocked,
@@ -49,7 +51,6 @@ import {
   SKILLS,
   SLOT_ORDER,
   SLOTS,
-  SWORD_TRIALS,
   type BulkMode,
 } from './data';
 import { createStarterWeapon, generateEquipment, getSalvageValue } from './loot';
@@ -126,7 +127,7 @@ export class GameEngine {
       activeChallenge: null,
       recoveringTimer: 0,
       floorTransitionTimer: 0,
-      bossTimer: 45,
+      bossTimer: BOSS_TIME_LIMIT,
       dpsWindowDamage: 0,
       dpsSample: 0,
       logs: [],
@@ -1348,7 +1349,7 @@ export class GameEngine {
     this.save.wave = 5;
     this.runtime.floorTransitionTimer = 0;
     this.runtime.enemies = spawnWave(this.save.floor, true);
-    this.runtime.bossTimer = 45;
+    this.runtime.bossTimer = BOSS_TIME_LIMIT;
     this.runtime.playerHp = this.stats.maxHp;
     const boss = this.runtime.enemies[0];
     this.pushLog(`邀战【${boss?.name ?? '妖王'}】`, 'boss');
@@ -1433,9 +1434,9 @@ export class GameEngine {
       return true;
     }
     if (mode === 'herb') {
-      if (s > HERB_TRIALS.length || s > (this.save.herbCleared ?? 0) + 1) return false;
+      if (s > (this.save.herbCleared ?? 0) + 1) return false;
       this.runtime.floorTransitionTimer = 0;
-      const cfg = HERB_TRIALS[s - 1];
+      const cfg = getHerbTrialConfig(s);
       const isFarmRepeat = wantRepeat && s <= (this.save.herbCleared ?? 0);
       this.runtime.activeTowerStage = null;
       this.runtime.activeChallenge = {
@@ -1458,16 +1459,16 @@ export class GameEngine {
           ? `开启自动推关【${cfg.title} · ${cfg.name}】（通关后 2s 自动进入下一阶）`
           : isFarmRepeat
             ? `开启持续刷灵草【${cfg.title} · ${cfg.name}】（每轮结束 2s 后自动刷新，点「停止重刷」退出）`
-            : `踏入【${cfg.title} · ${cfg.name}】（3 波妖潮连战）`,
+            : `踏入【${cfg.title} · ${cfg.name}】（${cfg.waves} 波妖潮连战）`,
         'boss'
       );
       this.emitState();
       return true;
     }
     if (mode === 'sword') {
-      if (s > SWORD_TRIALS.length || s > (this.save.swordCleared ?? 0) + 1) return false;
+      if (s > (this.save.swordCleared ?? 0) + 1) return false;
       this.runtime.floorTransitionTimer = 0;
-      const cfg = SWORD_TRIALS[s - 1];
+      const cfg = getSwordTrialConfig(s);
       const autoRepeat = wantRepeat && s <= (this.save.swordCleared ?? 0);
       this.runtime.activeTowerStage = null;
       this.runtime.activeChallenge = {
@@ -1497,9 +1498,9 @@ export class GameEngine {
       return true;
     }
     if (mode === 'hunt') {
-      if (s > HUNT_TRIALS.length || s > (this.save.huntCleared ?? 0) + 1) return false;
+      if (s > (this.save.huntCleared ?? 0) + 1) return false;
       this.runtime.floorTransitionTimer = 0;
-      const cfg = HUNT_TRIALS[s - 1];
+      const cfg = getHuntTrialConfig(s);
       const autoRepeat = wantRepeat && s <= (this.save.huntCleared ?? 0);
       this.runtime.activeTowerStage = null;
       this.runtime.activeChallenge = {
@@ -1543,7 +1544,7 @@ export class GameEngine {
     this.runtime.recoveringTimer = 0;
     this.runtime.floorTransitionTimer = 0;
     this.runtime.enemies = spawnWave(this.save.floor, false);
-    this.runtime.bossTimer = 45;
+    this.runtime.bossTimer = BOSS_TIME_LIMIT;
     this.runtime.playerHp = this.stats.maxHp;
     this.pushLog(`退出试炼，返回第 ${this.save.floor} 层`, 'system');
     this.emitState();
