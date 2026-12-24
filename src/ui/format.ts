@@ -80,11 +80,13 @@ export function formatPct(v: number): string {
 
 export function formatDuration(totalSec: number): string {
   const sec = Math.max(0, Math.floor(totalSec));
-  const h = Math.floor(sec / 3600);
+  const d = Math.floor(sec / 86400);
+  const h = Math.floor((sec % 86400) / 3600);
   const m = Math.floor((sec % 3600) / 60);
   const s = sec % 60;
-  if (h > 0) return `${h}小时${m}分`;
-  if (m > 0) return `${m}分${s}秒`;
+  if (d > 0) return h > 0 ? `${d}天${h}小时${m}分` : `${d}天${m}分`;
+  if (h > 0) return m > 0 ? `${h}小时${m}分` : `${h}小时`;
+  if (m > 0) return s > 0 ? `${m}分${s}秒` : `${m}分钟`;
   return `${s}秒`;
 }
 

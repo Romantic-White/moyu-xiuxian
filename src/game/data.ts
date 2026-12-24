@@ -4,6 +4,7 @@ import type {
   EquipSlot,
   GearSetId,
   MonsterShape,
+  MonsterSpriteId,
   PetId,
   PillId,
   RarityId,
@@ -748,6 +749,7 @@ export function getPillCost(pillId: PillId, eaten: number): { herbs: number; sto
 }
 
 export interface SecretRealmTheme {
+  realmIndex: number;
   name: string;
   skyTop: string;
   skyBottom: string;
@@ -755,12 +757,19 @@ export interface SecretRealmTheme {
   mountainFar: string;
   mountainNear: string;
   accent: string;
-  mobs: Array<{ name: string; shape: MonsterShape; color: string }>;
-  bosses: Array<{ name: string; title: string; shape: MonsterShape; color: string }>;
+  mobs: Array<{ name: string; shape: MonsterShape; spriteId: MonsterSpriteId; color: string }>;
+  bosses: Array<{
+    name: string;
+    title: string;
+    shape: MonsterShape;
+    spriteId: MonsterSpriteId;
+    color: string;
+  }>;
 }
 
 export const SECRET_REALMS: SecretRealmTheme[] = [
   {
+    realmIndex: 0,
     name: '青云外山',
     skyTop: '#0d181c',
     skyBottom: '#193136',
@@ -769,17 +778,18 @@ export const SECRET_REALMS: SecretRealmTheme[] = [
     mountainNear: '#102024',
     accent: '#4eb89d',
     mobs: [
-      { name: '山魈灵狐', shape: 'fox', color: '#78d1b4' },
-      { name: '青苔灵魅', shape: 'wisp', color: '#8ad4b8' },
-      { name: '竹林妖猿', shape: 'ape', color: '#a5b887' },
-      { name: '碧丝山蛛', shape: 'spider', color: '#69b09a' },
+      { name: '山魈灵狐', shape: 'fox', spriteId: 'monster_fox', color: '#78d1b4' },
+      { name: '青苔灵魅', shape: 'wisp', spriteId: 'monster_wisp', color: '#8ad4b8' },
+      { name: '竹林妖猿', shape: 'ape', spriteId: 'monster_ape', color: '#a5b887' },
+      { name: '碧丝山蛛', shape: 'spider', spriteId: 'monster_spider', color: '#69b09a' },
     ],
     bosses: [
-      { name: '九尾青狐王', title: '外山镇守', shape: 'fox', color: '#58d4a7' },
-      { name: '巨臂古猿王', title: '百年古妖', shape: 'ape', color: '#9bc97b' },
+      { name: '九尾青狐王', title: '外山镇守', shape: 'fox', spriteId: 'monster_fox_king', color: '#58d4a7' },
+      { name: '巨臂古猿王', title: '百年古妖', shape: 'ape', spriteId: 'monster_ape_king', color: '#9bc97b' },
     ],
   },
   {
+    realmIndex: 1,
     name: '幽篁灵谷',
     skyTop: '#0d1522',
     skyBottom: '#1a2c40',
@@ -788,17 +798,18 @@ export const SECRET_REALMS: SecretRealmTheme[] = [
     mountainNear: '#111d2b',
     accent: '#5ca9e6',
     mobs: [
-      { name: '寒潭水蛟', shape: 'serpent', color: '#61c2f5' },
-      { name: '玄甲石傀', shape: 'golem', color: '#8299b0' },
-      { name: '幽谷影蝠', shape: 'bat', color: '#7ea2d9' },
-      { name: '玄潭毒蛛', shape: 'spider', color: '#5c8ec4' },
+      { name: '寒潭水蛟', shape: 'serpent', spriteId: 'monster_serpent', color: '#61c2f5' },
+      { name: '玄甲石傀', shape: 'golem', spriteId: 'monster_golem', color: '#8299b0' },
+      { name: '幽谷影蝠', shape: 'bat', spriteId: 'monster_bat', color: '#7ea2d9' },
+      { name: '玄潭毒蛛', shape: 'spider', spriteId: 'monster_poison_spider', color: '#5c8ec4' },
     ],
     bosses: [
-      { name: '玄冰苍蛟', title: '寒潭霸主', shape: 'serpent', color: '#69d2ff' },
-      { name: '冥翼蝠魔尊', title: '谷底妖王', shape: 'bat', color: '#86a6f5' },
+      { name: '玄冰苍蛟', title: '寒潭霸主', shape: 'serpent', spriteId: 'monster_ice_serpent', color: '#69d2ff' },
+      { name: '冥翼蝠魔尊', title: '谷底妖王', shape: 'bat', spriteId: 'monster_bat_king', color: '#86a6f5' },
     ],
   },
   {
+    realmIndex: 2,
     name: '赤炎丹窟',
     skyTop: '#1c1214',
     skyBottom: '#361d1c',
@@ -807,17 +818,18 @@ export const SECRET_REALMS: SecretRealmTheme[] = [
     mountainNear: '#211314',
     accent: '#e07a52',
     mobs: [
-      { name: '赤羽火鸦', shape: 'bird', color: '#f08959' },
-      { name: '熔岩赤傀', shape: 'golem', color: '#d4664a' },
-      { name: '炎尾妖蝎', shape: 'scorpion', color: '#e6a055' },
-      { name: '地火妖狐', shape: 'fox', color: '#eb6e5b' },
+      { name: '赤羽火鸦', shape: 'bird', spriteId: 'monster_bird', color: '#f08959' },
+      { name: '熔岩赤傀', shape: 'golem', spriteId: 'monster_lava_golem', color: '#d4664a' },
+      { name: '炎尾妖蝎', shape: 'scorpion', spriteId: 'monster_scorpion', color: '#e6a055' },
+      { name: '地火妖狐', shape: 'fox', spriteId: 'monster_fire_fox', color: '#eb6e5b' },
     ],
     bosses: [
-      { name: '焚天赤凰', title: '丹窟守护', shape: 'bird', color: '#ff7b52' },
-      { name: '赤甲毒蝎王', title: '赤焰大妖', shape: 'scorpion', color: '#f09c48' },
+      { name: '焚天赤凰', title: '丹窟守护', shape: 'bird', spriteId: 'monster_phoenix', color: '#ff7b52' },
+      { name: '赤甲毒蝎王', title: '赤焰大妖', shape: 'scorpion', spriteId: 'monster_scorpion_king', color: '#f09c48' },
     ],
   },
   {
+    realmIndex: 3,
     name: '九霄剑冢',
     skyTop: '#151221',
     skyBottom: '#29213c',
@@ -826,17 +838,98 @@ export const SECRET_REALMS: SecretRealmTheme[] = [
     mountainNear: '#191426',
     accent: '#b684e8',
     mobs: [
-      { name: '古剑残魄', shape: 'swordspirit', color: '#c49bf0' },
-      { name: '煞气魔影', shape: 'demon', color: '#d47eb8' },
-      { name: '冥雷夜蝠', shape: 'bat', color: '#9c8ec4' },
-      { name: '剑冢石将', shape: 'golem', color: '#b09ee0' },
+      { name: '古剑残魄', shape: 'swordspirit', spriteId: 'monster_swordspirit', color: '#c49bf0' },
+      { name: '煞气魔影', shape: 'demon', spriteId: 'monster_demon', color: '#d47eb8' },
+      { name: '冥雷夜蝠', shape: 'bat', spriteId: 'monster_thunder_bat', color: '#9c8ec4' },
+      { name: '剑冢石将', shape: 'golem', spriteId: 'monster_sword_golem', color: '#b09ee0' },
     ],
     bosses: [
-      { name: '太古剑灵尊', title: '剑冢主宰', shape: 'swordspirit', color: '#d699ff' },
-      { name: '紫霄雷龙魂', title: '镇冢神龙', shape: 'dragon', color: '#a892ff' },
+      { name: '太古剑灵尊', title: '剑冢主宰', shape: 'swordspirit', spriteId: 'monster_sword_lord', color: '#d699ff' },
+      { name: '紫霄雷龙魂', title: '镇冢神龙', shape: 'dragon', spriteId: 'monster_dragon', color: '#a892ff' },
     ],
   },
   {
+    realmIndex: 5,
+    name: '玄霜雪岭',
+    skyTop: '#0b1824',
+    skyBottom: '#1a3247',
+    mist: 'rgba(130, 212, 245, 0.14)',
+    mountainFar: '#162b3d',
+    mountainNear: '#102030',
+    accent: '#7cd8ff',
+    mobs: [
+      { name: '冰魄雪狼', shape: 'fox', spriteId: 'monster_frost_wolf', color: '#8ee0ff' },
+      { name: '寒霜雪女', shape: 'wisp', spriteId: 'monster_snow_spirit', color: '#c4f0ff' },
+      { name: '极冰巨熊', shape: 'ape', spriteId: 'monster_ice_bear', color: '#78b8e6' },
+      { name: '寒潭冰蛟', shape: 'serpent', spriteId: 'monster_serpent', color: '#61c2f5' },
+    ],
+    bosses: [
+      { name: '玄冥冰凤', title: '极寒神禽', shape: 'bird', spriteId: 'monster_ice_phoenix', color: '#8ae8ff' },
+      { name: '玄冰苍蛟', title: '冰岭霸主', shape: 'serpent', spriteId: 'monster_ice_serpent', color: '#69d2ff' },
+    ],
+  },
+  {
+    realmIndex: 6,
+    name: '黄泉幽冥',
+    skyTop: '#120e16',
+    skyBottom: '#261724',
+    mist: 'rgba(217, 94, 108, 0.14)',
+    mountainFar: '#211521',
+    mountainNear: '#170f18',
+    accent: '#e86f7c',
+    mobs: [
+      { name: '白骨剑卒', shape: 'golem', spriteId: 'monster_bone_knight', color: '#c2d4c8' },
+      { name: '幽冥鬼灯', shape: 'wisp', spriteId: 'monster_soul_lantern', color: '#70e0a8' },
+      { name: '冥渊毒蛛', shape: 'spider', spriteId: 'monster_poison_spider', color: '#9c78e0' },
+      { name: '幽冥影蝠', shape: 'bat', spriteId: 'monster_bat', color: '#9288c4' },
+    ],
+    bosses: [
+      { name: '九幽冥王', title: '黄泉帝君', shape: 'demon', spriteId: 'monster_nether_king', color: '#f06b7e' },
+      { name: '冥翼蝠魔尊', title: '幽冥魔主', shape: 'bat', spriteId: 'monster_bat_king', color: '#c47cf0' },
+    ],
+  },
+  {
+    realmIndex: 9,
+    name: '蓬莱仙岛',
+    skyTop: '#0f1d24',
+    skyBottom: '#243a3e',
+    mist: 'rgba(235, 206, 148, 0.14)',
+    mountainFar: '#1b3136',
+    mountainNear: '#132428',
+    accent: '#f0c76e',
+    mobs: [
+      { name: '护山铜傀', shape: 'golem', spriteId: 'monster_bronze_guard', color: '#78d4b2' },
+      { name: '蓬莱灵狐', shape: 'fox', spriteId: 'monster_fox_king', color: '#6ce0b8' },
+      { name: '云崖灵猿', shape: 'ape', spriteId: 'monster_ape_king', color: '#c8c488' },
+      { name: '霞羽火鸦', shape: 'bird', spriteId: 'monster_bird', color: '#f09459' },
+    ],
+    bosses: [
+      { name: '金翅大鹏', title: '仙岛护法', shape: 'bird', spriteId: 'monster_golden_roc', color: '#ffd266' },
+      { name: '太虚应龙', title: '东海神龙', shape: 'dragon', spriteId: 'monster_astral_dragon', color: '#f2c15a' },
+    ],
+  },
+  {
+    realmIndex: 7,
+    name: '雷霆古域',
+    skyTop: '#121024',
+    skyBottom: '#241e42',
+    mist: 'rgba(138, 168, 255, 0.15)',
+    mountainFar: '#1d1936',
+    mountainNear: '#141126',
+    accent: '#9cb8ff',
+    mobs: [
+      { name: '雷纹蛮牛', shape: 'ape', spriteId: 'monster_thunder_bull', color: '#88b4ff' },
+      { name: '冥雷夜蝠', shape: 'bat', spriteId: 'monster_thunder_bat', color: '#a892ff' },
+      { name: '雷域石将', shape: 'golem', spriteId: 'monster_sword_golem', color: '#b4a8e8' },
+      { name: '雷陨剑灵', shape: 'swordspirit', spriteId: 'monster_star_sword', color: '#7ec8ff' },
+    ],
+    bosses: [
+      { name: '九天雷尊', title: '司雷古神', shape: 'demon', spriteId: 'monster_thunder_lord', color: '#9ed2ff' },
+      { name: '紫霄雷龙魂', title: '天劫神龙', shape: 'dragon', spriteId: 'monster_dragon', color: '#b49cff' },
+    ],
+  },
+  {
+    realmIndex: 4,
     name: '太虚星海',
     skyTop: '#0b101d',
     skyBottom: '#1c243b',
@@ -845,14 +938,34 @@ export const SECRET_REALMS: SecretRealmTheme[] = [
     mountainNear: '#101626',
     accent: '#e5ae4d',
     mobs: [
-      { name: '星穹灵影', shape: 'wisp', color: '#f0c76e' },
-      { name: '天魔化身', shape: 'demon', color: '#e87e74' },
-      { name: '星陨剑灵', shape: 'swordspirit', color: '#8ab4e8' },
-      { name: '虚空玄蛟', shape: 'serpent', color: '#78d9d2' },
+      { name: '星穹灵影', shape: 'wisp', spriteId: 'monster_star_wisp', color: '#f0c76e' },
+      { name: '天魔化身', shape: 'demon', spriteId: 'monster_sky_demon', color: '#e87e74' },
+      { name: '星陨剑灵', shape: 'swordspirit', spriteId: 'monster_star_sword', color: '#8ab4e8' },
+      { name: '虚空玄蛟', shape: 'serpent', spriteId: 'monster_void_serpent', color: '#78d9d2' },
     ],
     bosses: [
-      { name: '太虚应龙', title: '星海古神', shape: 'dragon', color: '#f2c15a' },
-      { name: '混沌无相尊', title: '域外天魔', shape: 'demon', color: '#f27266' },
+      { name: '太虚应龙', title: '星海古神', shape: 'dragon', spriteId: 'monster_astral_dragon', color: '#f2c15a' },
+      { name: '混沌无相尊', title: '域外天魔', shape: 'demon', spriteId: 'monster_chaos_lord', color: '#f27266' },
+    ],
+  },
+  {
+    realmIndex: 8,
+    name: '鸿蒙混沌',
+    skyTop: '#0c0912',
+    skyBottom: '#211626',
+    mist: 'rgba(242, 193, 90, 0.14)',
+    mountainFar: '#1a1120',
+    mountainNear: '#110b16',
+    accent: '#ffd26b',
+    mobs: [
+      { name: '混沌吞兽', shape: 'ape', spriteId: 'monster_chaos_beast', color: '#f0a858' },
+      { name: '天魔化身', shape: 'demon', spriteId: 'monster_sky_demon', color: '#eb786e' },
+      { name: '星穹灵影', shape: 'wisp', spriteId: 'monster_star_wisp', color: '#f2d278' },
+      { name: '虚空玄蛟', shape: 'serpent', spriteId: 'monster_void_serpent', color: '#7ae8d8' },
+    ],
+    bosses: [
+      { name: '鸿蒙始祖', title: '太初道尊', shape: 'demon', spriteId: 'monster_primordial_god', color: '#ffe082' },
+      { name: '混沌无相尊', title: '鸿蒙魔祖', shape: 'demon', spriteId: 'monster_chaos_lord', color: '#ff7d6e' },
     ],
   },
 ];

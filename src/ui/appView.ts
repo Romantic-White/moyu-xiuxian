@@ -61,6 +61,7 @@ export class AppView {
   private saveToast = '';
   private lastPanelSig = '';
   private lastLogSig = '';
+  private lastModalSig = '';
   private sideResizeObserver: ResizeObserver | null = null;
   private adjustRafId: number | null = null;
 
@@ -499,7 +500,9 @@ export class AppView {
       }
     }
 
-    if (force || runtime.pendingOfflineReport) {
+    const modalSig = this.computeModalSignature();
+    if (force || modalSig !== this.lastModalSig) {
+      this.lastModalSig = modalSig;
       this.renderModals();
     }
   }
@@ -967,7 +970,7 @@ export class AppView {
           </div>
           <div class="pill-desc">${meta.effectText(Math.max(1, eaten))}</div>
           <div class="pill-foot">
-            <span class="mono pill-cost">${maxed ? '已满' : `${formatNum(plan.herbs)}草 · ${formatNum(plan.stones)}石`}</span>
+            <span class="mono pill-cost">${maxed ? '已满' : `${formatNum(plan.herbs)}灵草 · ${formatNum(plan.stones)}灵石`}</span>
             <button class="mini-act-btn ${plan.canAfford ? 'primary' : ''}" type="button" data-act="brew-pill" data-id="${id}" ${
               !plan.canAfford ? 'disabled' : ''
             }>${btnText}</button>
@@ -1058,21 +1061,86 @@ export class AppView {
     `;
   }
 
+  private computeModalSignature(): string {
+    const report = this.engine.runtime.pendingOfflineReport;
+    const fmt = this.engine.save.numberFormat;
+    if (report) {
+      return `offline#${report.id}#${report.rawElapsedSec}#${report.kills}#${report.itemsKept.length}#${report.levelAfter}#${fmt}`;
+    }
+    if (this.saveModalOpen) {
+      return `save#${fmt}#${this.saveToast}`;
+    }
+    return 'none';
+  }
+
   private renderModals(): void {
+    this.lastModalSig = this.computeModalSignature();
     const report = this.engine.runtime.pendingOfflineReport;
     if (report) {
+      const realmName = getSecretRealmTheme(report.floor).name;
+      const leveledUp = report.levelAfter > report.levelBefore;
+      const atCap =
+        !leveledUp &&
+        isAtTribulationCap(this.engine.save.playerLevel, this.engine.save.tribulationStage);
+      const totalStones = report.stonesGained + report.salvageStones;
+      const previewItems = report.itemsKept.slice(0, 6);
+      const extraItems = report.itemsKept.length - previewItems.length;
+
+      const lootChipsHtml =
+        previewItems.length > 0
+          ? `${previewItems
+              .map((it) => {
+                const r = RARITIES[it.rarity];
+                return `<span class="offline-loot-chip" style="border-color:${r.border};color:${r.color};background:${r.bgTint}">[${r.short}] ${it.name} <small class="mono">Lv.${it.itemLevel}</small></span>`;
+              })
+              .join('')}${extraItems > 0 ? `<span class="offline-loot-more mono">+其余 ${extraItems} 件</span>` : ''}`
+          : `<span class="offline-loot-empty">${report.itemsSalvaged > 0 ? '掉落已全部自动炼化' : '暂无掉落'}</span>`;
+
       this.modalHostEl.innerHTML = `
         <div class="modal-backdrop">
-          <div class="modal-card">
-            <h2 class="serif">闭关结算 · ${formatDuration(report.elapsedSec)}</h2>
+          <div class="modal-card offline-modal">
+            <div class="modal-head-row">
+              <h2 class="serif">离线收获</h2>
+              <span class="offline-time-pill mono">离线 ${formatDuration(report.rawElapsedSec)}${report.capped ? ' · 上限24时' : ''}</span>
+            </div>
+            <div class="offline-meta">
+              <span class="offline-floor mono">第 ${report.floor} 层 · ${realmName}</span>
+              ${
+                leveledUp
+                  ? `<span class="offline-lv-up">${getRealmDisplay(report.levelBefore)} → ${getRealmDisplay(report.levelAfter)}</span>`
+                  : atCap
+                    ? `<span class="offline-cap-hint">${getRealmDisplay(report.levelAfter)} · 待突破</span>`
+                    : `<span class="offline-realm-cur">${getRealmDisplay(report.levelAfter)}</span>`
+              }
+            </div>
             <div class="offline-grid">
-              <div class="off-cell"><span>斩妖</span><strong class="mono">${formatNum(report.kills)}</strong></div>
-              <div class="off-cell"><span>修为</span><strong class="mono accent-jade">+${formatNum(report.qiGained)}</strong></div>
-              <div class="off-cell"><span>灵石 / 灵草</span><strong class="mono accent-gold">+${formatNum(report.stonesGained + report.salvageStones)} / +${formatNum(report.herbsGained)}</strong></div>
-              <div class="off-cell"><span>法宝</span><strong class="mono">${report.itemsKept.length} 入囊 · ${report.itemsSalvaged} 炼化</strong></div>
+              <div class="off-cell">
+                <span>斩妖</span>
+                <strong class="mono">${formatNum(report.kills)} 只</strong>
+              </div>
+              <div class="off-cell">
+                <span>修为</span>
+                <strong class="mono accent-jade">+${formatNum(report.qiGained)}</strong>
+              </div>
+              <div class="off-cell">
+                <span>灵石</span>
+                <strong class="mono accent-gold">+${formatNum(totalStones)}</strong>
+                ${report.salvageStones > 0 ? `<em class="off-sub mono">含炼化 +${formatNum(report.salvageStones)}</em>` : ''}
+              </div>
+              <div class="off-cell">
+                <span>灵草</span>
+                <strong class="mono">+${formatNum(report.herbsGained)}</strong>
+              </div>
+            </div>
+            <div class="offline-loot-box">
+              <div class="offline-loot-head">
+                <span>法宝收获</span>
+                <span class="mono">${report.itemsKept.length} 件入囊${report.itemsSalvaged > 0 ? ` · ${report.itemsSalvaged} 件炼化` : ''}</span>
+              </div>
+              <div class="offline-loot-chips">${lootChipsHtml}</div>
             </div>
             <div class="modal-actions">
-              <button class="act-btn primary" type="button" data-modal-act="close-offline">领取</button>
+              <button class="act-btn primary offline-claim-btn" type="button" data-modal-act="close-offline">收入囊中</button>
             </div>
           </div>
         </div>
@@ -1097,7 +1165,7 @@ export class AppView {
           <div class="modal-card">
             <div class="modal-head-row">
               <h2 class="serif">设置</h2>
-              <span class="version-tag mono">V0.1</span>
+              <span class="version-tag mono">V0.2</span>
             </div>
 
             <div class="setting-row">

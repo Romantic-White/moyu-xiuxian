@@ -79,16 +79,27 @@ button:disabled {
     height: 100%;
     overflow: hidden;
   }
+
+  body {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  #app {
+    width: 100%;
+  }
 }
 
 .game-shell {
-  max-width: 1280px;
+  width: 100%;
+  max-width: clamp(1120px, 88vw, 1740px);
   margin: 0 auto;
   padding: 10px 16px 12px;
   display: flex;
   flex-direction: column;
   gap: 10px;
-  height: 100vh;
+  height: min(100vh, 1040px);
   overflow: hidden;
 }
 
@@ -222,7 +233,7 @@ button:disabled {
   min-height: 0;
   overflow: hidden;
   display: grid;
-  grid-template-columns: minmax(0, 1.24fr) minmax(390px, 1fr);
+  grid-template-columns: minmax(0, 1.38fr) minmax(420px, 1fr);
   gap: 12px;
   align-items: stretch;
 }
@@ -1617,26 +1628,141 @@ button:disabled {
   color: var(--ink-secondary);
 }
 
+.offline-modal {
+  max-width: 490px;
+}
+
+.offline-time-pill {
+  font-size: 11px;
+  padding: 3px 9px;
+  border-radius: 99px;
+  background: rgba(222, 176, 90, 0.14);
+  border: 1px solid rgba(222, 176, 90, 0.4);
+  color: #f4d38d;
+  white-space: nowrap;
+}
+
+.offline-meta {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  margin-bottom: 10px;
+  border-radius: 8px;
+  background: rgba(14, 22, 25, 0.55);
+  border: 1px solid var(--border-subtle);
+  font-size: 12px;
+  flex-wrap: wrap;
+}
+
+.offline-floor {
+  color: var(--ink-secondary);
+}
+
+.offline-lv-up {
+  color: var(--accent-jade-bright);
+  font-weight: 700;
+}
+
+.offline-cap-hint {
+  color: #f4d38d;
+  font-weight: 600;
+}
+
+.offline-realm-cur {
+  color: var(--ink-muted);
+}
+
 .offline-grid {
   display: grid;
   grid-template-columns: repeat(2, 1fr);
   gap: 8px;
-  margin-bottom: 14px;
+  margin-bottom: 10px;
 }
 
 .off-cell {
-  padding: 10px;
+  padding: 9px 11px;
   border-radius: 9px;
   background: rgba(14, 22, 25, 0.55);
   border: 1px solid var(--border-subtle);
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 2px;
 }
 
 .off-cell span {
   font-size: 11px;
   color: var(--ink-muted);
+}
+
+.off-cell strong {
+  font-size: 15px;
+  line-height: 1.25;
+}
+
+.off-sub {
+  font-style: normal;
+  font-size: 10px;
+  color: var(--ink-muted);
+}
+
+.offline-loot-box {
+  padding: 9px 11px;
+  margin-bottom: 14px;
+  border-radius: 9px;
+  background: rgba(14, 22, 25, 0.55);
+  border: 1px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.offline-loot-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--ink-secondary);
+}
+
+.offline-loot-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.offline-loot-chip {
+  font-size: 11px;
+  padding: 2px 7px;
+  border-radius: 6px;
+  border: 1px solid;
+  line-height: 1.35;
+}
+
+.offline-loot-chip small {
+  opacity: 0.85;
+  font-size: 10px;
+}
+
+.offline-loot-more {
+  font-size: 11px;
+  padding: 2px 7px;
+  border-radius: 6px;
+  border: 1px solid var(--border-subtle);
+  color: var(--ink-muted);
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.offline-loot-empty {
+  font-size: 11px;
+  color: var(--ink-muted);
+}
+
+.offline-claim-btn {
+  min-width: 108px;
+  padding: 8px 18px;
 }
 
 .save-textarea {

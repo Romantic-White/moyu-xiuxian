@@ -50,6 +50,52 @@ export type MonsterShape =
   | 'demon'
   | 'dragon';
 
+/** 全 5 大秘境 30 种命名妖兽 1 对 1 专属像素精灵标识 */
+export type MonsterSpriteId =
+  | 'monster_fox'
+  | 'monster_wisp'
+  | 'monster_ape'
+  | 'monster_spider'
+  | 'monster_fox_king'
+  | 'monster_ape_king'
+  | 'monster_serpent'
+  | 'monster_golem'
+  | 'monster_bat'
+  | 'monster_poison_spider'
+  | 'monster_ice_serpent'
+  | 'monster_bat_king'
+  | 'monster_bird'
+  | 'monster_lava_golem'
+  | 'monster_scorpion'
+  | 'monster_fire_fox'
+  | 'monster_phoenix'
+  | 'monster_scorpion_king'
+  | 'monster_swordspirit'
+  | 'monster_demon'
+  | 'monster_thunder_bat'
+  | 'monster_sword_golem'
+  | 'monster_sword_lord'
+  | 'monster_dragon'
+  | 'monster_star_wisp'
+  | 'monster_sky_demon'
+  | 'monster_star_sword'
+  | 'monster_void_serpent'
+  | 'monster_astral_dragon'
+  | 'monster_chaos_lord'
+  | 'monster_frost_wolf'
+  | 'monster_snow_spirit'
+  | 'monster_ice_bear'
+  | 'monster_ice_phoenix'
+  | 'monster_bone_knight'
+  | 'monster_soul_lantern'
+  | 'monster_nether_king'
+  | 'monster_bronze_guard'
+  | 'monster_golden_roc'
+  | 'monster_thunder_bull'
+  | 'monster_thunder_lord'
+  | 'monster_chaos_beast'
+  | 'monster_primordial_god';
+
 export interface StatModifier {
   stat: StatKey;
   kind: 'flat' | 'pct';
@@ -181,6 +227,7 @@ export interface EnemyState {
   herbReward: number;
   color: string;
   shape: MonsterShape;
+  spriteId: MonsterSpriteId;
   debuffVulnTimer: number;
   freezeTimer: number;
 }
@@ -193,7 +240,13 @@ export interface CombatLogEntry {
 }
 
 export interface OfflineReport {
+  id: number;
+  rawElapsedSec: number;
   elapsedSec: number;
+  capped: boolean;
+  floor: number;
+  levelBefore: number;
+  levelAfter: number;
   kills: number;
   qiGained: number;
   stonesGained: number;

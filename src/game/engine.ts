@@ -1,4 +1,4 @@
-import { setNumberFormatMode } from '../ui/format';
+import { formatDuration, formatNum, setNumberFormatMode } from '../ui/format';
 import { SoundSynth } from './audio';
 import {
   addItemToBagOrSalvage,
@@ -70,6 +70,8 @@ export class GameEngine {
   private uiNotifyTimer = 0;
   private autoBreakTimer = 0;
   private lastTickAt = 0;
+  private lastWallClockAt = Date.now();
+  private hiddenAt: number | null = null;
   private intervalId: number | null = null;
   private disguised = false;
 
@@ -111,8 +113,9 @@ export class GameEngine {
     this.runtime.playerHp = this.stats.maxHp;
 
     if (offlineReport) {
+      offlineReport.levelAfter = this.save.playerLevel;
       this.pushLog(
-        `闭关归来：斩妖 ${offlineReport.kills} +${offlineReport.qiGained}修 +${offlineReport.herbsGained}草`,
+        `离线 ${formatDuration(offlineReport.rawElapsedSec)}：斩妖 ${formatNum(offlineReport.kills)} +${formatNum(offlineReport.qiGained)}修为`,
         'realm'
       );
       writeSave(this.save);
@@ -122,7 +125,22 @@ export class GameEngine {
   start(): void {
     if (this.intervalId !== null) return;
     this.lastTickAt = performance.now();
+    this.lastWallClockAt = Date.now();
     this.intervalId = window.setInterval(() => {
+      // 标签页不可见时暂不空转，切回时统一按真实墙钟时长离线结算
+      if (document.visibilityState === 'hidden') return;
+
+      const nowWall = Date.now();
+      const wallJumpSec = (nowWall - this.lastWallClockAt) / 1000;
+      this.lastWallClockAt = nowWall;
+
+      // 电脑锁屏/休眠唤醒或长时间节流恢复时，自动结算离线收益并弹窗
+      if (wallJumpSec >= 30) {
+        this.lastTickAt = performance.now();
+        this.applyAwayOfflineProgress(Math.floor(wallJumpSec));
+        return;
+      }
+
       const now = performance.now();
       const rawDt = (now - this.lastTickAt) / 1000;
       this.lastTickAt = now;
@@ -150,9 +168,71 @@ export class GameEngine {
 
   private handleVisibilityChange = (): void => {
     if (document.visibilityState === 'hidden') {
+      this.hiddenAt = Date.now();
       writeSave(this.save);
+      return;
+    }
+    // 从后台标签页切回前台
+    const nowWall = Date.now();
+    const awayStart = this.hiddenAt ?? this.lastWallClockAt;
+    this.hiddenAt = null;
+    this.lastWallClockAt = nowWall;
+    this.lastTickAt = performance.now();
+
+    const awaySec = Math.floor((nowWall - awayStart) / 1000);
+    if (awaySec >= 30) {
+      this.applyAwayOfflineProgress(awaySec);
+    } else if (awaySec > 2) {
+      // 短暂切走（3~29秒）静默补算，不弹窗打扰
+      let remain = awaySec;
+      while (remain > 0) {
+        const step = Math.min(1.5, remain);
+        this.tick(step);
+        remain -= step;
+      }
     }
   };
+
+  private applyAwayOfflineProgress(awaySec: number): void {
+    const report = computeAndApplyOfflineProgress(this.save, awaySec);
+    if (!report) return;
+    this.processAutoLevelUps(false);
+    report.levelAfter = this.save.playerLevel;
+    this.stats = computePlayerStats(this.save);
+    this.runtime.playerHp = Math.min(this.stats.maxHp, Math.max(this.runtime.playerHp, Math.round(this.stats.maxHp * 0.85)));
+
+    const prev = this.runtime.pendingOfflineReport;
+    if (prev) {
+      const mergedItems = [...prev.itemsKept, ...report.itemsKept].sort((a, b) =>
+        b.rarity !== a.rarity ? b.rarity - a.rarity : b.power - a.power
+      );
+      this.runtime.pendingOfflineReport = {
+        id: report.id,
+        rawElapsedSec: prev.rawElapsedSec + report.rawElapsedSec,
+        elapsedSec: Math.min(24 * 3600, prev.elapsedSec + report.elapsedSec),
+        capped: prev.capped || report.capped || prev.elapsedSec + report.elapsedSec > 24 * 3600,
+        floor: report.floor,
+        levelBefore: prev.levelBefore,
+        levelAfter: report.levelAfter,
+        kills: prev.kills + report.kills,
+        qiGained: prev.qiGained + report.qiGained,
+        stonesGained: prev.stonesGained + report.stonesGained,
+        herbsGained: prev.herbsGained + report.herbsGained,
+        itemsKept: mergedItems,
+        itemsSalvaged: prev.itemsSalvaged + report.itemsSalvaged,
+        salvageStones: prev.salvageStones + report.salvageStones,
+      };
+    } else {
+      this.runtime.pendingOfflineReport = report;
+    }
+
+    this.pushLog(
+      `离线 ${formatDuration(report.rawElapsedSec)}：斩妖 ${formatNum(report.kills)} +${formatNum(report.qiGained)}修为`,
+      'realm'
+    );
+    writeSave(this.save);
+    this.emitState();
+  }
 
   subscribe(listener: StateListener): () => void {
     this.listeners.add(listener);
@@ -287,7 +367,7 @@ export class GameEngine {
       onItemDrop: (item, salvaged, stones) => {
         const rName = RARITIES[item.rarity].name;
         if (salvaged) {
-          this.pushLog(`炼化 ${rName}【${item.name}】 +${stones}石`, 'normal');
+          this.pushLog(`炼化 ${rName}【${item.name}】 +${formatNum(stones)}灵石`, 'normal');
         } else if (item.rarity >= 2) {
           this.pushLog(`掉落 ${rName} Lv.${item.itemLevel}【${item.name}】`, 'loot');
         }
@@ -408,7 +488,7 @@ export class GameEngine {
       onItemDrop: (item, salvaged, stones) => {
         const rName = RARITIES[item.rarity].name;
         if (salvaged) {
-          this.pushLog(`炼化 ${rName}【${item.name}】 +${stones}石`, 'normal');
+          this.pushLog(`炼化 ${rName}【${item.name}】 +${formatNum(stones)}灵石`, 'normal');
         } else if (item.rarity >= 2) {
           this.pushLog(`掉落 ${rName} Lv.${item.itemLevel}【${item.name}】`, 'loot');
         }
@@ -554,7 +634,7 @@ export class GameEngine {
     if (count > 0) {
       this.save.bag = kept;
       this.save.stones += stones;
-      this.pushLog(`炼化 ${count} 件 +${stones}石`, 'normal');
+      this.pushLog(`炼化 ${count} 件 +${formatNum(stones)}灵石`, 'normal');
       writeSave(this.save);
       this.emitState();
     }
@@ -596,7 +676,7 @@ export class GameEngine {
     const res = addItemToBagOrSalvage(this.save, item);
     this.emitVisual({ type: 'loot_drop', targetSlot: 0, rarity: item.rarity, label: item.name });
     if (res.salvaged) {
-      this.pushLog(`炼宝自动炼化 +${res.stones}石`, 'normal');
+      this.pushLog(`炼宝自动炼化 +${formatNum(res.stones)}灵石`, 'normal');
     } else {
       this.pushLog(`炼出 ${RARITIES[item.rarity].name} Lv.${item.itemLevel}【${item.name}】`, 'loot');
     }

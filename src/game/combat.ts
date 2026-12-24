@@ -51,6 +51,7 @@ function createSingleEnemy(
       herbReward: Math.max(2, Math.round(2 + Math.sqrt(floor) * 0.6)),
       color: tpl.color,
       shape: tpl.shape,
+      spriteId: tpl.spriteId,
       debuffVulnTimer: 0,
       freezeTimer: 0,
     };
@@ -77,6 +78,7 @@ function createSingleEnemy(
     herbReward: 1,
     color: tpl.color,
     shape: tpl.shape,
+    spriteId: tpl.spriteId,
     debuffVulnTimer: 0,
     freezeTimer: 0,
   };
@@ -194,7 +196,7 @@ function handleSingleEnemyKill(
   cb.onVisual({
     type: 'enemy_death',
     targetSlot: enemy.slotIndex,
-    label: herbGain > 0 ? `+${formatNum(qiGain)}修 +${formatNum(herbGain)}草` : `+${formatNum(qiGain)}修`,
+    label: herbGain > 0 ? `+${formatNum(qiGain)}修为 +${formatNum(herbGain)}灵草` : `+${formatNum(qiGain)}修为`,
   });
 
   const dropChance = enemy.isBoss ? 1.0 : Math.min(0.42, 0.22 + stats.dropLuck * 0.08);
@@ -216,7 +218,7 @@ function handleSingleEnemyKill(
 
   if (enemy.isBoss) {
     save.totalBossKills += 1;
-    cb.onLog(`斩杀【${enemy.name}】 +${formatNum(qiGain)}修 +${formatNum(stoneGain)}石 +${formatNum(herbGain)}草`, 'boss');
+    cb.onLog(`斩杀【${enemy.name}】 +${formatNum(qiGain)}修为 +${formatNum(stoneGain)}灵石 +${formatNum(herbGain)}灵草`, 'boss');
   }
 
   const remaining = getAliveEnemies(runtime.enemies);
@@ -729,12 +731,24 @@ export function stepCombat(
   }
 }
 
-export function computeAndApplyOfflineProgress(save: SaveData): OfflineReport | null {
-  const now = Date.now();
-  const rawElapsed = Math.floor((now - save.lastSavedAt) / 1000);
-  if (rawElapsed < 20) return null;
+const MAX_OFFLINE_SEC = 24 * 3600;
+const MIN_OFFLINE_POPUP_SEC = 30;
+let offlineReportSeq = 1;
 
-  const elapsedSec = Math.min(rawElapsed, 12 * 3600);
+export function computeAndApplyOfflineProgress(
+  save: SaveData,
+  explicitElapsedSec?: number
+): OfflineReport | null {
+  const now = Date.now();
+  const rawElapsedSec =
+    explicitElapsedSec !== undefined
+      ? Math.max(0, Math.floor(explicitElapsedSec))
+      : Math.floor((now - save.lastSavedAt) / 1000);
+  if (rawElapsedSec < MIN_OFFLINE_POPUP_SEC) return null;
+
+  const capped = rawElapsedSec > MAX_OFFLINE_SEC;
+  const elapsedSec = Math.min(rawElapsedSec, MAX_OFFLINE_SEC);
+  const levelBefore = save.playerLevel;
   const stats = computePlayerStats(save);
   const sampleMob = createSingleEnemy(save.floor, false, 0, false);
 
@@ -744,7 +758,7 @@ export function computeAndApplyOfflineProgress(save: SaveData): OfflineReport | 
   const mitigation = k / (k + sampleMob.def * (1 - stats.penetration));
   const estDps = Math.max(4, stats.atk * stats.atkSpeed * avgCrit * comboBoost * mitigation * 1.25);
   const secPerKill = Math.max(1.8, sampleMob.maxHp / estDps + 0.6);
-  const kills = Math.max(1, Math.floor((elapsedSec / secPerKill) * 0.8));
+  const kills = Math.max(1, Math.floor((elapsedSec / secPerKill) * 0.82));
 
   const qiGained = Math.round(kills * sampleMob.qiReward * stats.qiGainMult);
   const stonesGained = Math.round(kills * sampleMob.stoneReward * stats.stoneGainMult);
@@ -755,7 +769,7 @@ export function computeAndApplyOfflineProgress(save: SaveData): OfflineReport | 
   save.herbs += herbsGained;
   save.totalKills += kills;
 
-  const totalDrops = Math.min(16, Math.max(1, Math.floor(kills * 0.2)));
+  const totalDrops = Math.min(24, Math.max(1, Math.floor(kills * 0.2)));
   const itemsKept: EquipmentItem[] = [];
   let itemsSalvaged = 0;
   let salvageStones = 0;
@@ -773,9 +787,18 @@ export function computeAndApplyOfflineProgress(save: SaveData): OfflineReport | 
     }
   }
 
+  // 入囊法宝按稀有度降序、战力降序排列，方便弹窗展示最亮眼收获
+  itemsKept.sort((a, b) => (b.rarity !== a.rarity ? b.rarity - a.rarity : b.power - a.power));
+
   save.lastSavedAt = now;
   return {
+    id: offlineReportSeq++,
+    rawElapsedSec,
     elapsedSec,
+    capped,
+    floor: save.floor,
+    levelBefore,
+    levelAfter: save.playerLevel,
     kills,
     qiGained,
     stonesGained,
