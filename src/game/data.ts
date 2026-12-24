@@ -71,10 +71,10 @@ export function enemyPowerMult(floor: number): number {
 
   const smooth =
     Math.pow(1.0095, seg0) *
-    Math.pow(1.0068, seg1) *
-    Math.pow(1.0042, seg2) *
-    Math.pow(1.0026, seg3) *
-    Math.pow(1.002, seg4);
+    Math.pow(1.0096, seg1) *
+    Math.pow(1.0068, seg2) *
+    Math.pow(1.0036, seg3) *
+    Math.pow(1.0025, seg4);
 
   const c100 = Math.floor(f / 100);
   const s100 =
@@ -103,10 +103,123 @@ export function getEarlyHpRamp(floor: number): number {
   return f < 100 ? 0.058 + 0.942 * Math.pow((f - 1) / 99, 1.55) : 1.0;
 }
 
-/** 无限高阶技能/灵兽倍率对数软缩（Lv.1~10 线性，Lv.10+ 平滑对数），与战斗伤害及面板描述共用 */
+/** 无限高阶技能/灵兽倍率曲线阶梯软缩：Lv.1~10 线性，Lv.10+ 温和对数并叠加 25/50/100/200/350/500/750/1000+ 破境阶梯突变（×1.14/阶） */
+const ACTION_MILESTONES = [25, 50, 100, 200, 350, 500, 750, 1000] as const;
+
 export function softActionScale(lv: number): number {
   const n = Math.max(0, lv);
-  return n <= 10 ? n : 10 + Math.log1p(n - 10) * 4.2;
+  const base = n <= 10 ? n : 10 + Math.log1p(n - 10) * 3.8;
+  let stepMult = 1;
+  for (const m of ACTION_MILESTONES) {
+    if (n >= m) stepMult *= 1.14;
+  }
+  if (n > 1000) {
+    stepMult *= Math.pow(1.12, Math.floor((n - 1000) / 250));
+  }
+  return base * stepMult;
+}
+
+/** 槽位淬炼十阶曲线阶梯（1/2/3 → 10级灵淬突变 → 25级玄淬 → 50级地淬 → 100级百炼 → 200级天淬 → 350级仙锻 → 500级圣铸 → 750级混沌 → 1000+大道） */
+const ENHANCE_STAIRCASE = [
+  { minLv: 0, name: '凡淬', basePct: 0, stepPct: 0.02 },
+  { minLv: 10, name: '灵淬', basePct: 0.45, stepPct: 0.05 },
+  { minLv: 25, name: '玄淬', basePct: 1.7, stepPct: 0.1 },
+  { minLv: 50, name: '地淬', basePct: 5.5, stepPct: 0.18 },
+  { minLv: 100, name: '百炼', basePct: 19.0, stepPct: 0.3 },
+  { minLv: 200, name: '天淬', basePct: 62.0, stepPct: 0.5 },
+  { minLv: 350, name: '仙锻', basePct: 175.0, stepPct: 0.85 },
+  { minLv: 500, name: '圣铸', basePct: 380.0, stepPct: 1.4 },
+  { minLv: 750, name: '混沌', basePct: 920.0, stepPct: 2.4 },
+  { minLv: 1000, name: '大道', basePct: 1900.0, stepPct: 4.0 },
+] as const;
+
+export interface SlotEnhanceInfo {
+  tierName: string;
+  pctBonus: number;
+  mult: number;
+  nextMilestone: number;
+  nextTierName: string;
+  toNext: number;
+}
+
+export function getSlotEnhanceInfo(lv: number): SlotEnhanceInfo {
+  const n = Math.max(0, Math.floor(lv));
+  if (n >= 1000) {
+    const extra = Math.floor((n - 1000) / 250);
+    const rem = (n - 1000) % 250;
+    const scale = Math.pow(1.65, extra);
+    const pctBonus = Math.min(1e120, (1900 + rem * 4.0) * scale);
+    const nextMilestone = 1000 + (extra + 1) * 250;
+    return {
+      tierName: extra > 0 ? `大道·${extra + 1}阶` : '大道',
+      pctBonus,
+      mult: 1 + pctBonus,
+      nextMilestone,
+      nextTierName: `大道·${extra + 2}阶`,
+      toNext: nextMilestone - n,
+    };
+  }
+  let idx = 0;
+  for (let i = ENHANCE_STAIRCASE.length - 1; i >= 0; i -= 1) {
+    if (n >= ENHANCE_STAIRCASE[i].minLv) {
+      idx = i;
+      break;
+    }
+  }
+  const cur = ENHANCE_STAIRCASE[idx];
+  const nxt = ENHANCE_STAIRCASE[idx + 1];
+  const pctBonus = cur.basePct + (n - cur.minLv) * cur.stepPct;
+  return {
+    tierName: cur.name,
+    pctBonus,
+    mult: 1 + pctBonus,
+    nextMilestone: nxt.minLv,
+    nextTierName: nxt.name,
+    toNext: nxt.minLv - n,
+  };
+}
+
+/** 灵根/丹道/灵兽/被动心法统一阶梯质变（每满 25/50/100/200/350/500/750/1000 及后续每 +300 级触发独立台阶跃升） */
+const CULT_MILESTONES = [25, 50, 100, 200, 350, 500, 750, 1000] as const;
+const CULT_TIER_NAMES = ['初成', '小成', '精通', '大成', '圆满', '通玄', '化境', '破虚', '造化', '大道'] as const;
+
+export interface CultivationStaircaseInfo {
+  stage: number;
+  tierName: string;
+  mult: number;
+  nextMilestone: number;
+  toNext: number;
+}
+
+export function getCultivationStaircaseInfo(totalLv: number): CultivationStaircaseInfo {
+  const n = Math.max(0, Math.floor(totalLv));
+  let stage = 0;
+  let mult = 1;
+  for (const m of CULT_MILESTONES) {
+    if (n >= m) {
+      stage += 1;
+      mult *= 1.16;
+    } else {
+      return {
+        stage,
+        tierName: CULT_TIER_NAMES[Math.min(stage, CULT_TIER_NAMES.length - 1)],
+        mult,
+        nextMilestone: m,
+        toNext: m - n,
+      };
+    }
+  }
+  const extra = Math.floor((n - 1000) / 300);
+  stage += extra;
+  mult *= Math.pow(1.14, extra);
+  const nextMilestone = 1000 + (extra + 1) * 300;
+  return {
+    stage,
+    tierName: extra > 0 ? `大道·${extra + 1}重` : CULT_TIER_NAMES[CULT_TIER_NAMES.length - 1],
+    mult: Math.min(1e60, mult),
+    nextMilestone,
+    toNext: nextMilestone - n,
+  };
 }
 
 /** 层数经济基准缩放：与阶梯难度平滑耦合，驱动全层灵石、修为、炼宝与炼化 */

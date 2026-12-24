@@ -10,6 +10,7 @@ import {
   GEAR_SETS,
   getBagExpandCost,
   getBreakthroughConfig,
+  getCultivationStaircaseInfo,
   getForgeCost,
   getHerbTrialConfig,
   getHuntTrialConfig,
@@ -23,6 +24,7 @@ import {
   getSkillUnlockText,
   getSkillUpgradeCost,
   getSlotEnhanceCost,
+  getSlotEnhanceInfo,
   getSwordTrialConfig,
   getTowerStageConfig,
   HERB_TRIALS,
@@ -1387,6 +1389,8 @@ export class AppView {
 
     if (this.skillSubTab === 'passive') {
       const avgSteps = this.engine.previewAveragePassives();
+      const totalPassiveLv = PASSIVE_SKILL_ORDER.reduce((acc, id) => acc + (save.skills[id] ?? 0), 0);
+      const passTier = getCultivationStaircaseInfo(totalPassiveLv);
       const cardsHtml = PASSIVE_SKILL_ORDER.map((id) =>
         this.renderSkillCard(id, eqCount, maxSlots)
       ).join('');
@@ -1394,7 +1398,7 @@ export class AppView {
         ${subTabsHtml}
         <div class="panel-section-head">
           <div class="panel-head-left">
-            <span class="mono accent-gold">常驻生效 · 镇妖塔与洪荒猎场解锁</span>
+            <span class="resonance-badge mono">心法·${passTier.tierName} ×${passTier.mult.toFixed(2)} · 差${passTier.toNext}级破阶</span>
             <button class="avg-upg-btn ${avgSteps > 0 ? 'ready' : ''}" type="button" data-act="avg-passives" ${avgSteps <= 0 ? 'disabled' : ''}>
               一键均升被动${avgSteps > 0 ? ` +${avgSteps}` : ''}
             </button>
@@ -1410,7 +1414,6 @@ export class AppView {
 
     const base = import.meta.env.BASE_URL || './';
     const avgPets = this.engine.previewAverageActivePets();
-    const nextPetHint = maxPets < 5 ? ' · 星图可扩至5兽' : ' · 已满位';
     const petsHtml = PET_ORDER.map((id) => {
       const meta = PETS[id];
       const lv = save.pets[id] ?? 0;
@@ -1459,11 +1462,13 @@ export class AppView {
       `;
     }).join('');
 
+    const totalPetLv = PET_ORDER.reduce((acc, id) => acc + (save.pets[id] ?? 0), 0);
+    const petTier = getCultivationStaircaseInfo(totalPetLv);
     this.sideBodyEl.innerHTML = `
       ${subTabsHtml}
       <div class="panel-section-head">
         <div class="panel-head-left">
-          <span class="mono accent-gold">出战 ${activePetCount}/${maxPets}${nextPetHint}</span>
+          <span class="resonance-badge mono">出战 ${activePetCount}/${maxPets} · ${petTier.tierName}×${petTier.mult.toFixed(2)} · 差${petTier.toNext}阶破境</span>
           <button class="avg-upg-btn ${avgPets > 0 ? 'ready' : ''}" type="button" data-act="avg-active-pets" ${avgPets <= 0 ? 'disabled' : ''}>
             一键均升上阵${avgPets > 0 ? ` +${avgPets}` : ''}
           </button>
@@ -1481,8 +1486,8 @@ export class AppView {
     const totalRoot = ELEMENT_ROOT_ORDER.reduce((acc, id) => acc + (save.roots[id] ?? 0), 0);
     const unlockedPills = PILL_ORDER.filter((id) => isPillUnlocked(save, id)).length;
     const totalPillsEaten = PILL_ORDER.reduce((acc, id) => acc + (save.pills[id] ?? 0), 0);
-    const resTier = Math.floor(totalRoot / 10);
-    const nextNeed = 10 - (totalRoot % 10);
+    const rootTier = getCultivationStaircaseInfo(totalRoot);
+    const pillTier = getCultivationStaircaseInfo(totalPillsEaten);
 
     const subTabsHtml = `
       <div class="subtab-bar">
@@ -1528,7 +1533,7 @@ export class AppView {
         ${subTabsHtml}
         <div class="panel-section-head">
           <div class="panel-head-left">
-            <span class="resonance-badge mono">共鸣+${resTier * 3}% · 差${nextNeed}重</span>
+            <span class="resonance-badge mono">${rootTier.tierName} ×${rootTier.mult.toFixed(2)} · 差${rootTier.toNext}重破阶</span>
             <button class="avg-upg-btn ${avgRoots > 0 ? 'ready' : ''}" type="button" data-act="avg-roots" ${avgRoots <= 0 ? 'disabled' : ''}>
               一键均温养${avgRoots > 0 ? ` +${avgRoots}` : ''}
             </button>
@@ -1582,6 +1587,7 @@ export class AppView {
       <div class="panel-section-head">
         <div class="panel-head-left">
           <span class="mono accent-herb">灵草 ${formatNum(save.herbs)}</span>
+          <span class="resonance-badge mono">丹韵·${pillTier.tierName} ×${pillTier.mult.toFixed(2)} · 差${pillTier.toNext}颗破阶</span>
           <button class="avg-upg-btn ${avgPills > 0 ? 'ready' : ''}" type="button" data-act="avg-pills" ${avgPills <= 0 ? 'disabled' : ''}>
             一键均炼${avgPills > 0 ? ` +${avgPills}` : ''}
           </button>
@@ -1599,6 +1605,9 @@ export class AppView {
     const enhanceRows = SLOT_ORDER.map((slot) => {
       const meta = SLOTS[slot];
       const lv = save.slotEnhance[slot] ?? 0;
+      const info = getSlotEnhanceInfo(lv);
+      const pctNum = Math.round(info.pctBonus * 100);
+      const pctStr = pctNum >= 10000 ? `${formatNum(pctNum)}%` : `${pctNum}%`;
       const plan = calcBulkUpgrade(lv, INFINITE_UPGRADE_CAP, save.stones, this.bulkMode, getSlotEnhanceCost);
       const maxed = plan.count <= 0;
       const label = maxed
@@ -1609,8 +1618,8 @@ export class AppView {
       return `
         <div class="refine-row">
           <div class="refine-info">
-            <strong>${meta.name} <span class="mono accent-gold">+${lv}</span></strong>
-            <span class="refine-sub">主属性 +${lv * 5}%</span>
+            <strong>${meta.name} <span class="mono accent-gold">+${lv}</span> <small style="color:var(--ink-muted);font-weight:500">[${info.tierName}]</small></strong>
+            <span class="refine-sub">+${pctStr} · 差${info.toNext}级${info.nextTierName}</span>
           </div>
           <button class="mini-act-btn ${plan.canAfford ? 'gold' : ''}" type="button" data-act="enhance-slot" data-id="${slot}" ${
             !plan.canAfford ? 'disabled' : ''

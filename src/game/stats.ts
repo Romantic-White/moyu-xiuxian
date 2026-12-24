@@ -6,8 +6,10 @@ import {
   ELEMENT_ROOT_ORDER,
   GEAR_SET_ORDER,
   GEAR_SETS,
+  getCultivationStaircaseInfo,
   getMaxActivePets,
   getMaxEquippedSkills,
+  getSlotEnhanceInfo,
   levelScale,
   SLOT_ORDER,
   SLOTS,
@@ -134,10 +136,12 @@ function buildNonEquipSnapshot(save: SaveData): NonEquipSnapshot {
   const flat = createZeroRecord();
   const pct = createZeroRecord();
 
-  // 1. 五行灵根（归入桶 2B 修行养成累加池）
+  // 1. 五行灵根（归入桶 2B 修行养成累加池 + 阶梯质变共鸣）
   const roots = save.roots;
   const totalRootLv = ELEMENT_ROOT_ORDER.reduce((acc, id) => acc + (roots[id] ?? 0), 0);
-  const rootBonus = Math.pow(totalRootLv, 0.65) * 0.08 + Math.floor(totalRootLv / 10) * 0.03;
+  const rootTier = getCultivationStaircaseInfo(totalRootLv);
+  const rootBonus =
+    (Math.pow(totalRootLv, 0.65) * 0.08 + Math.floor(totalRootLv / 10) * 0.03) * rootTier.mult;
   const rootMult = 1 + rootBonus;
 
   pct.atk += (roots.metal ?? 0) * 0.04;
@@ -206,10 +210,12 @@ function buildNonEquipSnapshot(save: SaveData): NonEquipSnapshot {
     (nDD > 0 ? 1 : 0) +
     (nHY > 0 ? 1 : 0) +
     (nWJ > 0 ? 1 : 0);
+  const pillTier = getCultivationStaircaseInfo(totalPills);
   const pillBonus =
-    Math.pow(totalPills, 0.65) * 0.09 +
-    unlockedPillTypesEaten * 0.3 +
-    (Math.pow(nTC, 0.55) + Math.pow(nDD, 0.55) + Math.pow(nHY, 0.55) + Math.pow(nWJ, 0.55)) * 0.4;
+    (Math.pow(totalPills, 0.65) * 0.09 +
+      unlockedPillTypesEaten * 0.3 +
+      (Math.pow(nTC, 0.55) + Math.pow(nDD, 0.55) + Math.pow(nHY, 0.55) + Math.pow(nWJ, 0.55)) * 0.4) *
+    pillTier.mult;
   const pillMult = 1 + pillBonus;
 
   flat.maxHp += nPeiyuan * 60;
@@ -283,7 +289,8 @@ function buildNonEquipSnapshot(save: SaveData): NonEquipSnapshot {
     (pets.roc ?? 0) +
     (pets.ice_phoenix ?? 0) +
     (pets.chaos_beast ?? 0);
-  const petBonus = Math.pow(totalPetLv, 0.65) * 0.08;
+  const petTier = getCultivationStaircaseInfo(totalPetLv);
+  const petBonus = Math.pow(totalPetLv, 0.65) * 0.08 * petTier.mult;
   const petAuraMult = 1 + petBonus;
 
   const petWeight = (id: PetId): number => {
@@ -415,7 +422,8 @@ function buildNonEquipSnapshot(save: SaveData): NonEquipSnapshot {
     passSlayerLv +
     passDevourLv +
     passDaoLv;
-  const passiveBonus = Math.pow(totalPassiveLv, 0.62) * 0.07;
+  const passiveTier = getCultivationStaircaseInfo(totalPassiveLv);
+  const passiveBonus = Math.pow(totalPassiveLv, 0.62) * 0.07 * passiveTier.mult;
 
   // 桶 2B：单一修行养成累加池（灵根 + 丹道 + 灵兽 + 心法）
   const cultivationMult = 1 + rootBonus + pillBonus + petBonus + passiveBonus;
@@ -526,7 +534,8 @@ function computeStatsFromSnapshot(
         : save.equipped[slot];
 
     const enhLv = save.slotEnhance[slot] ?? 0;
-    const enhMult = 1 + enhLv * 0.05;
+    const enhInfo = getSlotEnhanceInfo(enhLv);
+    const enhMult = enhInfo.mult;
 
     if (item) {
       if (item.setId) {
@@ -542,7 +551,7 @@ function computeStatsFromSnapshot(
       }
     } else if (enhLv > 0) {
       const meta = SLOTS[slot];
-      flat[meta.primaryStat] += Math.round(meta.baseScale * enhLv * 0.45);
+      flat[meta.primaryStat] += Math.round(meta.baseScale * enhInfo.pctBonus * 8);
     }
   }
 
