@@ -1011,6 +1011,8 @@ export class GameEngine {
     this.runtime.activeTowerStage = null;
     this.runtime.activeChallenge = null;
     this.runtime.recoveringTimer = 0;
+    this.runtime.floorTransitionTimer = 0;
+    this.runtime.playerShield = 0;
     this.runtime.enemies = spawnWave(1, false);
     this.recomputeStatsPreserveHp();
     this.runtime.playerHp = this.stats.maxHp;
@@ -1332,9 +1334,9 @@ export class GameEngine {
   challengeTrial(mode: ChallengeMode, stage: number): boolean {
     const s = Math.max(1, Math.floor(stage));
     const wantRepeat = this.save.trialAutoRepeat !== false;
-    this.runtime.floorTransitionTimer = 0;
     if (mode === 'tower') {
       if (s > (this.save.towerCleared ?? 0) + 1) return false;
+      this.runtime.floorTransitionTimer = 0;
       const cfg = getTowerStageConfig(s);
       const autoRepeat = wantRepeat && s <= (this.save.towerCleared ?? 0);
       this.runtime.activeTowerStage = s;
@@ -1363,6 +1365,7 @@ export class GameEngine {
     }
     if (mode === 'herb') {
       if (s > HERB_TRIALS.length || s > (this.save.herbCleared ?? 0) + 1) return false;
+      this.runtime.floorTransitionTimer = 0;
       const cfg = HERB_TRIALS[s - 1];
       const isFarmRepeat = wantRepeat && s <= (this.save.herbCleared ?? 0);
       this.runtime.activeTowerStage = null;
@@ -1391,6 +1394,7 @@ export class GameEngine {
     }
     if (mode === 'sword') {
       if (s > SWORD_TRIALS.length || s > (this.save.swordCleared ?? 0) + 1) return false;
+      this.runtime.floorTransitionTimer = 0;
       const cfg = SWORD_TRIALS[s - 1];
       const autoRepeat = wantRepeat && s <= (this.save.swordCleared ?? 0);
       this.runtime.activeTowerStage = null;
@@ -1419,6 +1423,7 @@ export class GameEngine {
     }
     if (mode === 'hunt') {
       if (s > HUNT_TRIALS.length || s > (this.save.huntCleared ?? 0) + 1) return false;
+      this.runtime.floorTransitionTimer = 0;
       const cfg = HUNT_TRIALS[s - 1];
       const autoRepeat = wantRepeat && s <= (this.save.huntCleared ?? 0);
       this.runtime.activeTowerStage = null;
@@ -1527,6 +1532,7 @@ export class GameEngine {
     this.runtime.activeTowerStage = null;
     this.runtime.activeChallenge = null;
     this.runtime.recoveringTimer = 0;
+    this.runtime.floorTransitionTimer = 0;
     this.runtime.enemies = spawnWave(1, false);
     this.runtime.logs = [];
     this.runtime.pendingOfflineReport = null;

@@ -24,6 +24,7 @@ export class TalentTreeModal {
   private statsPanelEl: HTMLElement | null = null;
   private statsToggleBtnEl: HTMLButtonElement | null = null;
   private statsCollapsed = false;
+  private lastMetaSig = '';
   private searchInputEl: HTMLInputElement | null = null;
   private searchCountEl: HTMLElement | null = null;
   private engine: GameEngine | null = null;
@@ -111,6 +112,7 @@ export class TalentTreeModal {
     this.searchInputEl = host.querySelector<HTMLInputElement>('[data-t-search]');
     this.searchCountEl = host.querySelector<HTMLElement>('[data-t-match-count]');
     this.statsCollapsed = false;
+    this.lastMetaSig = '';
 
     const stage = host.querySelector<HTMLElement>('[data-t-stage]');
     if (stage) {
@@ -183,6 +185,9 @@ export class TalentTreeModal {
     const avail = getAvailableTalentPoints(this.engine.save);
     const spent = getSpentTalentPoints(this.engine.save);
     const nodeCnt = getAllocatedNodeCount(this.engine.save);
+    const metaSig = `${avail}:${spent}:${nodeCnt}:${this.engine.save.maxFloor}:${this.engine.save.ascensionCount ?? 0}:${this.engine.save.ascensionBestFloor ?? 0}`;
+    if (metaSig === this.lastMetaSig) return;
+    this.lastMetaSig = metaSig;
     if (this.ptsBadgeEl) {
       this.ptsBadgeEl.innerHTML = `可用 <strong class="accent-jade">${avail}</strong> · 已耗 <span>${spent}</span>/${TALENT_TREE.totalCost}点 · ${nodeCnt}/${TALENT_TREE.nodes.length - 1}星`;
       this.ptsBadgeEl.title = '星图道果点仅通过右上角「兵解飞升」获取（最高层数达 50 层起可飞升）';
@@ -494,10 +499,12 @@ export class TalentTreeModal {
     `;
     this.tooltipEl.classList.remove('hidden');
 
-    const tipW = 270;
-    const tipH = 120;
-    const left = sx + 18 + tipW > this.width ? Math.max(10, sx - tipW - 14) : sx + 18;
-    const top = sy + 18 + tipH > this.height ? Math.max(10, sy - tipH - 12) : sy + 18;
+    const tipW = this.tooltipEl.offsetWidth || 330;
+    const tipH = this.tooltipEl.offsetHeight || 175;
+    const rawLeft = sx + 18 + tipW > this.width - 10 ? sx - tipW - 14 : sx + 18;
+    const rawTop = sy + 18 + tipH > this.height - 10 ? sy - tipH - 12 : sy + 18;
+    const left = Math.max(10, Math.min(this.width - tipW - 10, rawLeft));
+    const top = Math.max(10, Math.min(this.height - tipH - 10, rawTop));
     this.tooltipEl.style.left = `${left}px`;
     this.tooltipEl.style.top = `${top}px`;
   }

@@ -525,12 +525,13 @@ function estimateFloorReadiness(floor: number, save: SaveData, stats: ComputedSt
   const f = Math.max(1, floor);
   const scale = levelScale(f);
   const pMult = enemyPowerMult(f);
-  const atkMult = Math.pow(pMult, 0.78);
+  const atkMult = Math.pow(pMult, 0.76);
+  const defTier = 1 + Math.floor((f - 1) / 50) * 0.25;
   const realmBump = 1 + Math.floor((f - 1) / 10) * 0.14;
 
-  const mobHp = 240 * scale * pMult * realmBump;
-  const mobAtk = 18 * scale * atkMult * realmBump;
-  const mobDef = 17 * scale * realmBump;
+  const mobHp = 220 * scale * pMult * realmBump;
+  const mobAtk = 11 * scale * atkMult * realmBump;
+  const mobDef = 28 * scale * defTier * realmBump;
 
   // 估算玩家综合秒伤（普攻 + 连击 + 神通 + 灵兽）
   const kPlayer = 100 * levelScale(Math.max(1, save.playerLevel));

@@ -460,10 +460,10 @@ export function computePlayerStats(
   const finalDmgMult = 1 + softCapPct(base.finalDmgPct + flat.finalDmgPct);
   const rawAtk = Math.max(
     5,
-    Math.round((base.atk + flat.atk) * (1 + softCapPct(pct.atk)) * totalDmgMult * finalDmgMult)
+    Math.round((base.atk + flat.atk) * (1 + softCapPct(pct.atk)) * totalDmgMult)
   );
   const hpBonusAtk = talent.hpToAtkRatio > 0 ? Math.round(maxHp * talent.hpToAtkRatio) : 0;
-  const atk = rawAtk + hpBonusAtk;
+  const atk = Math.max(5, Math.round((rawAtk + hpBonusAtk) * finalDmgMult));
   const def = Math.max(
     0,
     Math.round((base.def + flat.def) * (1 + softCapPct(pct.def)) * realmBreakMult * cultivationMult)
@@ -502,7 +502,7 @@ export function computePlayerStats(
   const defK = 100 * scale;
   const survivability =
     (maxHp * (1 + def / (def + defK)) * (1 + lifesteal * 1.8)) /
-    Math.max(0.26, (1 - dmgReduce) * (1 - dodgeChance * 0.85));
+    Math.max(0.09, (1 - dmgReduce) * (1 - dodgeChance * 0.85));
 
   const combatPower = Math.round(effectiveDps * 4.0 + survivability * 0.34);
 

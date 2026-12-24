@@ -95,6 +95,7 @@ export class AppView {
   private sidePointerDown = false;
   private sideRenderDeferred = false;
   private inSideClickAction = false;
+  private sideReleaseTimerId: number | null = null;
   private lastSideAutoRenderAt = 0;
   private lastSideActAt = 0;
   private sideResizeObserver: ResizeObserver | null = null;
@@ -446,11 +447,19 @@ export class AppView {
       } else if (act === 'close') {
         this.closeSalvagePopover();
       }
+      if (act !== 'close') {
+        this.lastSideActAt = 0;
+        this.syncAll(true);
+      }
     });
 
     const releaseSidePointer = (): void => {
       if (!this.sidePointerDown) return;
-      window.setTimeout(() => {
+      if (this.sideReleaseTimerId !== null) {
+        window.clearTimeout(this.sideReleaseTimerId);
+      }
+      this.sideReleaseTimerId = window.setTimeout(() => {
+        this.sideReleaseTimerId = null;
         this.sidePointerDown = false;
         if (this.sideRenderDeferred) {
           this.sideRenderDeferred = false;
@@ -459,10 +468,16 @@ export class AppView {
       }, 0);
     };
     this.sideBodyEl.addEventListener('pointerdown', (ev) => {
+      if (ev.button !== 0) return;
       if ((ev.target as HTMLElement).closest('[data-act]')) {
+        if (this.sideReleaseTimerId !== null) {
+          window.clearTimeout(this.sideReleaseTimerId);
+          this.sideReleaseTimerId = null;
+        }
         this.sidePointerDown = true;
       }
     });
+    this.sideBodyEl.addEventListener('contextmenu', releaseSidePointer);
     window.addEventListener('pointerup', releaseSidePointer);
     window.addEventListener('pointercancel', releaseSidePointer);
     window.addEventListener('blur', releaseSidePointer);
@@ -896,7 +911,7 @@ export class AppView {
         this.cultivateSubTab === 'roots'
           ? this.engine.previewAverageRoots()
           : this.engine.previewAveragePills();
-      return `cultivate#${this.cultivateSubTab}#${fmt}#${this.bulkMode}#${save.playerLevel}#${save.herbCleared}#${avgCnt}#${rootSig}#${pillSig}`;
+      return `cultivate#${this.cultivateSubTab}#${fmt}#${this.bulkMode}#${save.playerLevel}#${save.herbCleared}#${this.cultivateSubTab === 'pills' ? save.herbs : 0}#${avgCnt}#${rootSig}#${pillSig}`;
     }
     const enhSig = SLOT_ORDER.map((s) => {
       const lv = save.slotEnhance[s];
@@ -1682,7 +1697,7 @@ export class AppView {
           <div class="modal-card">
             <div class="modal-head-row">
               <h2 class="serif">设置</h2>
-              <span class="version-tag mono">V0.3</span>
+              <span class="version-tag mono">V0.3.1</span>
             </div>
 
             <div class="setting-row">
@@ -1769,7 +1784,7 @@ export class AppView {
 
   private openSalvagePopover(triggerBtn: HTMLElement): void {
     const rect = triggerBtn.getBoundingClientRect();
-    const estH = 385;
+    const estH = 455;
     const top =
       rect.bottom + 6 + estH > window.innerHeight
         ? Math.max(10, window.innerHeight - estH - 10)

@@ -53,16 +53,17 @@ export function levelScale(lv: number): number {
  */
 export function enemyPowerMult(floor: number): number {
   const f = Math.max(1, Math.floor(floor)) - 1;
-  const pos10 = f % 10;
+  const s20 = Math.floor(f / 20);
+  const pos20 = f % 20;
 
-  // 10 层秘境平台内平缓微升
-  const intra = 1 + 0.014 * pos10 + 0.0006 * pos10 * pos10;
+  // 20 层阶梯段内严格单调平滑曲线（幅值始终小于下一级阶梯倍率，杜绝跨层数值倒挂）
+  const intraMax = s20 < 5 ? 0.22 : s20 < 15 ? 0.16 : s20 < 40 ? 0.11 : 0.07;
+  const intra = 1 + intraMax * (pos20 / 19);
 
   // 早期平滑抬底（1 层保持轻快开局，10~49 层逐步抬升并自然衔接 50 层首道硬阈值）
   const earlyRamp = 1 + Math.min(f, 49) * 0.56;
 
   // 每 20 层中阶垂直阶梯（21, 41, 61 ...）
-  const s20 = Math.floor(f / 20);
   const step20 =
     Math.pow(1.52, Math.min(s20, 5)) *
     Math.pow(1.32, Math.max(0, Math.min(s20 - 5, 10))) *
