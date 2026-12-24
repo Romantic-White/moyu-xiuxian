@@ -97,7 +97,10 @@ export class TalentTreeModal {
     const stage = host.querySelector<HTMLElement>('[data-t-stage]');
     if (stage) {
       this.resizeCanvas(stage);
-      this.fitOverview();
+      // 默认聚焦太初原点附近（清晰展示内/中环星点与中文名，避免一进门缩太小看不清）
+      this.panX = 0;
+      this.panY = 0;
+      this.zoom = 0.96;
       this.resizeObs = new ResizeObserver(() => this.resizeCanvas(stage));
       this.resizeObs.observe(stage);
     }
@@ -109,7 +112,7 @@ export class TalentTreeModal {
     host.querySelector('[data-t-center]')?.addEventListener('click', () => {
       this.panX = 0;
       this.panY = 0;
-      this.zoom = 0.95;
+      this.zoom = 1.08;
     });
     host.querySelector('[data-t-reset]')?.addEventListener('click', () => {
       if (!this.engine) return;
@@ -243,7 +246,7 @@ export class TalentTreeModal {
   }
 
   private focusNode(node: TalentNodeDef): void {
-    this.zoom = Math.max(0.85, this.zoom);
+    this.zoom = Math.max(1.08, this.zoom);
     this.panX = -node.x * this.zoom;
     this.panY = -node.y * this.zoom;
   }
@@ -472,8 +475,8 @@ export class TalentTreeModal {
       { r: 1265, txt: '星宿域 · 6-15点' },
       { r: 1560, txt: '太初穹顶 · 9-22点' },
     ];
-    ctx.font = '600 14px "JetBrains Mono", "PingFang SC", sans-serif';
-    ctx.fillStyle = 'rgba(170, 196, 224, 0.36)';
+    ctx.font = '600 18px "JetBrains Mono", "PingFang SC", sans-serif';
+    ctx.fillStyle = 'rgba(170, 196, 224, 0.44)';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     const labelAng = (-126 * Math.PI) / 180;
@@ -661,19 +664,21 @@ export class TalentTreeModal {
         ctx.stroke();
       }
 
-      // 缩放较大或关键节点显示简洁中文名与单点消耗标记
-      if (this.zoom >= 0.72 || isHover || (this.zoom >= 0.32 && (n.tier === 'keystone' || n.tier === 'origin'))) {
-        ctx.font = `${n.tier === 'keystone' || n.tier === 'origin' ? '700 12px' : '600 10px'} "PingFang SC", "Microsoft YaHei", sans-serif`;
+      // 缩放较大或关键节点显示清晰加粗中文名与单点消耗标记（+25% 可读规格）
+      if (this.zoom >= 0.62 || isHover || (this.zoom >= 0.22 && (n.tier === 'keystone' || n.tier === 'origin'))) {
+        ctx.font = `${n.tier === 'keystone' || n.tier === 'origin' ? '700 15px' : '600 13px'} "PingFang SC", "Microsoft YaHei", sans-serif`;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'top';
-        const ty = n.tier === 'keystone' || n.tier === 'origin' ? 25 : n.tier === 'notable' ? 18 : 11;
+        const ty = n.tier === 'keystone' || n.tier === 'origin' ? 26 : n.tier === 'notable' ? 19 : 12;
         const label =
-          !isAlloc && n.cost > 1 && (n.tier === 'keystone' || n.tier === 'notable' || isHover || this.zoom >= 0.9)
+          !isAlloc && n.cost > 1 && (n.tier === 'keystone' || n.tier === 'notable' || isHover || this.zoom >= 0.85)
             ? `${n.name} (${n.cost})`
             : n.name;
-        ctx.fillStyle = 'rgba(8, 12, 18, 0.85)';
-        ctx.fillText(label, 1, ty + 1);
-        ctx.fillStyle = isAlloc ? '#ffe9a8' : isHover ? '#ffffff' : 'rgba(205, 220, 232, 0.82)';
+        ctx.lineJoin = 'round';
+        ctx.lineWidth = 3.2;
+        ctx.strokeStyle = 'rgba(7, 11, 18, 0.92)';
+        ctx.strokeText(label, 0, ty);
+        ctx.fillStyle = isAlloc ? '#ffe9a8' : isHover ? '#ffffff' : 'rgba(222, 234, 245, 0.92)';
         ctx.fillText(label, 0, ty);
       }
 
