@@ -45,47 +45,70 @@ export function levelScale(lv: number): number {
 }
 
 /**
- * V0.4.0 四桶匹配锯齿门槛阶梯曲线（F1..F30000 严格单调零倒挂）：
- * - 每 100 层小阶门槛、每 300 层大境门槛、每 1000 层历练大关
+ * V0.4.0 时代匹配平滑曲线 + 清晰锯齿门槛（F1..F50000 严格单调零倒挂）：
+ * - 连续骨架紧贴四桶实际增速，确保 F1~F10000 休闲与进阶构建均无断崖秒杀、无纸片失真
+ * - 每 100 层小门槛（≤1.39×）、每 300 层大境门槛（≤1.75×）、每 1000 层历练里程碑（≤1.53×）
  * - 安全上限 1e295，彻底杜绝 Infinity 溢出
  */
 export function enemyPowerMult(floor: number): number {
   const f = Math.max(1, floor) - 1;
-  const early = 1 + Math.pow(Math.min(f, 99), 1.32) * 0.14;
-  const pos100 = (f % 100) / 99;
-  const intra = 1 + (f < 1000 ? 0.12 : 0.08) * pos100;
+  const seg0 = Math.min(f, 100);
+  const seg1 = Math.min(Math.max(0, f - 100), 500);
+  const seg2 = Math.min(Math.max(0, f - 600), 400);
+  const seg3 = Math.min(Math.max(0, f - 1000), 1700);
+  const seg4 = Math.max(0, f - 2700);
+
+  const smooth =
+    Math.pow(1.0095, seg0) *
+    Math.pow(1.0068, seg1) *
+    Math.pow(1.0042, seg2) *
+    Math.pow(1.0026, seg3) *
+    Math.pow(1.002, seg4);
+
   const c100 = Math.floor(f / 100);
   const s100 =
-    Math.pow(2.55, Math.min(c100, 10)) *
-    Math.pow(1.52, Math.min(Math.max(0, c100 - 10), 20)) *
-    Math.pow(1.30, Math.max(0, c100 - 30));
+    Math.pow(1.38, Math.min(c100, 6)) *
+    Math.pow(1.25, Math.min(Math.max(0, c100 - 6), 4)) *
+    Math.pow(1.14, Math.min(Math.max(0, c100 - 10), 17)) *
+    Math.pow(1.09, Math.max(0, c100 - 27));
+
   const c300 = Math.floor(f / 300);
   const s300 =
-    Math.pow(2.05, Math.min(c300, 3)) *
-    Math.pow(1.42, Math.min(Math.max(0, c300 - 3), 7)) *
-    Math.pow(1.26, Math.max(0, c300 - 10));
+    Math.pow(1.26, Math.min(c300, 2)) *
+    Math.pow(1.2, Math.min(Math.max(0, c300 - 2), 1)) *
+    Math.pow(1.12, Math.min(Math.max(0, c300 - 3), 6)) *
+    Math.pow(1.07, Math.max(0, c300 - 9));
+
   const c1000 = Math.floor(f / 1000);
-  const s1000 = Math.pow(1.65, Math.min(c1000, 3)) * Math.pow(1.32, Math.max(0, c1000 - 3));
-  return Math.min(1e295, early * intra * s100 * s300 * s1000);
+  const s1000 =
+    Math.pow(1.22, Math.min(c1000, 3)) * Math.pow(1.12, Math.max(0, c1000 - 3));
+
+  return Math.min(1e295, smooth * s100 * s300 * s1000);
 }
 
-/** 层数经济基准缩放：与阶梯难度平滑耦合，驱动全层灵石、修为、炼宝与炼化 */
+/** 前 100 层新手期平滑过渡系数（F1 起步 0.058，F50 柔和过渡，F100 起归 1.0），战斗与推荐战力共用 */
+export function getEarlyHpRamp(floor: number): number {
+  const f = Math.max(1, floor);
+  return f < 100 ? 0.058 + 0.942 * Math.pow((f - 1) / 99, 1.55) : 1.0;
+}
+
 /** 无限高阶技能/灵兽倍率对数软缩（Lv.1~10 线性，Lv.10+ 平滑对数），与战斗伤害及面板描述共用 */
 export function softActionScale(lv: number): number {
   const n = Math.max(0, lv);
   return n <= 10 ? n : 10 + Math.log1p(n - 10) * 4.2;
 }
 
+/** 层数经济基准缩放：与阶梯难度平滑耦合，驱动全层灵石、修为、炼宝与炼化 */
 export function floorEconScale(floor: number): number {
   return Math.min(1e280, levelScale(floor) * Math.pow(enemyPowerMult(floor), 0.34));
 }
 
-/** 越级刷低层修为衰减：超过当前层软上限后平滑递减，防止低层挂机等级失控 */
+/** 越级刷低层修为衰减：超过当前层软上限（floor*1.02+12）后平滑递减，防止同层挂机等级失控 */
 export function getFloorQiDecay(playerLevel: number, floor: number): number {
-  const softLimit = Math.floor(Math.max(1, floor) * 1.04 + 20);
+  const softLimit = Math.floor(Math.max(1, floor) * 1.02 + 12);
   const gap = Math.max(0, playerLevel - softLimit);
   if (gap <= 0) return 1;
-  return 1 / (1 + Math.pow(gap / 10, 2.2));
+  return 1 / (1 + Math.pow(gap / 8, 2.4));
 }
 
 /** 野外妖兽基础灵草掉落基准（每 1000 层精确 ×100） */
@@ -131,31 +154,37 @@ export function isAtTribulationCap(playerLevel: number, tribulationStage: number
   return playerLevel >= capLevel;
 }
 
-/** 金丹前期（Lv.600）解锁自动渡劫 */
-export const AUTO_BREAKTHROUGH_UNLOCK_LEVEL = 600;
+/** 炼气中期（Lv.100）解锁自动渡劫 */
+export const AUTO_BREAKTHROUGH_UNLOCK_LEVEL = 100;
 
 export interface BreakthroughConfig {
   isMajor: boolean;
-  successRate: number; // 固定成功率
+  baseRate: number; // 基础成功率
+  successRate: number; // 含连败保底后的当前成功率
   failLossRatio: number; // 失败损耗突破所需修为比例
 }
 
-/** 获取当前渡劫节点的固定概率与失败损耗 */
-export function getBreakthroughConfig(playerLevel: number): BreakthroughConfig {
+/** 获取当前渡劫节点的成功率（含每次连败 +15% 保底直至必成）与失败损耗 */
+export function getBreakthroughConfig(playerLevel: number, failStreak = 0): BreakthroughConfig {
   const isMajor = playerLevel % 300 === 299;
-  if (isMajor) {
-    return { isMajor: true, successRate: 0.5, failLossRatio: 0.4 };
-  }
-  return { isMajor: false, successRate: 0.7, failLossRatio: 0.3 };
+  const streak = Math.max(0, Math.floor(failStreak));
+  const baseRate = isMajor ? 0.55 : 0.7;
+  const successRate = Math.min(1, baseRate + streak * 0.15);
+  return {
+    isMajor,
+    baseRate,
+    successRate,
+    failLossRatio: isMajor ? 0.22 : 0.15,
+  };
 }
 
-/** 升级到下一道行等级（或冲破当前百级阶段瓶颈）所需的修为；与 floorEconScale 同步防低层等级失控 */
+/** 升级到下一道行等级（或冲破当前百级阶段瓶颈）所需的修为；全层紧贴 0.65~1.05 级/前线层节奏 */
 export function getQiRequired(playerLevel: number, tribulationStage: number): number {
   const n = Math.max(1, playerLevel);
   const atCap = isAtTribulationCap(n, tribulationStage);
   const isMajorJump = atCap && n % 300 === 299;
-  const base = 75 * Math.pow(n, 1.4) * (1 + 0.012 * n) * Math.pow(enemyPowerMult(n), 0.34);
-  return Math.min(1e295, Math.round(isMajorJump ? base * 3.0 : atCap ? base * 2.0 : base));
+  const base = 95 * floorEconScale(n) * (1 + Math.log1p(n) * 0.62);
+  return Math.min(1e295, Math.round(isMajorJump ? base * 2.6 : atCap ? base * 1.8 : base));
 }
 
 export const BASE_BAG_CAPACITY = 24;
@@ -2766,7 +2795,7 @@ export function getTrialRecommendedPower(mode: ChallengeMode, stage: number): nu
           : getHuntTrialConfig(stage).powerScaleFloor;
   const f = Math.max(1, recFloor);
   const modeFactor = mode === 'sword' ? 1.35 : mode === 'hunt' ? 1.25 : mode === 'herb' ? 1.05 : 1.0;
-  const hpRamp = f < 60 ? 0.065 + 0.935 * Math.pow((f - 1) / 59, 1.15) : 1.0;
+  const hpRamp = getEarlyHpRamp(f);
   return Math.min(1e290, Math.round(9500 * hpRamp * levelScale(f) * enemyPowerMult(f) * modeFactor));
 }
 

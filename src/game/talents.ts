@@ -207,8 +207,8 @@ const BLUEPRINTS: SectorBlueprint[] = [
     },
     midKeystone: {
       name: '不灭金身',
-      desc: '【基石】将最大气血的 6% 额外转化为攻击力 · 减伤+6% · 闪避+5% · 气血独立+40%',
-      fx: { hpToAtkRatio: 0.06, dmgReduce: 0.06, dodgeChance: 0.05, hpMultAdd: 0.4 },
+      desc: '【基石】将最大气血的 1.2% 额外转化为攻击力 · 减伤+6% · 闪避+5% · 气血独立+40%',
+      fx: { hpToAtkRatio: 0.012, dmgReduce: 0.06, dodgeChance: 0.05, hpMultAdd: 0.4 },
     },
     leftCluster: {
       minors: [
@@ -236,8 +236,8 @@ const BLUEPRINTS: SectorBlueprint[] = [
     },
     outerKeystone: {
       name: '混沌道体',
-      desc: '【终极基石】气血独立+100% · 额外将 6% 最大气血转化为攻击力 · 减伤+16% · 闪避+10%',
-      fx: { hpMultAdd: 1.0, hpToAtkRatio: 0.06, dmgReduce: 0.16, dodgeChance: 0.1 },
+      desc: '【终极基石】气血独立+100% · 额外将 1.5% 最大气血转化为攻击力 · 减伤+16% · 闪避+10%',
+      fx: { hpMultAdd: 1.0, hpToAtkRatio: 0.015, dmgReduce: 0.16, dodgeChance: 0.1 },
     },
   },
   {
@@ -566,8 +566,8 @@ function buildConstellation(): {
     },
     {
       name: '财体双修',
-      desc: '【双修基石】气血独立+65% · 修为灵石独立+60% · 气血转攻+4%',
-      fx: { hpMultAdd: 0.65, resMultAdd: 0.6, hpToAtkRatio: 0.04 },
+      desc: '【双修基石】气血独立+65% · 修为灵石独立+60% · 气血转攻+1%',
+      fx: { hpMultAdd: 0.65, resMultAdd: 0.6, hpToAtkRatio: 0.01 },
       notA: { name: '金身纳财', desc: '修为灵石独立+30% · 气血独立+28%', fx: { resMultAdd: 0.3, hpMultAdd: 0.28 } },
       notB: { name: '福泽道躯', desc: '掉宝气运+25% · 气血独立+32%', fx: { dropLuck: 0.25, hpMultAdd: 0.32 } },
     },
@@ -665,8 +665,8 @@ function buildConstellation(): {
     },
     {
       name: '鸿蒙圣体',
-      desc: '【至圣基石】气血独立+160% · 额外 8% 最大气血转攻击 · 减伤+15%',
-      fx: { hpMultAdd: 1.6, hpToAtkRatio: 0.08, dmgReduce: 0.15 },
+      desc: '【至圣基石】气血独立+160% · 额外 1.8% 最大气血转攻击 · 减伤+15%',
+      fx: { hpMultAdd: 1.6, hpToAtkRatio: 0.018, dmgReduce: 0.15 },
       notL: { name: '滴血重生', desc: '气血吸取+8% · 气血独立+45%', fx: { lifesteal: 0.08, hpMultAdd: 0.45 } },
       notC: { name: '星辰锻体', desc: '气血独立+52% · 攻击独立+32%', fx: { hpMultAdd: 0.52, dmgMultAdd: 0.32 } },
       notR: { name: '金刚不灭', desc: '减伤+10% · 闪避+8% · 气血+40%', fx: { dmgReduce: 0.1, dodgeChance: 0.08, hpMultAdd: 0.4 } },
@@ -973,8 +973,8 @@ function buildConstellation(): {
     {
       sec: 'body',
       name: '不灭混沌神躯',
-      desc: '【太初神格】气血独立+300% · 减伤+25% · 闪避+15% · 0.6%气血转化为攻击',
-      fx: { hpMultAdd: 3.0, dmgReduce: 0.25, dodgeChance: 0.15, hpToAtkRatio: 0.006 },
+      desc: '【太初神格】气血独立+300% · 减伤+25% · 闪避+15% · 2.5%气血转化为攻击',
+      fx: { hpMultAdd: 3.0, dmgReduce: 0.25, dodgeChance: 0.15, hpToAtkRatio: 0.025 },
     },
     {
       sec: 'fortune',

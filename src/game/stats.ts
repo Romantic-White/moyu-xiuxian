@@ -630,16 +630,17 @@ function computeStatsFromSnapshot(
     5,
     Math.round((base.atk + flat.atk) * (1 + softCapPct(pct.atk)) * totalDmgMult)
   );
-  const cappedHpToAtk = Math.min(0.05, talent.hpToAtkRatio);
+  const cappedHpToAtk = Math.min(0.08, talent.hpToAtkRatio);
   const hpBonusAtk = cappedHpToAtk > 0 ? Math.round(maxHp * cappedHpToAtk) : 0;
   const atk = Math.max(5, Math.round((rawAtk + hpBonusAtk) * finalDmgMult));
-  // 防御与气血解耦：仅跟随境界、轮回与玄武套装，避免有效血量产生平方悬崖
+  // 防御与气血温和解耦：跟随境界、轮回、玄武套装及修行池 0.4 次幂，兼顾前期护体手感与防平方悬崖
   const def = Math.max(
     0,
     Math.round(
       (base.def + flat.def) *
         (1 + Math.min(2.5, softCapPct(pct.def) * 0.5)) *
         realmBreakMult *
+        Math.pow(cultivationMult, 0.4) *
         prestigeMult *
         setHpMult
     )
@@ -654,16 +655,18 @@ function computeStatsFromSnapshot(
     4.8
   );
 
+  // 修为与灵石收益双曲平滑封顶：保底随投入持续增长，杜绝高层几百倍修石膨胀（单层狂升几十级）
   const rawRes = bestiary.resMult * talent.resMult * ascensionMult;
-  const resMult = Math.pow(Math.max(1, rawRes), 0.36) * setResMult;
-  const qiGainMult = Math.max(
-    1,
-    (1 + Math.pow(Math.max(0, flat.qiGainPct), 0.65) * 0.85) * Math.min(25, resMult)
-  );
-  const stoneGainMult = Math.max(
-    1,
-    (1 + Math.pow(Math.max(0, flat.stoneGainPct), 0.7) * 0.9) * resMult
-  );
+  const qiRaw =
+    Math.max(0, flat.qiGainPct) +
+    Math.log1p(Math.max(0, rawRes - 1)) * 0.65 +
+    Math.max(0, setResMult - 1) * 1.2;
+  const qiGainMult = 1 + hyperbolicCap(qiRaw, 4.5, 4.0);
+  const stoneRaw =
+    Math.max(0, flat.stoneGainPct) +
+    Math.log1p(Math.max(0, rawRes - 1)) * 0.9 +
+    Math.max(0, setResMult - 1) * 1.5;
+  const stoneGainMult = 1 + hyperbolicCap(stoneRaw, 9.0, 5.5);
   const rawDropLuck = base.dropLuck + flat.dropLuck;
   const dropLuck = hyperbolicCap(rawDropLuck, 6.0, 4.5);
   const rawSkillFactor =

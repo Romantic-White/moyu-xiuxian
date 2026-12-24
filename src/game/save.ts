@@ -38,6 +38,7 @@ export function createInitialSave(): SaveData {
     wave: 1,
     autoAdvance: true,
     autoBreakthrough: false,
+    breakthroughFailStreak: 0,
     trialAutoRepeat: false,
     trialMode: 'auto_next',
     autoSalvageRarity: -1,
@@ -425,6 +426,7 @@ function sanitizeSave(raw: unknown): SaveData {
     swordCleared,
     huntCleared,
     bag: migratedBag,
+    breakthroughFailStreak: Math.max(0, Math.floor(Number(obj.breakthroughFailStreak) || 0)),
     pityMid: Math.max(0, Math.floor(Number(obj.pityMid ?? obj.pityEpic ?? 0) || 0)),
     pityHigh: Math.max(0, Math.floor(Number(obj.pityHigh ?? obj.pityLegend ?? 0) || 0)),
   };

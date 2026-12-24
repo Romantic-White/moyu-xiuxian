@@ -883,14 +883,15 @@ export class BattleCanvas {
         by + boxH / 2
       );
       ctx.restore();
-    } else if (!ch && transTimer > 0) {
-      const boxW = Math.min(230, w * 0.56);
+    } else if (!ch && transTimer > 0 && this.engine.runtime.floorTransitionMode !== 'wave') {
+      const isRepeat = this.engine.runtime.floorTransitionMode === 'repeat';
+      const boxW = Math.min(250, w * 0.6);
       const boxH = 34;
       const bx = (w - boxW) / 2;
       const by = h * 0.42 - boxH / 2;
       ctx.save();
       ctx.fillStyle = 'rgba(12, 18, 24, 0.78)';
-      ctx.strokeStyle = 'rgba(242, 193, 90, 0.55)';
+      ctx.strokeStyle = isRepeat ? 'rgba(130, 217, 155, 0.58)' : 'rgba(242, 193, 90, 0.55)';
       ctx.lineWidth = 1.4;
       ctx.beginPath();
       ctx.roundRect(bx, by, boxW, boxH, 8);
@@ -899,8 +900,12 @@ export class BattleCanvas {
       ctx.font = '700 13.5px "JetBrains Mono", "PingFang SC", "Microsoft YaHei", sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillStyle = '#ffe299';
-      ctx.fillText(`踏入第 ${this.engine.save.floor} 层`, w / 2, by + boxH / 2);
+      ctx.fillStyle = isRepeat ? '#9ef5b8' : '#ffe299';
+      ctx.fillText(
+        isRepeat ? `重整妖潮 · 第 ${this.engine.save.floor} 层` : `踏入第 ${this.engine.save.floor} 层`,
+        w / 2,
+        by + boxH / 2
+      );
       ctx.restore();
     }
 

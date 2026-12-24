@@ -436,7 +436,7 @@ export class GameEngine {
 
     this.processAutoLevelUps(true);
 
-    // 金丹（Lv.600）或已完成兵解飞升起支持自动渡劫，沿用相同固定成功率与失败损耗
+    // 炼气中期（Lv.100）或已完成兵解飞升起支持自动渡劫，沿用相同成功率与连败保底机制
     if (
       (this.save.playerLevel >= AUTO_BREAKTHROUGH_UNLOCK_LEVEL || (this.save.ascensionCount ?? 0) > 0) &&
       this.save.autoBreakthrough &&
@@ -503,17 +503,18 @@ export class GameEngine {
   breakthrough(): boolean {
     if (!this.canBreakthrough()) return false;
     const cost = getQiRequired(this.save.playerLevel, this.save.tribulationStage);
-    const cfg = getBreakthroughConfig(this.save.playerLevel);
+    const streak = this.save.breakthroughFailStreak ?? 0;
+    const cfg = getBreakthroughConfig(this.save.playerLevel, streak);
 
     if (Math.random() >= cfg.successRate) {
       const loss = Math.max(1, Math.round(cost * cfg.failLossRatio));
       this.save.qi = Math.max(0, this.save.qi - loss);
-      this.runtime.playerHp = Math.max(
-        Math.round(this.stats.maxHp * 0.45),
-        Math.round(this.runtime.playerHp * 0.75)
+      this.save.breakthroughFailStreak = streak + 1;
+      const nextRatePct = Math.round(
+        getBreakthroughConfig(this.save.playerLevel, this.save.breakthroughFailStreak).successRate * 100
       );
       const pct = Math.round(cfg.failLossRatio * 100);
-      this.pushLog(`渡劫失败，损耗 ${pct}% 修为`, 'system');
+      this.pushLog(`渡劫失败，损耗 ${pct}% 修为（下次概率升至 ${nextRatePct}%）`, 'system');
       this.emitVisual({ type: 'breakthrough_fail', label: `渡劫失败 -${pct}%` });
       this.scheduleSave();
       this.emitState();
@@ -522,12 +523,13 @@ export class GameEngine {
 
     const prevLevel = this.save.playerLevel;
     this.save.qi -= cost;
+    this.save.breakthroughFailStreak = 0;
     this.save.tribulationStage += 1;
     this.save.playerLevel += 1;
 
     if (prevLevel < AUTO_BREAKTHROUGH_UNLOCK_LEVEL && this.save.playerLevel >= AUTO_BREAKTHROUGH_UNLOCK_LEVEL) {
       this.save.autoBreakthrough = true;
-      this.pushLog(`金丹已成，解锁自动渡劫`, 'realm');
+      this.pushLog(`踏入炼气中期，解锁自动渡劫`, 'realm');
     }
 
     this.processAutoLevelUps(false);

@@ -2,15 +2,18 @@ import { formatNum } from '../ui/format';
 import {
   enemyPowerMult,
   floorEconScale,
+  getEarlyHpRamp,
   getFieldMobHerb,
   getFloorQiDecay,
   getHerbTrialConfig,
   getHuntTrialConfig,
+  getQiRequired,
   getSecretRealmByIndex,
   getSecretRealmTheme,
   getSwordTrialConfig,
   getTowerStageConfig,
   HUNT_TRIALS,
+  isAtTribulationCap,
   levelScale,
   MONSTER_RARITIES,
   PASSIVE_SKILL_ORDER,
@@ -40,6 +43,7 @@ export const BOSS_TIME_LIMIT = 50;
 export const TOWER_TIME_LIMIT = 60;
 const RECOVER_DURATION = 2.8;
 const FLOOR_ADVANCE_DELAY = 0.5;
+const WAVE_TRANSITION_DELAY = 0.18;
 const MUTANT_SPAWN_CHANCE = 0.08;
 let enemyUid = 1;
 
@@ -54,11 +58,6 @@ function getActiveCombatFloor(save: SaveData, runtime: RuntimeState): number {
   if (ch.mode === 'herb') return getHerbTrialConfig(ch.stage).powerScaleFloor;
   if (ch.mode === 'sword') return getSwordTrialConfig(ch.stage).powerScaleFloor;
   return getHuntTrialConfig(ch.stage).powerScaleFloor;
-}
-
-function getEarlyHpRamp(floor: number): number {
-  const f = Math.max(1, floor);
-  return f < 60 ? 0.065 + 0.935 * Math.pow((f - 1) / 59, 1.15) : 1.0;
 }
 
 function createSingleEnemy(
@@ -77,7 +76,7 @@ function createSingleEnemy(
   if (isBoss) {
     const tpl = theme.bosses[(floor - 1) % theme.bosses.length];
     const rMeta = MONSTER_RARITIES[tpl.rarity];
-    const maxHp = Math.min(1e300, Math.round(18000 * hpRamp * scale * powerMult * rMeta.hpMult));
+    const maxHp = Math.min(1e300, Math.round(19000 * hpRamp * scale * powerMult * rMeta.hpMult));
     return {
       id: enemyUid++,
       slotIndex,
@@ -91,7 +90,7 @@ function createSingleEnemy(
       hp: maxHp,
       atk: Math.min(
         1e300,
-        Math.round(360 * hpRamp * scale * powerMult * (tpl.rarity === 'ancient' ? 1.12 : 1))
+        Math.round(310 * hpRamp * scale * powerMult * (tpl.rarity === 'ancient' ? 1.12 : 1))
       ),
       def: Math.min(1e300, Math.round(105 * scale * powerMult)),
       atkInterval: 1.65,
@@ -118,7 +117,7 @@ function createSingleEnemy(
   const maxHp = Math.min(
     1e300,
     Math.round(
-      2600 *
+      2800 *
         hpRamp *
         scale *
         powerMult *
@@ -140,7 +139,7 @@ function createSingleEnemy(
     level: floor + (isMutant ? 2 : 0),
     maxHp,
     hp: maxHp,
-    atk: Math.min(1e300, Math.round(105 * hpRamp * scale * powerMult * escortMult * (isMutant ? 1.18 : 1))),
+    atk: Math.min(1e300, Math.round(92 * hpRamp * scale * powerMult * escortMult * (isMutant ? 1.18 : 1))),
     def: Math.min(1e300, Math.round(80 * scale * powerMult * escortMult * (isMutant ? 1.15 : 1))),
     atkInterval: 1.85 + slotIndex * 0.2,
     atkTimer: 0.9 + slotIndex * 0.5,
@@ -569,8 +568,8 @@ function estimateFloorReadiness(floor: number, save: SaveData, stats: ComputedSt
   const scale = levelScale(f);
   const pMult = enemyPowerMult(f);
 
-  const mobHp = 2600 * hpRamp * scale * pMult;
-  const mobAtk = 105 * hpRamp * scale * pMult;
+  const mobHp = 2800 * hpRamp * scale * pMult;
+  const mobAtk = 92 * hpRamp * scale * pMult;
   const mobDef = 80 * scale * pMult;
 
   // 估算玩家综合秒伤（普攻 + 连击 + 神通 + 灵兽）
@@ -920,29 +919,27 @@ function handleWaveCleared(
       runtime.playerHp = Math.min(stats.maxHp, runtime.playerHp + Math.round(stats.maxHp * 0.4));
       runtime.enemies = [];
       runtime.floorTransitionTimer = FLOOR_ADVANCE_DELAY;
+      runtime.floorTransitionMode = 'advance';
       runtime.bossTimer = BOSS_TIME_LIMIT;
       return;
     }
+    // 稳健挂机重复同层：妖王击杀后同样计 0.5s 过渡节拍，杜绝高秒伤一秒刷十几层
     save.wave = 1;
     runtime.playerHp = Math.min(stats.maxHp, runtime.playerHp + Math.round(stats.maxHp * 0.4));
-    runtime.enemies = spawnWave(save.floor, false);
+    runtime.enemies = [];
+    runtime.floorTransitionTimer = FLOOR_ADVANCE_DELAY;
+    runtime.floorTransitionMode = 'repeat';
     runtime.bossTimer = BOSS_TIME_LIMIT;
-  } else {
-    runtime.playerHp = Math.min(stats.maxHp, runtime.playerHp + Math.round(stats.maxHp * 0.12));
-    if (save.wave < 4) {
-      save.wave += 1;
-      runtime.enemies = spawnWave(save.floor, false);
-    } else if (save.autoAdvance) {
-      save.wave = 5;
-      runtime.enemies = spawnWave(save.floor, true);
-      runtime.bossTimer = BOSS_TIME_LIMIT;
-      const boss = runtime.enemies[0];
-      cb.onLog(`第 ${save.floor} 层妖王【${boss.name}】现身`, 'boss');
-    } else {
-      save.wave = 1;
-      runtime.enemies = spawnWave(save.floor, false);
-    }
+    return;
   }
+
+  // 普通波次 1→2→3→4→5（妖王）：无论自动冲层还是稳健挂机皆完整产出本层妖王，并保留 0.18s 波次衔接节拍
+  runtime.playerHp = Math.min(stats.maxHp, runtime.playerHp + Math.round(stats.maxHp * 0.12));
+  save.wave = save.wave < 4 ? save.wave + 1 : 5;
+  runtime.enemies = [];
+  runtime.floorTransitionTimer = WAVE_TRANSITION_DELAY;
+  runtime.floorTransitionMode = 'wave';
+  runtime.bossTimer = BOSS_TIME_LIMIT;
 }
 
 function hitEnemy(
@@ -1492,13 +1489,18 @@ export function stepCombat(
     return;
   }
 
-  // 每推一层等待 0.5s 过渡后刷新新层首波妖兽
+  // 推层 / 重复同层妖王（0.5s）及波次衔接（0.18s）节拍计时
   if (!runtime.activeChallenge && (runtime.floorTransitionTimer ?? 0) > 0) {
     runtime.floorTransitionTimer = Math.max(0, (runtime.floorTransitionTimer ?? 0) - dt);
     if (runtime.floorTransitionTimer <= 1e-4) {
       runtime.floorTransitionTimer = 0;
-      runtime.enemies = spawnWave(save.floor, false);
+      runtime.floorTransitionMode = undefined;
+      const isBoss = save.wave === 5;
+      runtime.enemies = spawnWave(save.floor, isBoss);
       runtime.bossTimer = BOSS_TIME_LIMIT;
+      if (isBoss && runtime.enemies[0]) {
+        cb.onLog(`第 ${save.floor} 层妖王【${runtime.enemies[0].name}】现身`, 'boss');
+      }
     }
     return;
   }
@@ -1537,7 +1539,13 @@ export function stepCombat(
         runtime.bossTimer = BOSS_TIME_LIMIT;
         return;
       }
-      cb.onLog(`超时未斩妖王，退回本层挂机`, 'system');
+      if (save.floor > 1) {
+        const retreat = Math.max(1, computeSmartRetreatDelta(save, stats));
+        save.floor = Math.max(1, save.floor - retreat);
+        cb.onLog(`超时未斩妖王，退守第 ${save.floor} 层稳健挂机`, 'system');
+      } else {
+        cb.onLog(`超时未斩妖王，调息后再战第 1 层`, 'system');
+      }
       save.autoAdvance = false;
       save.wave = 1;
       runtime.playerHp = stats.maxHp;
@@ -1786,13 +1794,14 @@ export function stepCombat(
         runtime.recoveringTimer = RECOVER_DURATION;
         const wasBoss = runtime.enemies.some((e) => e.isBoss);
         save.autoAdvance = false;
-        if (wasBoss && estimateFloorReadiness(save.floor, save, stats) >= 1.15) {
-          cb.onLog(`不敌妖王，停留在第 ${save.floor} 层稳健挂机`, 'system');
-        } else if (save.floor > 1) {
-          const retreat = computeSmartRetreatDelta(save, stats);
+        save.wave = 1;
+        if (save.floor > 1) {
+          const retreat = Math.max(1, computeSmartRetreatDelta(save, stats));
           save.floor = Math.max(1, save.floor - retreat);
           if (retreat >= 10) {
             cb.onLog(`战力差距较大，智能回退 ${retreat} 层至第 ${save.floor} 层稳健挂机`, 'system');
+          } else if (wasBoss) {
+            cb.onLog(`不敌妖王，退守第 ${save.floor} 层稳健挂机`, 'system');
           } else {
             cb.onLog(`气血耗尽，退守第 ${save.floor} 层稳健挂机`, 'system');
           }
@@ -1840,9 +1849,28 @@ export function computeAndApplyOfflineProgress(
   const qiPerKill = Math.max(3, 4.5 * econScale);
   const stonePerKill = Math.max(2, 3.8 * econScale);
   const herbPerKill = getFieldMobHerb(floor) * 0.28 * (1 + stats.dropLuck * 0.12);
-  const qiDecay = getFloorQiDecay(save.playerLevel, floor);
 
-  const qiGained = Math.min(1e280, Math.max(1, Math.round(kills * qiPerKill * stats.qiGainMult * qiDecay)));
+  // 分段模拟离线修为递增衰减：避免 24h 离线套用单一初始衰减系数造成过度膨胀或过度惩罚
+  let simLv = save.playerLevel;
+  let simQi = save.qi;
+  let qiGained = 0;
+  const chunks = Math.min(48, Math.max(4, Math.ceil(elapsedSec / 1800)));
+  const killsPerChunk = kills / chunks;
+  for (let c = 0; c < chunks; c += 1) {
+    const decay = getFloorQiDecay(simLv, floor);
+    const chunkQi = killsPerChunk * qiPerKill * stats.qiGainMult * decay;
+    qiGained += chunkQi;
+    simQi += chunkQi;
+    let guard = 0;
+    while (guard < 40 && !isAtTribulationCap(simLv, save.tribulationStage)) {
+      const req = getQiRequired(simLv, save.tribulationStage);
+      if (simQi < req) break;
+      simQi -= req;
+      simLv += 1;
+      guard += 1;
+    }
+  }
+  qiGained = Math.min(1e280, Math.max(1, Math.round(qiGained)));
   const stonesGained = Math.min(1e280, Math.max(1, Math.round(kills * stonePerKill * stats.stoneGainMult)));
   const herbsGained = Math.min(1e260, Math.max(0, Math.round(kills * herbPerKill)));
 
@@ -1860,7 +1888,7 @@ export function computeAndApplyOfflineProgress(
     }
   }
 
-  const totalDrops = Math.min(24, Math.max(1, Math.floor(kills * 0.2)));
+  const totalDrops = Math.min(120, Math.max(2, Math.floor(kills * 0.18)));
   const itemsKept: EquipmentItem[] = [];
   let itemsSalvaged = 0;
   let salvageStones = 0;

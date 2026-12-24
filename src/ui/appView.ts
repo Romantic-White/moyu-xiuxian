@@ -740,14 +740,21 @@ export class AppView {
     } else {
       const theme = getSecretRealmTheme(save.floor);
       const isTransition = (runtime.floorTransitionTimer ?? 0) > 0;
+      const transMode = runtime.floorTransitionMode;
       this.realmTitleEl.textContent = theme.name;
       this.floorTextEl.textContent = `第 ${save.floor} 层`;
       this.waveBadgeEl.textContent = isTransition
-        ? `踏入新层 · ${(runtime.floorTransitionTimer ?? 0).toFixed(1)}s`
+        ? transMode === 'repeat'
+          ? `重整妖潮 · ${(runtime.floorTransitionTimer ?? 0).toFixed(1)}s`
+          : transMode === 'wave'
+            ? save.wave === 5
+              ? '妖王现身中'
+              : `波次 ${save.wave}/4 · 集结`
+            : `踏入新层 · ${(runtime.floorTransitionTimer ?? 0).toFixed(1)}s`
         : hasBoss
           ? `妖王 · ${Math.ceil(runtime.bossTimer)}s`
           : `波次 ${save.wave}/4 · 1v${alive.length}`;
-      this.waveBadgeEl.classList.toggle('is-boss', hasBoss && !isTransition);
+      this.waveBadgeEl.classList.toggle('is-boss', (hasBoss && !isTransition) || (isTransition && transMode === 'wave' && save.wave === 5));
       this.floorPrevBtn.disabled = save.floor <= 1;
       this.floorNextBtn.disabled = save.floor >= save.maxFloor;
       this.bossChallengeBtn.disabled = hasBoss || runtime.recoveringTimer > 0 || isTransition;
@@ -768,7 +775,7 @@ export class AppView {
     const qiReq = getQiRequired(save.playerLevel, save.tribulationStage);
     const atCap = isAtTribulationCap(save.playerLevel, save.tribulationStage);
     const canBreak = this.engine.canBreakthrough();
-    const breakCfg = getBreakthroughConfig(save.playerLevel);
+    const breakCfg = getBreakthroughConfig(save.playerLevel, save.breakthroughFailStreak ?? 0);
     const ratePct = Math.round(breakCfg.successRate * 100);
     const qiPct = Math.min(100, (save.qi / qiReq) * 100);
     this.qiTextEl.textContent = `${formatNum(save.qi)} / ${formatNum(qiReq)}`;
@@ -830,11 +837,19 @@ export class AppView {
       this.enemyHpTextEl.textContent = ch.autoNext ? '自动连推过渡' : 'Boss复活等待';
       this.enemyHpFillEl.style.width = '0%';
     } else if (!ch && (runtime.floorTransitionTimer ?? 0) > 0) {
-      this.enemyNameEl.textContent = `踏入第 ${save.floor} 层`;
-      this.enemyNameEl.style.color = '#f4d38d';
+      const mode = runtime.floorTransitionMode;
+      this.enemyNameEl.textContent =
+        mode === 'repeat'
+          ? `重整妖潮 · 第 ${save.floor} 层`
+          : mode === 'wave'
+            ? save.wave === 5
+              ? `第 ${save.floor} 层妖王现身中`
+              : `第 ${save.floor} 层 · 波次 ${save.wave}/4`
+            : `踏入第 ${save.floor} 层`;
+      this.enemyNameEl.style.color = mode === 'repeat' ? '#82d99b' : '#f4d38d';
       this.enemyNameEl.classList.remove('is-boss');
       this.enemySubEl.textContent = `${(runtime.floorTransitionTimer ?? 0).toFixed(1)}s 后遇敌`;
-      this.enemyHpTextEl.textContent = '御剑前行中';
+      this.enemyHpTextEl.textContent = mode === 'repeat' ? '同层妖潮重聚中' : mode === 'wave' ? '下波妖兽来袭' : '御剑前行中';
       this.enemyHpFillEl.style.width = '0%';
     }
     this.dpsTextEl.textContent = `秒伤 ${formatNum(runtime.dpsSample)}`;
@@ -1513,7 +1528,7 @@ export class AppView {
         ${subTabsHtml}
         <div class="panel-section-head">
           <div class="panel-head-left">
-            <span class="resonance-badge mono">共鸣+${resTier * 14}% · 差${nextNeed}重</span>
+            <span class="resonance-badge mono">共鸣+${resTier * 3}% · 差${nextNeed}重</span>
             <button class="avg-upg-btn ${avgRoots > 0 ? 'ready' : ''}" type="button" data-act="avg-roots" ${avgRoots <= 0 ? 'disabled' : ''}>
               一键均温养${avgRoots > 0 ? ` +${avgRoots}` : ''}
             </button>
@@ -1595,7 +1610,7 @@ export class AppView {
         <div class="refine-row">
           <div class="refine-info">
             <strong>${meta.name} <span class="mono accent-gold">+${lv}</span></strong>
-            <span class="refine-sub">主属性 +${lv * 10}%</span>
+            <span class="refine-sub">主属性 +${lv * 5}%</span>
           </div>
           <button class="mini-act-btn ${plan.canAfford ? 'gold' : ''}" type="button" data-act="enhance-slot" data-id="${slot}" ${
             !plan.canAfford ? 'disabled' : ''
@@ -1641,7 +1656,7 @@ export class AppView {
     const multPairs: Array<[string, string]> = [
       ['大境乘区', `×${stats.realmBreakMult.toFixed(2)}`],
       ['灵根共鸣', `×${stats.rootMult.toFixed(2)}`],
-      ['丹道乘区', `×${stats.pillMult.toFixed(2)}`],
+      ['丹道增幅', `×${stats.pillMult.toFixed(2)}`],
       ['灵兽共鸣', `×${stats.petAuraMult.toFixed(2)}`],
       ['万妖图鉴', `×${stats.bestiaryDmgMult.toFixed(2)}`],
       ['道果星图', `×${stats.talentDmgMult.toFixed(2)}`],
@@ -1663,7 +1678,7 @@ export class AppView {
       </div>
       <div class="refine-list">${enhanceRows}</div>
 
-      <div class="panel-section-title">独立乘区</div>
+      <div class="panel-section-title">核心增幅与乘区</div>
       <div class="mult-grid">
         ${multPairs
           .map(

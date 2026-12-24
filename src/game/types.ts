@@ -248,6 +248,7 @@ export interface SaveData {
   wave: number;
   autoAdvance: boolean;
   autoBreakthrough: boolean;
+  breakthroughFailStreak?: number;
   trialAutoRepeat?: boolean;
   trialMode?: TrialRunMode;
   autoSalvageRarity: number;
@@ -377,6 +378,7 @@ export interface RuntimeState {
   activeChallenge: ActiveChallengeState | null;
   recoveringTimer: number;
   floorTransitionTimer?: number;
+  floorTransitionMode?: 'advance' | 'repeat' | 'wave';
   bossTimer: number;
   dpsWindowDamage: number;
   dpsSample: number;
