@@ -1,3 +1,4 @@
+import { safePow, SAFE_STAT_CAP } from './mathSafe';
 import type { SaveData } from './types';
 
 export type TalentSectorId = 'origin' | 'sword' | 'pet' | 'body' | 'fortune' | 'thunder';
@@ -128,8 +129,8 @@ const BLUEPRINTS: SectorBlueprint[] = [
     },
     midKeystone: {
       name: '剑影分光',
-      desc: '【天道基石】独立总攻 ×1.16 · 普攻 35% 概率追加一道剑影 · 每次普攻/连击叠1层「剑意」(每层+2.5%伤，满10层剑意爆发)',
-      fx: { dmgMore: 0.16, extraSlashChance: 0.35, swordIntentPerStack: 0.025 },
+      desc: '【天道基石】独立总攻 ×1.10 · 普攻 35% 概率追加一道剑影 · 每次普攻/连击叠1层「剑意」(每层+2.5%伤，满10层剑意爆发)',
+      fx: { dmgMore: 0.1, extraSlashChance: 0.35, swordIntentPerStack: 0.025 },
     },
     leftCluster: {
       minors: [
@@ -155,8 +156,8 @@ const BLUEPRINTS: SectorBlueprint[] = [
     },
     outerKeystone: {
       name: '诛仙剑意',
-      desc: '【终极基石】主动神通槽 +1 · 独立总攻 ×1.20 · 斩神真伤+1.5%目标气血 · 妖王血量低于 14% 触发斩杀真伤',
-      fx: { maxSkillsBonus: 1, dmgMore: 0.2, pctHpDmg: 0.015, bossExecutePct: 0.14, finalDmgPct: 0.12 },
+      desc: '【终极基石】主动神通槽 +1 · 独立总攻 ×1.12 · 斩神真伤+1.5%目标气血 · 妖王血量低于 14% 触发斩杀爆发',
+      fx: { maxSkillsBonus: 1, dmgMore: 0.12, pctHpDmg: 0.015, bossExecutePct: 0.14, finalDmgPct: 0.12 },
     },
     apexMinors: [
       { name: '星河剑脉', desc: '星图攻击+12% · 破甲+6%', fx: { dmgMultAdd: 0.12, penetration: 0.06 } },
@@ -176,8 +177,8 @@ const BLUEPRINTS: SectorBlueprint[] = [
     ],
     apexKeystone: {
       name: '万古剑祖',
-      desc: '【至圣基石】独立总攻 ×1.24 · 斩神真伤+2.0% · 普攻追击剑影+20% · 妖王斩杀线+6% · 对妖王增伤+20%',
-      fx: { dmgMore: 0.24, pctHpDmg: 0.02, extraSlashChance: 0.2, bossExecutePct: 0.06, bossDmgBonus: 0.2, atkSpeed: 0.2 },
+      desc: '【至圣基石】独立总攻 ×1.14 · 斩神真伤+2.0% · 普攻追击剑影+20% · 妖王斩杀线+6% · 对妖王增伤+20%',
+      fx: { dmgMore: 0.14, pctHpDmg: 0.02, extraSlashChance: 0.2, bossExecutePct: 0.06, bossDmgBonus: 0.2, atkSpeed: 0.2 },
     },
     primNotables: [
       {
@@ -193,8 +194,8 @@ const BLUEPRINTS: SectorBlueprint[] = [
     ],
     primKeystone: {
       name: '太初剑道主宰',
-      desc: '【太初神格】独立总攻 ×1.28 · 斩神真伤+2.5% · 剑意每层+3%伤(满层爆发威力飙升) · 妖王斩杀线+6%',
-      fx: { dmgMore: 0.28, pctHpDmg: 0.025, swordIntentPerStack: 0.03, bossExecutePct: 0.06, finalDmgPct: 0.25 },
+      desc: '【太初神格】独立总攻 ×1.16 · 斩神真伤+2.5% · 剑意每层+3%伤(满层爆发威力飙升) · 妖王斩杀线+6%',
+      fx: { dmgMore: 0.16, pctHpDmg: 0.025, swordIntentPerStack: 0.03, bossExecutePct: 0.06, finalDmgPct: 0.25 },
     },
   },
   {
@@ -218,8 +219,8 @@ const BLUEPRINTS: SectorBlueprint[] = [
     },
     midKeystone: {
       name: '百兽朝宗',
-      desc: '【天道基石】灵兽出战位 +1 · 独立灵兽 ×1.18 · 释放主动神通有 30% 概率触发出战灵兽协同追加攻击',
-      fx: { maxPetsBonus: 1, petMore: 0.18, skillPetFollowupChance: 0.3 },
+      desc: '【天道基石】灵兽出战位 +1 · 独立灵兽 ×1.12 · 释放主动神通有 30% 概率触发出战灵兽协同追加攻击',
+      fx: { maxPetsBonus: 1, petMore: 0.12, skillPetFollowupChance: 0.3 },
     },
     leftCluster: {
       minors: [
@@ -245,8 +246,8 @@ const BLUEPRINTS: SectorBlueprint[] = [
     },
     outerKeystone: {
       name: '洪荒祖兽',
-      desc: '【终极基石】灵兽出战位 +1 · 独立灵兽 ×1.22 · 释放神通触发灵兽协战+20% · 灵兽攻速+10%',
-      fx: { maxPetsBonus: 1, petMore: 0.22, skillPetFollowupChance: 0.2, petSpeedBoost: 0.1 },
+      desc: '【终极基石】灵兽出战位 +1 · 独立灵兽 ×1.14 · 释放神通触发灵兽协战+20% · 灵兽攻速+10%',
+      fx: { maxPetsBonus: 1, petMore: 0.14, skillPetFollowupChance: 0.2, petSpeedBoost: 0.1 },
     },
     apexMinors: [
       { name: '妖圣血契', desc: '星图灵兽+20% · 吸血+3%', fx: { petMultAdd: 0.2, lifesteal: 0.03 } },
@@ -266,8 +267,8 @@ const BLUEPRINTS: SectorBlueprint[] = [
     ],
     apexKeystone: {
       name: '太古兽帝',
-      desc: '【至圣基石】灵兽出战位 +1 · 独立灵兽 ×1.26 · 灵兽出手减全神通冷却+0.5s · 灵兽攻速+12%',
-      fx: { maxPetsBonus: 1, petMore: 0.26, petCdHaste: 0.5, petSpeedBoost: 0.12 },
+      desc: '【至圣基石】灵兽出战位 +1 · 独立灵兽 ×1.16 · 灵兽出手减全神通冷却+0.5s · 灵兽攻速+12%',
+      fx: { maxPetsBonus: 1, petMore: 0.16, petCdHaste: 0.5, petSpeedBoost: 0.12 },
     },
     primNotables: [
       {
@@ -283,8 +284,8 @@ const BLUEPRINTS: SectorBlueprint[] = [
     ],
     primKeystone: {
       name: '鸿蒙万兽圣皇',
-      desc: '【太初神格】灵兽出战位 +1 · 独立灵兽 ×1.32 · 独立总攻 ×1.12 · 灵兽协战+15% · 灵兽攻速+10%',
-      fx: { maxPetsBonus: 1, petMore: 0.32, dmgMore: 0.12, skillPetFollowupChance: 0.15, petSpeedBoost: 0.1 },
+      desc: '【太初神格】灵兽出战位 +1 · 独立灵兽 ×1.20 · 独立总攻 ×1.08 · 灵兽协战+15% · 灵兽攻速+10%',
+      fx: { maxPetsBonus: 1, petMore: 0.2, dmgMore: 0.08, skillPetFollowupChance: 0.15, petSpeedBoost: 0.1 },
     },
   },
   {
@@ -308,8 +309,8 @@ const BLUEPRINTS: SectorBlueprint[] = [
     },
     midKeystone: {
       name: '不灭金身',
-      desc: '【天道基石】独立气血 ×1.18 · 溢出吸血/回血 45% 化为常驻护盾 · 持盾时全伤害+18% · 1.5%最大气血转攻击',
-      fx: { hpMore: 0.18, overhealShieldRatio: 0.45, shieldDmgBonus: 0.18, hpToAtkRatio: 0.015, dmgReduce: 0.06 },
+      desc: '【天道基石】独立气血 ×1.12 · 溢出吸血/回血 45% 化为常驻护盾 · 持盾时全伤害+18% · 1.5%最大气血转攻击',
+      fx: { hpMore: 0.12, overhealShieldRatio: 0.45, shieldDmgBonus: 0.18, hpToAtkRatio: 0.015, dmgReduce: 0.06 },
     },
     leftCluster: {
       minors: [
@@ -335,8 +336,8 @@ const BLUEPRINTS: SectorBlueprint[] = [
     },
     outerKeystone: {
       name: '混沌道体',
-      desc: '【终极基石】独立气血 ×1.22 · 额外 2% 气血转攻击 · 金刚反震+4%气血 · 减伤+12% · 闪避+8%',
-      fx: { hpMore: 0.22, hpToAtkRatio: 0.02, thornsReflectPct: 0.04, dmgReduce: 0.12, dodgeChance: 0.08 },
+      desc: '【终极基石】独立气血 ×1.14 · 额外 2% 气血转攻击 · 金刚反震+4%气血 · 减伤+12% · 闪避+8%',
+      fx: { hpMore: 0.14, hpToAtkRatio: 0.02, thornsReflectPct: 0.04, dmgReduce: 0.12, dodgeChance: 0.08 },
     },
     apexMinors: [
       { name: '滴血重生', desc: '吸血+5% · 溢出转盾+20%', fx: { lifesteal: 0.05, overhealShieldRatio: 0.2 } },
@@ -356,8 +357,8 @@ const BLUEPRINTS: SectorBlueprint[] = [
     ],
     apexKeystone: {
       name: '鸿蒙圣体',
-      desc: '【至圣基石】独立气血 ×1.26 · 额外 2% 气血转攻击 · 减伤+14% · 持盾时全伤害+20%',
-      fx: { hpMore: 0.26, hpToAtkRatio: 0.02, dmgReduce: 0.14, shieldDmgBonus: 0.2 },
+      desc: '【至圣基石】独立气血 ×1.16 · 额外 2% 气血转攻击 · 减伤+14% · 持盾时全伤害+20%',
+      fx: { hpMore: 0.16, hpToAtkRatio: 0.02, dmgReduce: 0.14, shieldDmgBonus: 0.2 },
     },
     primNotables: [
       {
@@ -373,8 +374,8 @@ const BLUEPRINTS: SectorBlueprint[] = [
     ],
     primKeystone: {
       name: '不灭混沌神躯',
-      desc: '【太初神格】独立气血 ×1.32 · 独立总攻 ×1.12 · 额外 2.5% 气血转攻击 · 减伤+18% · 闪避+12%',
-      fx: { hpMore: 0.32, dmgMore: 0.12, hpToAtkRatio: 0.025, dmgReduce: 0.18, dodgeChance: 0.12 },
+      desc: '【太初神格】独立气血 ×1.20 · 独立总攻 ×1.08 · 额外 2.5% 气血转攻击 · 减伤+18% · 闪避+12%',
+      fx: { hpMore: 0.2, dmgMore: 0.08, hpToAtkRatio: 0.025, dmgReduce: 0.18, dodgeChance: 0.12 },
     },
   },
   {
@@ -463,8 +464,8 @@ const BLUEPRINTS: SectorBlueprint[] = [
     ],
     primKeystone: {
       name: '太初气运天尊',
-      desc: '【太初神格】独立总攻 ×1.12 · 独立气血 ×1.12 · 套装共鸣增幅+50%(套装效果倍增) · 妖王双宝+25% · 离线+150%',
-      fx: { dmgMore: 0.12, hpMore: 0.12, setEffectMult: 0.5, bossDoubleLootChance: 0.25, offlineMultAdd: 1.5, extraOfflineHours: 24, dropLuck: 0.8 },
+      desc: '【太初神格】独立总攻 ×1.08 · 独立气血 ×1.08 · 套装共鸣增幅+50%(含2/4件全词条) · 妖王双宝+25% · 离线+150%',
+      fx: { dmgMore: 0.08, hpMore: 0.08, setEffectMult: 0.5, bossDoubleLootChance: 0.25, offlineMultAdd: 1.5, extraOfflineHours: 24, dropLuck: 0.8 },
     },
   },
   {
@@ -488,8 +489,8 @@ const BLUEPRINTS: SectorBlueprint[] = [
     },
     midKeystone: {
       name: '雷霆余韵',
-      desc: '【天道基石】主动神通槽 +1 · 独立神通 ×1.18 · 释放神通 25% 返还45%冷却 · 会心 25% 引落连锁天雷轰击2敌',
-      fx: { maxSkillsBonus: 1, skillMore: 0.18, skillCdRefundChance: 0.25, critLightningChance: 0.25 },
+      desc: '【天道基石】主动神通槽 +1 · 独立神通 ×1.12 · 释放神通 25% 返还45%冷却 · 会心 25% 引落连锁天雷轰击2敌',
+      fx: { maxSkillsBonus: 1, skillMore: 0.12, skillCdRefundChance: 0.25, critLightningChance: 0.25 },
     },
     leftCluster: {
       minors: [
@@ -515,8 +516,8 @@ const BLUEPRINTS: SectorBlueprint[] = [
     },
     outerKeystone: {
       name: '天劫降世',
-      desc: '【终极基石】独立神通 ×1.22 · 释放神通 20% 触发「神通重鸣」(追加65%威力连发) · 斩神+1.5% · 返冷+15%',
-      fx: { skillMore: 0.22, skillEchoChance: 0.2, pctHpDmg: 0.015, skillCdRefundChance: 0.15 },
+      desc: '【终极基石】独立神通 ×1.14 · 释放神通 20% 触发「神通重鸣」(追加65%威力连发) · 斩神+1.5% · 返冷+15%',
+      fx: { skillMore: 0.14, skillEchoChance: 0.2, pctHpDmg: 0.015, skillCdRefundChance: 0.15 },
     },
     apexMinors: [
       { name: '紫霄雷域', desc: '星图神通+24% · 破甲+8%', fx: { skillMultAdd: 0.24, penetration: 0.08 } },
@@ -536,8 +537,8 @@ const BLUEPRINTS: SectorBlueprint[] = [
     ],
     apexKeystone: {
       name: '混沌天雷',
-      desc: '【至圣基石】主动神通槽 +1 · 独立神通 ×1.26 · 斩神+2.0% · 返冷+18% · 神通重鸣+12%',
-      fx: { maxSkillsBonus: 1, skillMore: 0.26, pctHpDmg: 0.02, skillCdRefundChance: 0.18, skillEchoChance: 0.12 },
+      desc: '【至圣基石】主动神通槽 +1 · 独立神通 ×1.16 · 斩神+2.0% · 返冷+18% · 神通重鸣+12%',
+      fx: { maxSkillsBonus: 1, skillMore: 0.16, pctHpDmg: 0.02, skillCdRefundChance: 0.18, skillEchoChance: 0.12 },
     },
     primNotables: [
       {
@@ -553,8 +554,8 @@ const BLUEPRINTS: SectorBlueprint[] = [
     ],
     primKeystone: {
       name: '九霄天劫道主',
-      desc: '【太初神格】主动神通槽 +1 · 独立神通 ×1.32 · 独立总攻 ×1.12 · 斩神+2.5% · 返冷+18% · 重鸣连发+15%',
-      fx: { maxSkillsBonus: 1, skillMore: 0.32, dmgMore: 0.12, pctHpDmg: 0.025, skillCdRefundChance: 0.18, skillEchoChance: 0.15 },
+      desc: '【太初神格】主动神通槽 +1 · 独立神通 ×1.20 · 独立总攻 ×1.08 · 斩神+2.5% · 返冷+18% · 重鸣连发+15%',
+      fx: { maxSkillsBonus: 1, skillMore: 0.2, dmgMore: 0.08, pctHpDmg: 0.025, skillCdRefundChance: 0.18, skillEchoChance: 0.15 },
     },
   },
 ];
@@ -768,36 +769,36 @@ function buildConstellation(): {
   }> = [
     {
       name: '剑兽合鸣',
-      desc: '【双修基石】独立总攻 ×1.12 · 独立灵兽 ×1.18 · 普攻追击剑影+15% · 释放神通触发灵兽协战+15%',
-      fx: { dmgMore: 0.12, petMore: 0.18, extraSlashChance: 0.15, skillPetFollowupChance: 0.15 },
+      desc: '【双修基石】独立总攻 ×1.08 · 独立灵兽 ×1.12 · 普攻追击剑影+15% · 释放神通触发灵兽协战+15%',
+      fx: { dmgMore: 0.08, petMore: 0.12, extraSlashChance: 0.15, skillPetFollowupChance: 0.15 },
       notA: { name: '御剑伴灵', desc: '【名宿】星图攻击+16% · 灵兽攻速+8% · 灵兽减冷+0.25s', fx: { dmgMultAdd: 0.16, petSpeedBoost: 0.08, petCdHaste: 0.25 } },
       notB: { name: '灵兽剑阵', desc: '【名宿】星图灵兽+28% · 会心+6% · 对妖王增伤+10%', fx: { petMultAdd: 0.28, critChance: 0.06, bossDmgBonus: 0.1 } },
     },
     {
       name: '兽血同源',
-      desc: '【双修基石】独立气血 ×1.16 · 独立灵兽 ×1.18 · 吸血+8% · 溢出回血转盾+25%',
-      fx: { hpMore: 0.16, petMore: 0.18, lifesteal: 0.08, overhealShieldRatio: 0.25 },
+      desc: '【双修基石】独立气血 ×1.10 · 独立灵兽 ×1.12 · 吸血+8% · 溢出回血转盾+25%',
+      fx: { hpMore: 0.1, petMore: 0.12, lifesteal: 0.08, overhealShieldRatio: 0.25 },
       notA: { name: '洪荒兽体', desc: '【名宿】星图气血+22% · 减伤+6% · 金刚反震+2.5%', fx: { hpMultAdd: 0.22, dmgReduce: 0.06, thornsReflectPct: 0.025 } },
       notB: { name: '血契通神', desc: '【名宿】星图灵兽+28% · 吸血+5% · 持盾全伤+12%', fx: { petMultAdd: 0.28, lifesteal: 0.05, shieldDmgBonus: 0.12 } },
     },
     {
       name: '财体双修',
-      desc: '【双修基石】独立气血 ×1.16 · 套装共鸣增幅+25% · 持盾全伤+18% · 妖王双宝+15%',
-      fx: { hpMore: 0.16, setEffectMult: 0.25, shieldDmgBonus: 0.18, bossDoubleLootChance: 0.15, resMultAdd: 0.35 },
+      desc: '【双修基石】独立气血 ×1.10 · 套装共鸣增幅+25% · 持盾全伤+18% · 妖王双宝+15%',
+      fx: { hpMore: 0.1, setEffectMult: 0.25, shieldDmgBonus: 0.18, bossDoubleLootChance: 0.15, resMultAdd: 0.35 },
       notA: { name: '金身纳财', desc: '【名宿】星图修石+26% · 星图气血+20% · 减伤+5%', fx: { resMultAdd: 0.26, hpMultAdd: 0.2, dmgReduce: 0.05 } },
       notB: { name: '福泽道躯', desc: '【名宿】掉宝气运+28% · 气血+20% · 离线+30%', fx: { dropLuck: 0.28, hpMultAdd: 0.2, offlineMultAdd: 0.3 } },
     },
     {
       name: '天雷招财',
-      desc: '【双修基石】独立神通 ×1.18 · 套装共鸣增幅+22% · 会心引雷+18% · 掉宝气运+45%',
-      fx: { skillMore: 0.18, setEffectMult: 0.22, critLightningChance: 0.18, dropLuck: 0.45, resMultAdd: 0.35 },
+      desc: '【双修基石】独立神通 ×1.12 · 套装共鸣增幅+22% · 会心引雷+18% · 掉宝气运+45%',
+      fx: { skillMore: 0.12, setEffectMult: 0.22, critLightningChance: 0.18, dropLuck: 0.45, resMultAdd: 0.35 },
       notA: { name: '紫电聚宝', desc: '【名宿】掉宝+26% · 星图神通+28% · 妖王双宝+10%', fx: { dropLuck: 0.26, skillMultAdd: 0.28, bossDoubleLootChance: 0.1 } },
       notB: { name: '雷劫悟道', desc: '【名宿】星图修石+28% · 冷却-6% · 神通重鸣+10%', fx: { resMultAdd: 0.28, cdReduce: 0.06, skillEchoChance: 0.1 } },
     },
     {
       name: '雷剑无双',
-      desc: '【双修基石】独立总攻 ×1.14 · 独立神通 ×1.18 · 会心引雷+20% · 剑意每层+2%伤',
-      fx: { dmgMore: 0.14, skillMore: 0.18, critLightningChance: 0.2, swordIntentPerStack: 0.02, critChance: 0.08 },
+      desc: '【双修基石】独立总攻 ×1.09 · 独立神通 ×1.12 · 会心引雷+20% · 剑意每层+2%伤',
+      fx: { dmgMore: 0.09, skillMore: 0.12, critLightningChance: 0.2, swordIntentPerStack: 0.02, critChance: 0.08 },
       notA: { name: '剑引九霄', desc: '【名宿】星图攻击+18% · 破甲+9% · 冷却-5%', fx: { dmgMultAdd: 0.18, penetration: 0.09, cdReduce: 0.05 } },
       notB: { name: '雷刃齐鸣', desc: '【名宿】星图神通+30% · 会伤+48% · 攻速+10%', fx: { skillMultAdd: 0.3, critMult: 0.48, atkSpeed: 0.1 } },
     },
@@ -911,28 +912,45 @@ export const PET_SLOT_KEYSTONE_IDS = [
   'prim_pet_key',
 ] as const;
 
-/** 镇妖塔 1~12 重递增道果点奖励（无尽 13+ 重每重 +4 点） */
-export const TOWER_TALENT_REWARDS = [2, 2, 3, 3, 4, 4, 5, 5, 6, 7, 8, 10] as const;
-
-export function getTowerStageTalentReward(stage: number): number {
-  const s = Math.max(1, Math.floor(stage));
-  if (s <= TOWER_TALENT_REWARDS.length) {
-    return TOWER_TALENT_REWARDS[s - 1];
-  }
-  return 4;
+/** 无尽星图巅峰【混沌道果】：消化 F2500+ 溢出道果，每级提供温和独立攻血倍率，洗点全额返还 */
+export function getChaosInfusionCost(currentLevel: number): number {
+  const n = Math.max(0, Math.floor(currentLevel));
+  return Math.round(15 + n * 4 + Math.pow(n, 1.15) * 1.2);
 }
 
-export function getTowerTotalTalentPoints(towerCleared: number): number {
-  const tc = Math.max(0, Math.floor(towerCleared));
+export function getChaosInfusionTotalSpent(level: number): number {
+  const n = Math.max(0, Math.floor(level));
   let sum = 0;
-  const fixed = Math.min(tc, TOWER_TALENT_REWARDS.length);
-  for (let i = 0; i < fixed; i += 1) {
-    sum += TOWER_TALENT_REWARDS[i];
-  }
-  if (tc > TOWER_TALENT_REWARDS.length) {
-    sum += (tc - TOWER_TALENT_REWARDS.length) * 4;
+  for (let i = 0; i < n; i += 1) {
+    sum += getChaosInfusionCost(i);
   }
   return sum;
+}
+
+export function calcChaosInfusionMult(level: number): number {
+  const n = Math.max(0, Math.floor(level));
+  if (n <= 0) return 1;
+  return Math.min(1e30, (1 + n * 0.1) * safePow(1.01, n, 1e30));
+}
+
+export function planChaosInfusion(
+  availPoints: number,
+  currentLevel: number,
+  maxSteps = 10000
+): { levels: number; cost: number; nextCost: number } {
+  let lv = Math.max(0, Math.floor(currentLevel));
+  let avail = Math.max(0, Math.floor(availPoints));
+  let levels = 0;
+  let cost = 0;
+  while (levels < maxSteps) {
+    const c = getChaosInfusionCost(lv);
+    if (c > avail) break;
+    avail -= c;
+    cost += c;
+    lv += 1;
+    levels += 1;
+  }
+  return { levels, cost, nextCost: getChaosInfusionCost(lv) };
 }
 
 /** 计算总可分配道果点数（仅通过「兵解飞升」获取，另含旧档槽位迁移补差） */
@@ -943,32 +961,30 @@ export function getTotalTalentPoints(save: SaveData): number {
 }
 
 const spentPointsCache = new WeakMap<string[], { len: number; value: number }>();
-const talentBonusesCache = new WeakMap<string[], { len: number; value: AggregatedTalentBonus }>();
+const talentBonusesCache = new WeakMap<string[], { len: number; chaosLv: number; value: AggregatedTalentBonus }>();
 
-/** 汇总已激活星点的总道果点数消耗（距离中心越远单点消耗越高） */
+/** 汇总已激活星点与混沌道果注入的总道果点数消耗 */
 export function getSpentTalentPoints(save: SaveData): number {
   const list = save.talentNodes;
+  let nodeSpent = 0;
   if (list) {
     const cached = spentPointsCache.get(list);
     if (cached && cached.len === list.length) {
-      return cached.value;
+      nodeSpent = cached.value;
+    } else {
+      const seen = new Set<string>();
+      for (const id of list) {
+        if (id === 'origin' || seen.has(id)) continue;
+        const node = TALENT_TREE.byId.get(id);
+        if (node) {
+          seen.add(id);
+          nodeSpent += node.cost;
+        }
+      }
+      spentPointsCache.set(list, { len: list.length, value: nodeSpent });
     }
   }
-  const nodes = list ?? ['origin'];
-  let spent = 0;
-  const seen = new Set<string>();
-  for (const id of nodes) {
-    if (id === 'origin' || seen.has(id)) continue;
-    const node = TALENT_TREE.byId.get(id);
-    if (node) {
-      seen.add(id);
-      spent += node.cost;
-    }
-  }
-  if (list) {
-    spentPointsCache.set(list, { len: list.length, value: spent });
-  }
-  return spent;
+  return nodeSpent + getChaosInfusionTotalSpent(save.chaosInfusion ?? 0);
 }
 
 export function getAllocatedNodeCount(save: SaveData): number {
@@ -1138,13 +1154,16 @@ export interface AggregatedTalentBonus {
   critLightningChance: number;
   skillEchoChance: number;
   bossDoubleLootChance: number;
+  chaosInfusionLevel: number;
+  chaosInfusionMult: number;
 }
 
 export function computeTalentBonuses(save: SaveData): AggregatedTalentBonus {
   const list = save.talentNodes;
+  const chaosLv = Math.max(0, Math.floor(save.chaosInfusion ?? 0));
   if (list) {
     const cached = talentBonusesCache.get(list);
-    if (cached && cached.len === list.length) {
+    if (cached && cached.len === list.length && cached.chaosLv === chaosLv) {
       return cached.value;
     }
   }
@@ -1243,12 +1262,13 @@ export function computeTalentBonuses(save: SaveData): AggregatedTalentBonus {
     bossDoubleLootChance += fx.bossDoubleLootChance ?? 0;
   }
 
-  // 彻底告别隐藏压扁公式：基础星图节点 1:1 实算加法池 × 大基石真独立乘法乘区（满树仍稳控在四桶安全区间）
-  const dmgMult = (1 + dmgAdd) * dmgMoreMult;
-  const hpMult = (1 + hpAdd) * hpMoreMult;
+  // 基础星图节点 1:1 实算加法池 × 大基石真独立乘法乘区 × 无尽混沌道果乘区
+  const chaosMult = calcChaosInfusionMult(chaosLv);
+  const dmgMult = Math.min(SAFE_STAT_CAP, (1 + dmgAdd) * dmgMoreMult * chaosMult);
+  const hpMult = Math.min(SAFE_STAT_CAP, (1 + hpAdd) * hpMoreMult * chaosMult);
   const resMult = 1 + resAdd;
-  const skillMult = (1 + skillAdd) * skillMoreMult;
-  const petMult = (1 + petAdd) * petMoreMult;
+  const skillMult = Math.min(SAFE_STAT_CAP, (1 + skillAdd) * skillMoreMult);
+  const petMult = Math.min(SAFE_STAT_CAP, (1 + petAdd) * petMoreMult);
 
   const bonuses: AggregatedTalentBonus = {
     dmgMult,
@@ -1292,10 +1312,12 @@ export function computeTalentBonuses(save: SaveData): AggregatedTalentBonus {
     critLightningChance: Math.min(0.85, critLightningChance),
     skillEchoChance: Math.min(0.65, skillEchoChance),
     bossDoubleLootChance: Math.min(0.85, bossDoubleLootChance),
+    chaosInfusionLevel: chaosLv,
+    chaosInfusionMult: chaosMult,
   };
 
   if (list) {
-    talentBonusesCache.set(list, { len: list.length, value: bonuses });
+    talentBonusesCache.set(list, { len: list.length, chaosLv, value: bonuses });
   }
   return bonuses;
 }
@@ -1306,7 +1328,7 @@ export const ASCENSION_MIN_FLOOR = 50;
 export function calcAscensionMult(save: SaveData): number {
   const best = Math.max(0, save.ascensionBestFloor ?? 0);
   const cnt = Math.max(0, save.ascensionCount ?? 0);
-  return Math.min(1e120, Math.pow(1.22, best / 100) * (1 + Math.min(0.4, cnt * 0.04)));
+  return Math.min(1e120, safePow(1.2, best / 100, 1e120) * (1 + Math.min(0.4, cnt * 0.04)));
 }
 
 export function calcTotalAscensionPointsForFloor(bestFloor: number): number {
@@ -1329,7 +1351,7 @@ export function calcAscensionPreview(save: SaveData): {
   const pointsGain = canAscend ? Math.max(2, targetTotalPts - (save.ascensionPoints ?? 0)) : 0;
   const nextAscensionMult = Math.min(
     1e120,
-    Math.pow(1.22, nextBest / 100) * (1 + Math.min(0.4, ((save.ascensionCount ?? 0) + 1) * 0.04))
+    safePow(1.2, nextBest / 100, 1e120) * (1 + Math.min(0.4, ((save.ascensionCount ?? 0) + 1) * 0.04))
   );
   return {
     canAscend,

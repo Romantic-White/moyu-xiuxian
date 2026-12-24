@@ -241,6 +241,9 @@ export interface ComputedStats {
   subRoot: ElementRootId;
   rootSynergyLv: number; // min(主脉, 辅脉) 相生重数
   rootHarmonyMult: number; // 五行圆满均衡倍率
+  // 无尽星图巅峰（混沌道果注入）
+  chaosInfusionLevel: number;
+  chaosInfusionMult: number;
   // 星图 5 大星域深度战斗联动机制（纯正向质变）
   swordIntentPerStack: number; // 剑意叠层每层增伤（最高 10 层，满层触发剑意爆发）
   bossDmgBonus: number; // 对妖王/首领专属增伤
@@ -299,6 +302,8 @@ export interface SaveData {
   pills: Record<PillId, number>;
   bestiary: Record<string, number>;
   talentNodes: string[];
+  chaosInfusion?: number; // 无尽星图「混沌道果」可无限投入等级（消化 F2500+ 溢出道果，洗点全额返还）
+  forgeWishSet?: GearSetId | null; // 炼宝定轨许愿套装（40% 概率定向出该套装）
   migrationTalentBonus?: number; // 旧档迁移补足的道果点差额（不倒扣玩家原有加点）
   ascensionCount: number;
   ascensionPoints: number;
@@ -345,6 +350,7 @@ export interface EnemyState {
   debuffVulnTimer: number;
   freezeTimer: number;
   woodMarkTimer?: number; // 木生火「灼魂木印」持续时间（秒）
+  executedOnce?: boolean; // 剑道星域「妖王斩杀」每只妖王限触发一次
 }
 
 export interface CombatLogEntry {
@@ -414,6 +420,7 @@ export interface RuntimeState {
   recoveringTimer: number;
   floorTransitionTimer?: number;
   floorTransitionMode?: 'advance' | 'repeat' | 'wave';
+  waveGeneration?: number; // 波次/试炼切换递增代次，彻底杜绝跨波次追击穿伤
   bossTimer: number;
   swordIntentStacks?: number; // 剑道星域「剑意」当前层数（0~10）
   waterSpringBuff?: boolean; // 水生木「灵泉加持」：下一次灵兽攻击伤害大幅提升

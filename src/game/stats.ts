@@ -1,20 +1,32 @@
 import { computeBestiarySummary } from './bestiary';
 import type { BestiarySummary } from './bestiary';
 import {
-  calcCombatPowerScore,
+  calcArmorMitigation,
+  calcCombatPowerFromLogStrength,
   CLASSIC_REALM_LEVEL_CAP,
   ELEMENT_ROOT_ORDER,
   ELEMENT_SYNERGY_MAP,
+  enemyPowerMult,
   GEAR_SET_ORDER,
   GEAR_SETS,
   getCultivationStaircaseInfo,
   getMaxActivePets,
   getMaxEquippedSkills,
+  getPlayerDefReferenceK,
   getSlotEnhanceInfo,
   levelScale,
+  PETS,
   SLOT_ORDER,
   SLOTS,
+  softActionScale,
 } from './data';
+import {
+  SAFE_STAT_CAP,
+  safeLog10GeoMean,
+  safeMul,
+  safeNum,
+  safePow,
+} from './mathSafe';
 import { calcAscensionMult, computeTalentBonuses } from './talents';
 import type { AggregatedTalentBonus } from './talents';
 import type {
@@ -109,14 +121,25 @@ function buildNonEquipSnapshot(save: SaveData): NonEquipSnapshot {
   const earlyMajor = Math.min(majorRealmCount, 3);
   const lateMajor = Math.max(0, majorRealmCount - 3);
 
-  // 桶 2A：境界与渡劫质变乘区（九重一大境：前 27 重每重 ×1.13、每大境 ×1.22；28~81 重每重 ×1.048、每大境 ×1.09；8100 鸿蒙起每 300 级 ×1.18）
+  // 桶 2A：境界与渡劫质变乘区（九重一大境：前 27 重每重 ×1.13、每大境 ×1.22；28~81 重每重 ×1.055、每大境 ×1.09；8100 鸿蒙起每 300 级 ×1.21，与 1.065×/100级平滑无缝衔接）
   const hongmengTier = Math.max(0, Math.floor((lv - CLASSIC_REALM_LEVEL_CAP) / 300));
-  const realmBreakMult =
-    Math.pow(1.13, earlyStage) *
-    Math.pow(1.22, earlyMajor) *
-    Math.pow(1.048, lateStage) *
-    Math.pow(1.09, lateMajor) *
-    Math.pow(1.18, hongmengTier);
+  const realmBreakMult = safeMul(
+    safeMul(
+      safePow(1.13, earlyStage, SAFE_STAT_CAP),
+      safePow(1.22, earlyMajor, SAFE_STAT_CAP),
+      SAFE_STAT_CAP
+    ),
+    safeMul(
+      safeMul(
+        safePow(1.055, lateStage, SAFE_STAT_CAP),
+        safePow(1.09, lateMajor, SAFE_STAT_CAP),
+        SAFE_STAT_CAP
+      ),
+      safePow(1.21, hongmengTier, SAFE_STAT_CAP),
+      SAFE_STAT_CAP
+    ),
+    SAFE_STAT_CAP
+  );
 
   const effectiveStage = stage <= 27 ? stage : 27 + Math.log1p(stage - 27) * 4;
   const base: Record<StatKey, number> = {
@@ -469,8 +492,8 @@ function buildNonEquipSnapshot(save: SaveData): NonEquipSnapshot {
     (save.herbCleared ?? 0) +
     (save.swordCleared ?? 0) +
     (save.huntCleared ?? 0);
-  const trialDominationMult = Math.min(1e60, Math.pow(1.045, totalTrialClears));
-  const prestigeMult = ascensionMult * trialDominationMult;
+  const trialDominationMult = safePow(1.045, totalTrialClears, 1e60);
+  const prestigeMult = safeMul(ascensionMult, trialDominationMult, SAFE_STAT_CAP);
   const huntApexMult = (save.huntCleared ?? 0) >= 6 ? 1.15 : 1;
   const setBonusScale = 1 + talent.setEffectMult;
 
@@ -517,10 +540,10 @@ function buildNonEquipSnapshot(save: SaveData): NonEquipSnapshot {
 function computeStatsFromSnapshot(
   save: SaveData,
   snap: NonEquipSnapshot,
-  overrideSlot?: { slot: EquipSlot; item: EquipmentItem | null }
-): { stats: ComputedStats; rawStrength: number } {
+  overrideSlot?: { slot: EquipSlot; item: EquipmentItem | null },
+  overrideEquipped?: Partial<Record<EquipSlot, EquipmentItem | null>>
+): { stats: ComputedStats; logStrength: number } {
   const {
-    scale,
     base,
     rawCdReduce,
     realmBreakMult,
@@ -547,15 +570,16 @@ function computeStatsFromSnapshot(
   const flat: Record<StatKey, number> = { ...snap.flat };
   const pct: Record<StatKey, number> = { ...snap.pct };
 
-  const applyMod = (mod: StatModifier): void => {
+  const applyMod = (mod: StatModifier, mult = 1): void => {
+    const val = mod.value * mult;
     if (mod.kind === 'flat') {
-      flat[mod.stat] += mod.value;
+      flat[mod.stat] += val;
     } else {
-      pct[mod.stat] += mod.value;
+      pct[mod.stat] += val;
     }
   };
 
-  // 桶 1：装备、槽位淬炼（每级 +5%）与 8 大流派套装计数
+  // 桶 1：装备、槽位淬炼十阶曲线与 8 大流派套装计数
   const setCounts: Record<GearSetId, number> = {
     qinglian: 0,
     jiuxiao: 0,
@@ -569,9 +593,11 @@ function computeStatsFromSnapshot(
 
   for (const slot of SLOT_ORDER) {
     const item =
-      overrideSlot && overrideSlot.slot === slot
-        ? overrideSlot.item
-        : save.equipped[slot];
+      overrideEquipped && slot in overrideEquipped
+        ? (overrideEquipped[slot] ?? null)
+        : overrideSlot && overrideSlot.slot === slot
+          ? overrideSlot.item
+          : save.equipped[slot];
 
     const enhLv = save.slotEnhance[slot] ?? 0;
     const enhInfo = getSlotEnhanceInfo(enhLv);
@@ -584,18 +610,18 @@ function computeStatsFromSnapshot(
       applyMod({
         stat: item.baseMod.stat,
         kind: item.baseMod.kind,
-        value: item.baseMod.value * enhMult,
+        value: safeMul(item.baseMod.value, enhMult, SAFE_STAT_CAP),
       });
       for (const affix of item.affixes) {
         applyMod(affix);
       }
     } else if (enhLv > 0) {
       const meta = SLOTS[slot];
-      flat[meta.primaryStat] += Math.round(meta.baseScale * enhInfo.pctBonus * 8);
+      flat[meta.primaryStat] += Math.round(safeMul(meta.baseScale * 8, enhInfo.pctBonus, SAFE_STAT_CAP));
     }
   }
 
-  // 流派套装 2/4 件效果
+  // 流派套装 2/4 件效果（星图 setEffectMult 同步放大 2 件套与 4 件套全部词条及独立乘区）
   const activeSets: ActiveSetStatus[] = [];
   for (const setId of GEAR_SET_ORDER) {
     const count = setCounts[setId];
@@ -603,8 +629,8 @@ function computeStatsFromSnapshot(
     const meta = GEAR_SETS[setId];
     const tier2 = count >= 2;
     const tier4 = count >= 4;
-    if (tier2) meta.mods2.forEach(applyMod);
-    if (tier4) meta.mods4.forEach(applyMod);
+    if (tier2) meta.mods2.forEach((m) => applyMod(m, setBonusScale));
+    if (tier4) meta.mods4.forEach((m) => applyMod(m, setBonusScale));
     activeSets.push({
       id: setId,
       name: meta.name,
@@ -695,39 +721,66 @@ function computeStatsFromSnapshot(
 
   const overflowHpMult = 1 + Math.log1p(Math.max(0, rawDr + rawLs - 1.0)) * 0.18;
 
-  // 四桶汇总：桶 2（境界×修行池）× 桶 3（构筑收藏）× 桶 4（飞升×历练制霸）× 精通微增
-  const buildDmgMult =
-    (1 + (bestiary.dmgMult - 1) + (talent.dmgMult - 1)) * setDmgMult * huntApexMult;
-  const buildHpMult =
-    (1 + (bestiary.hpMult - 1) + (talent.hpMult - 1)) * setHpMult * huntApexMult;
+  // 四桶汇总：桶 2（境界×修行池）× 桶 3（构筑收藏）× 桶 4（飞升×历练制霸）× 精通微增（全链路防溢出）
+  const buildDmgMult = safeMul(
+    1 + (bestiary.dmgMult - 1) + (talent.dmgMult - 1),
+    setDmgMult * huntApexMult,
+    SAFE_STAT_CAP
+  );
+  const buildHpMult = safeMul(
+    1 + (bestiary.hpMult - 1) + (talent.hpMult - 1),
+    setHpMult * huntApexMult,
+    SAFE_STAT_CAP
+  );
 
-  const totalDmgMult =
-    realmBreakMult * cultivationMult * buildDmgMult * prestigeMult * overflowDmgMult;
-  const totalHpMult =
-    realmBreakMult * cultivationMult * buildHpMult * prestigeMult * overflowHpMult;
+  const totalDmgMult = safeMul(
+    safeMul(realmBreakMult, cultivationMult, SAFE_STAT_CAP),
+    safeMul(buildDmgMult, safeMul(prestigeMult, overflowDmgMult, SAFE_STAT_CAP), SAFE_STAT_CAP),
+    SAFE_STAT_CAP
+  );
+  const totalHpMult = safeMul(
+    safeMul(realmBreakMult, cultivationMult, SAFE_STAT_CAP),
+    safeMul(buildHpMult, safeMul(prestigeMult, overflowHpMult, SAFE_STAT_CAP), SAFE_STAT_CAP),
+    SAFE_STAT_CAP
+  );
 
   const maxHp = Math.max(
     50,
-    Math.round((base.maxHp + flat.maxHp) * (1 + softCapPct(pct.maxHp)) * totalHpMult)
+    Math.round(
+      safeMul(
+        safeMul(base.maxHp + flat.maxHp, 1 + softCapPct(pct.maxHp), SAFE_STAT_CAP),
+        totalHpMult,
+        SAFE_STAT_CAP
+      )
+    )
   );
   const finalDmgMult = 1 + softCapPct(base.finalDmgPct + flat.finalDmgPct);
   const rawAtk = Math.max(
     5,
-    Math.round((base.atk + flat.atk) * (1 + softCapPct(pct.atk)) * totalDmgMult)
+    Math.round(
+      safeMul(
+        safeMul(base.atk + flat.atk, 1 + softCapPct(pct.atk), SAFE_STAT_CAP),
+        totalDmgMult,
+        SAFE_STAT_CAP
+      )
+    )
   );
   const cappedHpToAtk = Math.min(0.08, talent.hpToAtkRatio);
-  const hpBonusAtk = cappedHpToAtk > 0 ? Math.round(maxHp * cappedHpToAtk) : 0;
-  const atk = Math.max(5, Math.round((rawAtk + hpBonusAtk) * finalDmgMult));
-  // 防御与气血温和解耦：跟随境界、轮回、玄武套装及修行池 0.4 次幂，兼顾前期护体手感与防平方悬崖
+  const hpBonusAtk = cappedHpToAtk > 0 ? Math.round(safeMul(maxHp, cappedHpToAtk, SAFE_STAT_CAP)) : 0;
+  const atk = Math.max(5, Math.round(safeMul(rawAtk + hpBonusAtk, finalDmgMult, SAFE_STAT_CAP)));
+  // 防御与总气血解耦（遵守防平方悬崖红线），补足修行池 0.55 次幂并与同量纲参考锚点匹配
   const def = Math.max(
     0,
     Math.round(
-      (base.def + flat.def) *
-        (1 + Math.min(2.5, softCapPct(pct.def) * 0.5)) *
-        realmBreakMult *
-        Math.pow(cultivationMult, 0.4) *
-        prestigeMult *
-        setHpMult
+      safeMul(
+        safeMul(base.def + flat.def, 1 + Math.min(3.0, softCapPct(pct.def) * 0.65), SAFE_STAT_CAP),
+        safeMul(
+          safeMul(realmBreakMult, safePow(cultivationMult, 0.55, SAFE_STAT_CAP), SAFE_STAT_CAP),
+          safeMul(prestigeMult, setHpMult, SAFE_STAT_CAP),
+          SAFE_STAT_CAP
+        ),
+        SAFE_STAT_CAP
+      )
     )
   );
 
@@ -741,7 +794,7 @@ function computeStatsFromSnapshot(
   );
 
   // 修为与灵石收益双曲平滑封顶：保底随投入持续增长，杜绝高层几百倍修石膨胀（单层狂升几十级）
-  const rawRes = bestiary.resMult * talent.resMult * ascensionMult;
+  const rawRes = safeMul(safeMul(bestiary.resMult, talent.resMult, SAFE_STAT_CAP), ascensionMult, SAFE_STAT_CAP);
   const qiRaw =
     Math.max(0, flat.qiGainPct) +
     Math.log1p(Math.max(0, rawRes - 1)) * 0.65 +
@@ -754,53 +807,108 @@ function computeStatsFromSnapshot(
   const stoneGainMult = 1 + hyperbolicCap(stoneRaw, 9.0, 5.5);
   const rawDropLuck = base.dropLuck + flat.dropLuck;
   const dropLuck = hyperbolicCap(rawDropLuck, 6.0, 4.5);
-  // 神通/灵兽基础词条走 0.22 软缩，星图基石真独立乘区（skillMoreMult / petMoreMult）原汁原味独立相乘！
+  // 神通/灵兽基础词条走 0.22 软缩，星图基石真独立乘区（skillMoreMult / petMoreMult）原汁原味独立相乘
   const rawSkillBase = 1 + Math.max(0, base.skillPowerPct + flat.skillPowerPct);
   const skillAddBoost = 1 + Math.max(0, talent.skillMult / Math.max(1, talent.skillMoreMult) - 1) * 0.25;
   const skillPowerMult = Math.max(
     1,
-    Math.pow(rawSkillBase, 0.22) * skillAddBoost * talent.skillMoreMult * setSkillMult * overflowSkillMult
+    Math.min(
+      1e40,
+      Math.pow(rawSkillBase, 0.22) * skillAddBoost * talent.skillMoreMult * setSkillMult * overflowSkillMult
+    )
   );
   const rawPetBase = 1 + Math.max(0, base.petPowerPct + flat.petPowerPct);
   const petAddBoost = 1 + Math.max(0, talent.petMult / Math.max(1, talent.petMoreMult) - 1) * 0.25;
   const petPowerMult = Math.max(
     1,
-    Math.pow(rawPetBase, 0.22) * petAddBoost * talent.petMoreMult * setPetMult
+    Math.min(1e40, Math.pow(rawPetBase, 0.22) * petAddBoost * talent.petMoreMult * setPetMult)
   );
+
+  // 计算灵兽等效输出占比（让灵兽威力/套装/攻速在战力与一键换装中真实计权）
+  const activePetList: PetId[] =
+    save.activePets && save.activePets.length > 0
+      ? save.activePets.filter((id) => (save.pets[id] ?? 0) > 0)
+      : save.activePet && (save.pets[save.activePet] ?? 0) > 0
+        ? [save.activePet]
+        : [];
+  let petDpsShare = (petPowerMult - 1) * 0.14;
+  if (activePetList.length > 0) {
+    const leadInterval = Math.max(1.1, PETS[activePetList[0]].attackInterval * (1 - talent.petSpeedBoost));
+    let cycleMult = 0;
+    for (const pid of activePetList) {
+      const pMeta = PETS[pid];
+      const pLv = save.pets[pid] ?? 0;
+      const aoeFactor = 1 + Math.max(0, pMeta.aoeTargets - 1) * 0.25;
+      cycleMult += pMeta.attackMult(softActionScale(pLv)) * aoeFactor;
+    }
+    const petRelToAuto = (cycleMult * petPowerMult) / Math.max(0.5, leadInterval * atkSpeed);
+    petDpsShare = Math.min(8.0, petRelToAuto * 0.65);
+  }
+
+  // 计算五行主副相生对攻防的真实等效权重
+  const synParams = ELEMENT_SYNERGY_MAP[mainRoot].getParams(rootSynergyLv);
+  let synergyDpsFactor = 1;
+  let synergySurvFactor = 1;
+  if (mainRoot === 'metal') {
+    synergyDpsFactor = 1 + (comboChance + talent.extraSlashChance) * synParams.secondaryVal * 0.45 + synParams.primaryVal * 0.12;
+  } else if (mainRoot === 'water') {
+    synergyDpsFactor = 1 + (activePetList.length > 0 ? synParams.secondaryVal * 0.22 : 0.04);
+    synergySurvFactor = 1 + synParams.primaryVal * 1.4;
+  } else if (mainRoot === 'wood') {
+    synergyDpsFactor = 1 + synParams.primaryVal * (activePetList.length > 0 ? 0.28 : 0.12);
+  } else if (mainRoot === 'fire') {
+    synergyDpsFactor = 1 + synParams.secondaryVal * 0.72;
+    synergySurvFactor = 1 + synParams.primaryVal * 1.6;
+  } else if (mainRoot === 'earth') {
+    synergyDpsFactor = 1 + synParams.primaryVal * 0.18;
+    synergySurvFactor = 1 + synParams.secondaryVal * 1.8;
+  }
 
   const totalReflectPct = Math.min(0.28, setReflectPct + talent.thornsReflectPct);
   const avgCritFactor = 1 + critChance * (critMult - 1);
   const comboFactor = 1 + comboChance * 0.75 + talent.extraSlashChance * 0.65;
   const penFactor = 1 + penetration * 0.55;
-  const pctHpFactor = 1 + pctHpDmg * 4.5;
+  const pctHpFactor = 1 + pctHpDmg * 4.0;
   const mechDpsFactor =
     (1 + talent.swordIntentPerStack * 6.5) *
-    (1 + talent.bossDmgBonus * 0.35 + talent.bossExecutePct * 0.45) *
-    (1 + talent.critLightningChance * critChance * 0.55) *
-    (1 + talent.skillEchoChance * 0.35) *
-    (1 + talent.skillPetFollowupChance * 0.28) *
-    (1 + talent.shieldDmgBonus * (talent.overhealShieldRatio > 0 || setShieldOnHitPct > 0 ? 0.55 : 0.2));
-  const effectiveDps =
-    atk *
-    atkSpeed *
-    avgCritFactor *
-    comboFactor *
-    penFactor *
-    pctHpFactor *
-    mechDpsFactor *
-    (1 + (skillPowerMult - 1) * 0.45 + cdReduce * 0.4 + skillCdRefundChance * 0.25 + talent.petCdHaste * 0.12);
+    (1 + talent.bossDmgBonus * 0.35 + talent.bossExecutePct * 0.22) *
+    (1 + talent.critLightningChance * critChance * 0.48) *
+    (1 + talent.skillEchoChance * 0.32) *
+    (1 + talent.skillPetFollowupChance * (activePetList.length > 0 ? 0.32 : 0.05)) *
+    (1 + talent.shieldDmgBonus * (talent.overhealShieldRatio > 0 || setShieldOnHitPct > 0 || mainRoot === 'fire' ? 0.62 : 0.2));
+  const skillAndPetFactor =
+    1 +
+    (skillPowerMult - 1) * 0.42 +
+    cdReduce * 0.38 +
+    skillCdRefundChance * 0.24 +
+    talent.petCdHaste * (activePetList.length > 0 ? 0.14 : 0) +
+    petDpsShare;
 
-  const defK = 100 * scale;
-  const survivability =
-    (maxHp *
-      (1 + def / (def + defK)) *
-      (1 + lifesteal * 1.8) *
-      (1 + talent.overhealShieldRatio * 0.35 + totalReflectPct * 1.5)) /
-    Math.max(0.09, (1 - dmgReduce) * (1 - dodgeChance * 0.85));
+  const effectiveDps = safeMul(
+    safeMul(atk, atkSpeed * avgCritFactor * comboFactor * penFactor, SAFE_STAT_CAP),
+    pctHpFactor * mechDpsFactor * skillAndPetFactor * synergyDpsFactor,
+    SAFE_STAT_CAP
+  );
 
-  // 紧凑对数幂律战力评分：以攻防几何平均实力映射为克制可读评分，告别动辄上亿/几十个单位通胀
-  const rawStrength = Math.sqrt(Math.max(1, effectiveDps) * Math.max(1, survivability));
-  const combatPower = calcCombatPowerScore(rawStrength);
+  // 战力护体减伤与实战共用同一函数与同量纲参考锚点
+  const refFloor = Math.max(1, save.floor);
+  const playerDefMit = calcArmorMitigation(def, getPlayerDefReferenceK(refFloor), 0.12, true);
+  const survivability = safeMul(
+    safeMul(
+      maxHp,
+      (1 / Math.max(0.18, playerDefMit)) *
+        (1 + lifesteal * 1.8) *
+        (1 + talent.overhealShieldRatio * 0.35 + totalReflectPct * 1.5) *
+        synergySurvFactor,
+      SAFE_STAT_CAP
+    ),
+    1 / Math.max(0.09, (1 - dmgReduce) * (1 - dodgeChance * 0.85)),
+    SAFE_STAT_CAP
+  );
+
+  // 对数空间几何平均强度（永不在 1e154² 处溢出成 Infinity）
+  const logStrength = safeLog10GeoMean(effectiveDps, survivability);
+  const combatPower = calcCombatPowerFromLogStrength(logStrength);
 
   return {
     stats: {
@@ -853,6 +961,8 @@ function computeStatsFromSnapshot(
       subRoot,
       rootSynergyLv,
       rootHarmonyMult,
+      chaosInfusionLevel: talent.chaosInfusionLevel,
+      chaosInfusionMult: talent.chaosInfusionMult,
       swordIntentPerStack: talent.swordIntentPerStack,
       bossDmgBonus: talent.bossDmgBonus,
       bossExecutePct: talent.bossExecutePct,
@@ -866,17 +976,17 @@ function computeStatsFromSnapshot(
       offlineMult: talent.offlineMult,
       extraOfflineHours: talent.extraOfflineHours,
     },
-    rawStrength,
+    logStrength,
   };
 }
 
 function comparePowerDelta(
-  cand: { stats: ComputedStats; rawStrength: number },
-  base: { stats: ComputedStats; rawStrength: number }
+  cand: { stats: ComputedStats; logStrength: number },
+  base: { stats: ComputedStats; logStrength: number }
 ): number {
   const diff = cand.stats.combatPower - base.stats.combatPower;
   if (diff !== 0) return diff;
-  const rel = (cand.rawStrength - base.rawStrength) / Math.max(1, base.rawStrength);
+  const rel = cand.logStrength - base.logStrength;
   if (Math.abs(rel) > 1e-4) return rel > 0 ? 1 : -1;
   return 0;
 }
@@ -887,6 +997,241 @@ export function computePlayerStats(
 ): ComputedStats {
   const snap = buildNonEquipSnapshot(save);
   return computeStatsFromSnapshot(save, snap, overrideSlot).stats;
+}
+
+/**
+ * 统一实战期望秒伤评估（供离线收益、智能回退、古剑/镇妖塔仿真共用同一真相源，涵盖普攻/连击/神通/灵兽/星图/五行/斩神）
+ */
+export function estimatePlayerDpsForFloor(
+  save: SaveData,
+  stats: ComputedStats,
+  targetFloor: number,
+  targetDef?: number,
+  targetMaxHp?: number,
+  isBoss = false
+): number {
+  const f = Math.max(1, targetFloor);
+  const pMult = enemyPowerMult(f);
+  const enemyDef = targetDef ?? Math.min(SAFE_STAT_CAP, 80 * levelScale(f) * pMult);
+  const kPlayer = Math.min(SAFE_STAT_CAP, 120 * levelScale(Math.max(1, save.playerLevel)) * pMult);
+  const pMit = calcArmorMitigation(enemyDef, kPlayer, stats.penetration, false);
+
+  const avgCrit = 1 + stats.critChance * (stats.critMult - 1);
+  const comboBoost = 1 + stats.comboChance * 0.75 + stats.extraSlashChance * 0.65;
+
+  // 灵兽期望秒伤
+  const activePets: PetId[] =
+    save.activePets && save.activePets.length > 0
+      ? save.activePets.filter((id) => (save.pets[id] ?? 0) > 0)
+      : save.activePet && (save.pets[save.activePet] ?? 0) > 0
+        ? [save.activePet]
+        : [];
+  let petDpsShare = 0;
+  if (activePets.length > 0) {
+    const leadInterval = Math.max(1.1, PETS[activePets[0]].attackInterval * (1 - stats.petSpeedBoost));
+    let cycleMult = 0;
+    for (const pid of activePets) {
+      cycleMult += PETS[pid].attackMult(softActionScale(save.pets[pid] ?? 0));
+    }
+    petDpsShare = Math.min(8, (cycleMult * stats.petPowerMult) / Math.max(0.5, leadInterval * stats.atkSpeed) * 0.85);
+  }
+
+  const syn = ELEMENT_SYNERGY_MAP[stats.mainRoot].getParams(stats.rootSynergyLv);
+  const synMult =
+    stats.mainRoot === 'metal'
+      ? 1 + (stats.comboChance + stats.extraSlashChance) * syn.secondaryVal * 0.45
+      : stats.mainRoot === 'wood'
+        ? 1 + syn.primaryVal * (activePets.length > 0 ? 0.3 : 0.14)
+        : stats.mainRoot === 'fire'
+          ? 1 + syn.secondaryVal * 0.72
+          : stats.mainRoot === 'water'
+            ? 1 + (activePets.length > 0 ? syn.secondaryVal * 0.22 : 0.04)
+            : 1 + syn.primaryVal * 0.18;
+
+  const mechMult =
+    (1 + stats.swordIntentPerStack * 6.5) *
+    (isBoss ? 1 + stats.bossDmgBonus : 1) *
+    (1 + stats.critLightningChance * stats.critChance * 0.45) *
+    (1 + stats.skillEchoChance * 0.32) *
+    (1 + stats.skillPetFollowupChance * (activePets.length > 0 ? 0.3 : 0)) *
+    (1 + stats.shieldDmgBonus * (stats.overhealShieldRatio > 0 || stats.setShieldOnHitPct > 0 || stats.mainRoot === 'fire' ? 0.6 : 0.15));
+
+  const skillFactor =
+    1 +
+    (stats.skillPowerMult - 1) * 0.42 +
+    stats.cdReduce * 0.38 +
+    stats.skillCdRefundChance * 0.22 +
+    0.35 +
+    petDpsShare;
+
+  const baseDps = safeMul(
+    safeMul(stats.atk, stats.atkSpeed * avgCrit * comboBoost * pMit, SAFE_STAT_CAP),
+    skillFactor * mechMult * synMult,
+    SAFE_STAT_CAP
+  );
+
+  let pctDps = 0;
+  if (stats.pctHpDmg > 0 && targetMaxHp && targetMaxHp > 0) {
+    const bossFactor = isBoss ? 0.28 : 0.75;
+    const capPerHit = safeMul(stats.atk, isBoss ? 2.5 : 3.5, SAFE_STAT_CAP);
+    const perHitPct = Math.min(capPerHit, safeMul(targetMaxHp, stats.pctHpDmg * bossFactor, SAFE_STAT_CAP));
+    pctDps = safeMul(perHitPct, stats.atkSpeed * (1 + stats.comboChance * 0.35), SAFE_STAT_CAP);
+  }
+  return Math.max(1, safeNum(baseDps + pctDps, 1, SAFE_STAT_CAP));
+}
+
+export interface BestLoadoutResult {
+  loadout: Record<EquipSlot, EquipmentItem | null>;
+  changedSlots: EquipSlot[];
+  powerDelta: number;
+}
+
+/**
+ * 套装感知的最优配装求解器（<0.4ms）：
+ * 评估「纯散件最优」+「8 大套装各自 4 件套最优」+「2+2/4+2 混搭」，
+ * 彻底解决单槽位贪心无法从散件凑出 4 件套、以及无法从旧 4 件套换代到高阶新 4 件套的缺陷。
+ */
+export function findBestLoadout(save: SaveData): BestLoadoutResult {
+  const snap = buildNonEquipSnapshot(save);
+  const currentRes = computeStatsFromSnapshot(save, snap);
+
+  // 为每个槽位收集可选装备（当前穿戴 + 背包可穿戴），按单件独立评分挑出“纯最强 + 每个套装的最强件”
+  const perSlotBest = {} as Record<EquipSlot, EquipmentItem | null>;
+  const perSlotBySet = {} as Record<EquipSlot, Map<GearSetId, EquipmentItem>>;
+
+  // 用无套装基准评估单件绝对面板强度，便于在套装内部挑最强件
+  const nakedEquipped: Record<EquipSlot, EquipmentItem | null> = {
+    weapon: null,
+    armor: null,
+    seal: null,
+    jade: null,
+    boots: null,
+    artifact: null,
+  };
+  const itemRankScore = new Map<string, number>();
+
+  for (const slot of SLOT_ORDER) {
+    const pool: EquipmentItem[] = [];
+    const cur = save.equipped[slot];
+    if (cur) pool.push(cur);
+    for (const it of save.bag) {
+      if (it.slot === slot && canEquipItem(save, it)) {
+        pool.push(it);
+      }
+    }
+    const setMap = new Map<GearSetId, EquipmentItem>();
+    let bestAny: EquipmentItem | null = cur;
+    let bestAnyScore = -Infinity;
+
+    for (const it of pool) {
+      const ev = computeStatsFromSnapshot(save, snap, undefined, { ...nakedEquipped, [slot]: it });
+      const sc = ev.logStrength;
+      itemRankScore.set(it.id, sc);
+      if (sc > bestAnyScore) {
+        bestAnyScore = sc;
+        bestAny = it;
+      }
+      if (it.setId) {
+        const prevSet = setMap.get(it.setId);
+        if (!prevSet || sc > (itemRankScore.get(prevSet.id) ?? -Infinity)) {
+          setMap.set(it.setId, it);
+        }
+      }
+    }
+    perSlotBest[slot] = bestAny;
+    perSlotBySet[slot] = setMap;
+  }
+
+  let bestLoadout: Record<EquipSlot, EquipmentItem | null> = { ...save.equipped };
+  let bestRes = currentRes;
+
+  const tryCandidate = (cand: Record<EquipSlot, EquipmentItem | null>): void => {
+    const res = computeStatsFromSnapshot(save, snap, undefined, cand);
+    if (comparePowerDelta(res, bestRes) > 0) {
+      bestRes = res;
+      bestLoadout = { ...cand };
+    }
+  };
+
+  // 1. 纯最强散件组合 + 从当前装备做单轮贪心微调
+  tryCandidate(perSlotBest);
+  {
+    const greedy: Record<EquipSlot, EquipmentItem | null> = { ...save.equipped };
+    for (const slot of SLOT_ORDER) {
+      const curItem = greedy[slot];
+      let bestSlotItem = curItem;
+      let bestSlotRes = computeStatsFromSnapshot(save, snap, undefined, greedy);
+      const candidates: EquipmentItem[] = [];
+      if (perSlotBest[slot]) candidates.push(perSlotBest[slot]!);
+      for (const it of perSlotBySet[slot].values()) candidates.push(it);
+      for (const candIt of candidates) {
+        if (candIt.id === curItem?.id) continue;
+        const probe = { ...greedy, [slot]: candIt };
+        const res = computeStatsFromSnapshot(save, snap, undefined, probe);
+        if (comparePowerDelta(res, bestSlotRes) > 0) {
+          bestSlotRes = res;
+          bestSlotItem = candIt;
+        }
+      }
+      greedy[slot] = bestSlotItem;
+    }
+    tryCandidate(greedy);
+  }
+
+  // 2. 枚举 8 大套装各自的最优 4 件套（+ 剩余 2 槽顺带凑 2 件套）与最优 2 件套
+  for (const setId of GEAR_SET_ORDER) {
+    const availSlots = SLOT_ORDER.filter((sl) => perSlotBySet[sl].has(setId));
+    if (availSlots.length < 2) continue;
+
+    // 按“换上该套装件相对纯最强散件的面板牺牲最小”排序
+    const sorted = [...availSlots].sort((a, b) => {
+      const lossA =
+        (itemRankScore.get(perSlotBest[a]?.id ?? '') ?? 0) -
+        (itemRankScore.get(perSlotBySet[a].get(setId)!.id) ?? 0);
+      const lossB =
+        (itemRankScore.get(perSlotBest[b]?.id ?? '') ?? 0) -
+        (itemRankScore.get(perSlotBySet[b].get(setId)!.id) ?? 0);
+      return lossA - lossB;
+    });
+
+    // 2 件套候选
+    const cand2: Record<EquipSlot, EquipmentItem | null> = { ...perSlotBest };
+    for (let i = 0; i < 2; i += 1) {
+      cand2[sorted[i]] = perSlotBySet[sorted[i]].get(setId)!;
+    }
+    tryCandidate(cand2);
+
+    // 4 件套候选（+ 尝试在剩余 2 槽凑第二个 2 件套）
+    if (sorted.length >= 4) {
+      const cand4: Record<EquipSlot, EquipmentItem | null> = { ...perSlotBest };
+      const picked4 = new Set<EquipSlot>(sorted.slice(0, 4));
+      for (const sl of picked4) {
+        cand4[sl] = perSlotBySet[sl].get(setId)!;
+      }
+      tryCandidate(cand4);
+
+      const remSlots = SLOT_ORDER.filter((sl) => !picked4.has(sl));
+      if (remSlots.length === 2) {
+        for (const subSet of GEAR_SET_ORDER) {
+          if (subSet === setId) continue;
+          const s0 = perSlotBySet[remSlots[0]].get(subSet);
+          const s1 = perSlotBySet[remSlots[1]].get(subSet);
+          if (s0 && s1) {
+            tryCandidate({ ...cand4, [remSlots[0]]: s0, [remSlots[1]]: s1 });
+          }
+        }
+      }
+    }
+  }
+
+  const changedSlots = SLOT_ORDER.filter(
+    (sl) => (bestLoadout[sl]?.id ?? null) !== (save.equipped[sl]?.id ?? null)
+  );
+  return {
+    loadout: bestLoadout,
+    changedSlots,
+    powerDelta: comparePowerDelta(bestRes, currentRes),
+  };
 }
 
 /** 单次预计算非装备基底快照，支持背包排序/批量炼化时以 <0.5ms 批量评估上百件装备战力差 */

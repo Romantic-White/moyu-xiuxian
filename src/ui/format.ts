@@ -37,8 +37,10 @@ const EN_UNITS: Array<[number, string]> = [
 ];
 
 export function formatNum(n: number, mode: NumberFormatMode = currentFormatMode): string {
-  if (!Number.isFinite(n)) return '∞';
+  if (typeof n !== 'number' || Number.isNaN(n)) return '0';
+  if (!Number.isFinite(n)) return n < 0 ? '-∞' : '∞';
   const abs = Math.abs(n);
+  if (abs < 0.5) return '0';
   const sign = n < 0 ? '-' : '';
 
   if (mode === 'sci') {

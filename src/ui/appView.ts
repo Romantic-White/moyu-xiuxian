@@ -8,6 +8,7 @@ import {
   ELEMENT_ROOT_ORDER,
   ELEMENT_ROOTS,
   ELEMENT_SYNERGY_MAP,
+  GEAR_SET_ORDER,
   GEAR_SETS,
   getBagExpandCost,
   getBreakthroughConfig,
@@ -54,7 +55,7 @@ import {
 } from '../game/data';
 import type { GameEngine } from '../game/engine';
 import { getSalvageValue } from '../game/loot';
-import { canEquipItem, createPowerDeltaEvaluator } from '../game/stats';
+import { canEquipItem, createPowerDeltaEvaluator, findBestLoadout } from '../game/stats';
 import { getAvailableTalentPoints } from '../game/talents';
 import type {
   ActiveSkillId,
@@ -517,6 +518,12 @@ export class AppView {
         else if (act === 'equip-best') this.engine.equipBestAll();
         else if (act === 'salvage-weaker') this.engine.salvageWeakerAll();
         else if (act === 'forge') this.engine.forgeEquipment();
+        else if (act === 'cycle-forge-wish') {
+          const cur = this.engine.save.forgeWishSet ?? null;
+          const idx = cur ? GEAR_SET_ORDER.indexOf(cur) : -1;
+          const next = idx < 0 ? GEAR_SET_ORDER[0] : idx + 1 < GEAR_SET_ORDER.length ? GEAR_SET_ORDER[idx + 1] : null;
+          this.engine.setForgeWishSet(next);
+        }
         else if (act === 'toggle-salvage-popover') {
           if (this.salvagePopoverOpen) {
             this.closeSalvagePopover();
@@ -987,7 +994,7 @@ export class AppView {
       const bagSig = save.bag.map((it) => `${it.id}:${it.locked ? 1 : 0}`).join(',');
       const sal = save.autoSalvage;
       const salSig = `${sal.enabled ? 1 : 0}:${sal.maxRarity}:${sal.salvageLowerPower ? 1 : 0}:${sal.keepSets ? 1 : 0}:${sal.keepHigherPower ? 1 : 0}:${sal.salvageReplacedOnEquip !== false ? 1 : 0}`;
-      return `bag#${fmt}#${this.bagPage}#${this.bagPageSize}#${save.playerLevel}#${save.bagCapacity}#${canExpand}#${save.floor}#${salSig}#${canForge}#${eqSig}#${bagSig}`;
+      return `bag#${fmt}#${this.bagPage}#${this.bagPageSize}#${save.playerLevel}#${save.bagCapacity}#${canExpand}#${save.floor}#${save.forgeWishSet ?? 'none'}#${salSig}#${canForge}#${eqSig}#${bagSig}`;
     }
     if (this.activeTab === 'skills') {
       let listSig = '';
@@ -1086,13 +1093,8 @@ export class AppView {
     const canExpand = save.bagCapacity < MAX_BAG_CAPACITY && save.stones >= expandCost;
     const lockedCount = save.bag.filter((it) => it.locked).length;
 
-    let upgradesCount = 0;
-    for (const slot of SLOT_ORDER) {
-      const hasBetter = save.bag.some(
-        (it) => it.slot === slot && canEquipItem(save, it) && (deltaById.get(it.id) ?? 0) > 0
-      );
-      if (hasBetter) upgradesCount += 1;
-    }
+    const bestSolved = findBestLoadout(save);
+    const upgradesCount = bestSolved.powerDelta > 0 ? bestSolved.changedSlots.length : 0;
 
     const equippedHtml = SLOT_ORDER.map((slot) => {
       const meta = SLOTS[slot];
@@ -1201,6 +1203,11 @@ export class AppView {
         }
         <button class="act-btn gold" type="button" data-act="forge" ${save.stones < forgeCost ? 'disabled' : ''}>
           炼宝·${formatNum(forgeCost)}
+        </button>
+        <button class="act-btn wish-btn ${save.forgeWishSet ? 'on' : ''}" type="button" data-act="cycle-forge-wish"
+                style="${save.forgeWishSet ? `border-color:${GEAR_SETS[save.forgeWishSet].color}88;color:${GEAR_SETS[save.forgeWishSet].color}` : ''}"
+                title="点击切换炼宝定轨许愿套装（出套装时 40% 概率定向出该套装）">
+          ${save.forgeWishSet ? `定轨:${GEAR_SETS[save.forgeWishSet].tag}` : '定轨:随机'}
         </button>
       </div>
 

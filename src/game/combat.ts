@@ -1,13 +1,16 @@
 import { formatNum } from '../ui/format';
 import {
+  calcArmorMitigation,
   ELEMENT_SYNERGY_MAP,
   enemyPowerMult,
   floorEconScale,
   getEarlyHpRamp,
+  getEnemyHpGapMult,
   getFieldMobHerb,
   getFloorQiDecay,
   getHerbTrialConfig,
   getHuntTrialConfig,
+  getPlayerDefReferenceK,
   getQiRequired,
   getSecretRealmByIndex,
   getSecretRealmTheme,
@@ -26,7 +29,8 @@ import {
   TOWER_STAGES,
 } from './data';
 import { generateEquipment, getSalvageValue } from './loot';
-import { computePlayerStats, getEquipPowerDelta } from './stats';
+import { SAFE_RESOURCE_CAP, SAFE_STAT_CAP, safeAdd, safeMul, safeNum } from './mathSafe';
+import { computePlayerStats, estimatePlayerDpsForFloor, getEquipPowerDelta } from './stats';
 import type {
   ActiveSkillId,
   ComputedStats,
@@ -52,6 +56,33 @@ function getArmorKMult(floor: number): number {
   return enemyPowerMult(Math.max(1, floor));
 }
 
+function bumpWaveGeneration(runtime: RuntimeState): void {
+  runtime.waveGeneration = (runtime.waveGeneration ?? 0) + 1;
+}
+
+/** 统一回血函数：回血不超过 maxHp，溢出血量自动按 overhealShieldRatio 化为护盾（永不倒扣已有护盾） */
+function applyPlayerHeal(runtime: RuntimeState, stats: ComputedStats, rawAmount: number): number {
+  const heal = Math.max(0, Math.round(safeNum(rawAmount, 0, SAFE_STAT_CAP)));
+  if (heal <= 0) return 0;
+  const overflow = Math.max(0, runtime.playerHp + heal - stats.maxHp);
+  runtime.playerHp = Math.min(stats.maxHp, runtime.playerHp + heal);
+  if (overflow > 0 && stats.overhealShieldRatio > 0) {
+    applyPlayerShield(runtime, stats, Math.round(overflow * stats.overhealShieldRatio));
+  }
+  return heal;
+}
+
+/** 统一叠盾函数：统一护盾上限 1.5×maxHp，且严格满足 Math.max(原护盾, 新护盾)，绝不因放技能反手削掉高额护盾 */
+function applyPlayerShield(runtime: RuntimeState, stats: ComputedStats, rawAmount: number): number {
+  const add = Math.max(0, Math.round(safeNum(rawAmount, 0, SAFE_STAT_CAP)));
+  if (add <= 0) return 0;
+  const cap = Math.round(safeMul(stats.maxHp, 1.5, SAFE_STAT_CAP));
+  const next = Math.max(runtime.playerShield, Math.min(cap, runtime.playerShield + add));
+  const gained = Math.max(0, next - runtime.playerShield);
+  runtime.playerShield = next;
+  return gained;
+}
+
 function getActiveCombatFloor(save: SaveData, runtime: RuntimeState): number {
   const ch = runtime.activeChallenge;
   if (!ch) return Math.max(1, save.floor);
@@ -70,6 +101,7 @@ function createSingleEnemy(
 ): EnemyState {
   const theme = overrideTheme ?? getSecretRealmTheme(floor);
   const hpRamp = getEarlyHpRamp(floor);
+  const hpGap = getEnemyHpGapMult(floor);
   const scale = levelScale(floor);
   const powerMult = enemyPowerMult(floor);
   const econScale = floorEconScale(floor);
@@ -77,7 +109,7 @@ function createSingleEnemy(
   if (isBoss) {
     const tpl = theme.bosses[(floor - 1) % theme.bosses.length];
     const rMeta = MONSTER_RARITIES[tpl.rarity];
-    const maxHp = Math.min(1e300, Math.round(19000 * hpRamp * scale * powerMult * rMeta.hpMult));
+    const maxHp = Math.min(SAFE_STAT_CAP, Math.round(safeMul(19000 * hpRamp * hpGap * rMeta.hpMult, safeMul(scale, powerMult, SAFE_STAT_CAP), SAFE_STAT_CAP)));
     return {
       id: enemyUid++,
       slotIndex,
@@ -90,15 +122,15 @@ function createSingleEnemy(
       maxHp,
       hp: maxHp,
       atk: Math.min(
-        1e300,
-        Math.round(310 * hpRamp * scale * powerMult * (tpl.rarity === 'ancient' ? 1.12 : 1))
+        SAFE_STAT_CAP,
+        Math.round(safeMul(310 * hpRamp * (tpl.rarity === 'ancient' ? 1.12 : 1), safeMul(scale, powerMult, SAFE_STAT_CAP), SAFE_STAT_CAP))
       ),
-      def: Math.min(1e300, Math.round(105 * scale * powerMult)),
+      def: Math.min(SAFE_STAT_CAP, Math.round(safeMul(105, safeMul(scale, powerMult, SAFE_STAT_CAP), SAFE_STAT_CAP))),
       atkInterval: 1.65,
       atkTimer: 1.1,
-      qiReward: Math.min(1e280, Math.round(24 * econScale * rMeta.rewardMult)),
-      stoneReward: Math.min(1e280, Math.round(20 * econScale * rMeta.rewardMult)),
-      herbReward: Math.min(1e260, Math.max(2, Math.round(getFieldMobHerb(floor) * 6 * rMeta.rewardMult))),
+      qiReward: Math.min(SAFE_RESOURCE_CAP, Math.round(safeMul(24 * rMeta.rewardMult, econScale, SAFE_RESOURCE_CAP))),
+      stoneReward: Math.min(SAFE_RESOURCE_CAP, Math.round(safeMul(20 * rMeta.rewardMult, econScale, SAFE_RESOURCE_CAP))),
+      herbReward: Math.min(SAFE_RESOURCE_CAP, Math.max(2, Math.round(safeMul(getFieldMobHerb(floor), 6 * rMeta.rewardMult, SAFE_RESOURCE_CAP)))),
       color: tpl.color,
       shape: tpl.shape,
       spriteId: tpl.spriteId,
@@ -116,16 +148,13 @@ function createSingleEnemy(
   const mutantHpMult = isMutant ? 1.85 : 1.0;
   const mutantRewardMult = isMutant ? 2.6 : 1.0;
   const maxHp = Math.min(
-    1e300,
+    SAFE_STAT_CAP,
     Math.round(
-      2800 *
-        hpRamp *
-        scale *
-        powerMult *
-        escortMult *
-        rMeta.hpMult *
-        mutantHpMult *
-        (0.92 + Math.random() * 0.16)
+      safeMul(
+        2800 * hpRamp * hpGap * escortMult * rMeta.hpMult * mutantHpMult * (0.92 + Math.random() * 0.16),
+        safeMul(scale, powerMult, SAFE_STAT_CAP),
+        SAFE_STAT_CAP
+      )
     )
   );
   return {
@@ -140,19 +169,19 @@ function createSingleEnemy(
     level: floor + (isMutant ? 2 : 0),
     maxHp,
     hp: maxHp,
-    atk: Math.min(1e300, Math.round(92 * hpRamp * scale * powerMult * escortMult * (isMutant ? 1.18 : 1))),
-    def: Math.min(1e300, Math.round(80 * scale * powerMult * escortMult * (isMutant ? 1.15 : 1))),
+    atk: Math.min(SAFE_STAT_CAP, Math.round(safeMul(92 * hpRamp * escortMult * (isMutant ? 1.18 : 1), safeMul(scale, powerMult, SAFE_STAT_CAP), SAFE_STAT_CAP))),
+    def: Math.min(SAFE_STAT_CAP, Math.round(safeMul(80 * escortMult * (isMutant ? 1.15 : 1), safeMul(scale, powerMult, SAFE_STAT_CAP), SAFE_STAT_CAP))),
     atkInterval: 1.85 + slotIndex * 0.2,
     atkTimer: 0.9 + slotIndex * 0.5,
     qiReward: Math.min(
-      1e280,
-      Math.max(3, Math.round(4.5 * econScale * escortMult * rMeta.rewardMult * mutantRewardMult))
+      SAFE_RESOURCE_CAP,
+      Math.max(3, Math.round(safeMul(4.5 * escortMult * rMeta.rewardMult * mutantRewardMult, econScale, SAFE_RESOURCE_CAP)))
     ),
     stoneReward: Math.min(
-      1e280,
-      Math.max(2, Math.round(3.8 * econScale * escortMult * rMeta.rewardMult * mutantRewardMult))
+      SAFE_RESOURCE_CAP,
+      Math.max(2, Math.round(safeMul(3.8 * escortMult * rMeta.rewardMult * mutantRewardMult, econScale, SAFE_RESOURCE_CAP)))
     ),
-    herbReward: Math.min(1e260, Math.max(1, Math.round(getFieldMobHerb(floor) * (isMutant ? 2.5 : 1)))),
+    herbReward: Math.min(SAFE_RESOURCE_CAP, Math.max(1, Math.round(safeMul(getFieldMobHerb(floor), isMutant ? 2.5 : 1, SAFE_RESOURCE_CAP)))),
     color: isMutant ? '#74fff0' : tpl.color,
     shape: tpl.shape,
     spriteId: tpl.spriteId,
@@ -168,11 +197,12 @@ export function spawnTowerWave(stage: number): EnemyState[] {
   const cfg = getTowerStageConfig(stage);
   const floor = cfg.powerScaleFloor;
   const hpRamp = getEarlyHpRamp(floor);
+  const hpGap = getEnemyHpGapMult(floor);
   const scale = levelScale(floor);
   const powerMult = enemyPowerMult(floor);
   const econScale = floorEconScale(cfg.recommendedFloor);
   const theme = getSecretRealmByIndex(cfg.realmIndex);
-  const maxHp = Math.min(1e300, Math.round(21000 * hpRamp * scale * powerMult));
+  const maxHp = Math.min(SAFE_STAT_CAP, Math.round(safeMul(21000 * hpRamp * hpGap, safeMul(scale, powerMult, SAFE_STAT_CAP), SAFE_STAT_CAP)));
 
   const boss: EnemyState = {
     id: enemyUid++,
@@ -244,10 +274,11 @@ export function spawnSwordTrialWave(stage: number): EnemyState[] {
   const cfg = getSwordTrialConfig(stage);
   const floor = cfg.powerScaleFloor;
   const hpRamp = getEarlyHpRamp(floor);
+  const hpGap = getEnemyHpGapMult(floor);
   const scale = levelScale(floor);
   const powerMult = enemyPowerMult(floor);
   const econScale = floorEconScale(cfg.recommendedFloor);
-  const maxHp = Math.min(1e300, Math.round(19500 * hpRamp * scale * powerMult));
+  const maxHp = Math.min(SAFE_STAT_CAP, Math.round(safeMul(21000 * hpRamp * hpGap, safeMul(scale, powerMult, SAFE_STAT_CAP), SAFE_STAT_CAP)));
   return [
     {
       id: enemyUid++,
@@ -285,6 +316,7 @@ export function spawnHuntTrialWave(stage: number): EnemyState[] {
   const cfg = getHuntTrialConfig(stage);
   const floor = cfg.powerScaleFloor;
   const hpRamp = getEarlyHpRamp(floor);
+  const hpGap = getEnemyHpGapMult(floor);
   const scale = levelScale(floor);
   const powerMult = enemyPowerMult(floor);
   const econScale = floorEconScale(cfg.recommendedFloor);
@@ -293,7 +325,7 @@ export function spawnHuntTrialWave(stage: number): EnemyState[] {
     slotIndex: number,
     suffix: string
   ): EnemyState => {
-    const maxHp = Math.min(1e300, Math.round(11500 * hpRamp * scale * powerMult));
+    const maxHp = Math.min(SAFE_STAT_CAP, Math.round(safeMul(11500 * hpRamp * hpGap, safeMul(scale, powerMult, SAFE_STAT_CAP), SAFE_STAT_CAP)));
     return {
       id: enemyUid++,
       slotIndex,
@@ -357,7 +389,7 @@ export function getAliveEnemies(enemies: EnemyState[]): EnemyState[] {
   return enemies.filter((e) => e.hp > 0);
 }
 
-/** 万层适配的双曲护甲公式：K 随攻击者等级与楼层实力倍率同步缩放，双方护甲减免稳定在合理区间 */
+/** 万层适配护甲公式：与 stats.ts 共用 calcArmorMitigation，玩家护体走比值缓和永不归零 */
 export function calculateDamage(
   rawAtk: number,
   targetDef: number,
@@ -366,15 +398,25 @@ export function calculateDamage(
   critMult: number,
   vulnBonus = 0,
   penetration = 0,
-  kPowerMult = 1
+  kPowerMult = 1,
+  usePlayerDefCurve = false,
+  overrideKRef?: number
 ): { damage: number; isCrit: boolean } {
-  const k = Math.min(1e300, 120 * levelScale(Math.max(1, attackerLevel)) * Math.max(0.01, kPowerMult));
-  const effectiveDef = Math.max(0, targetDef * (1 - Math.max(0, Math.min(0.92, penetration))));
-  const mitigation = k / (k + effectiveDef);
+  const k =
+    overrideKRef !== undefined
+      ? Math.max(1, safeNum(overrideKRef, 1, SAFE_STAT_CAP))
+      : Math.min(
+          SAFE_STAT_CAP,
+          safeMul(120 * levelScale(Math.max(1, attackerLevel)), Math.max(0.01, kPowerMult), SAFE_STAT_CAP)
+        );
+  const mitigation = calcArmorMitigation(targetDef, k, penetration, usePlayerDefCurve);
   const variance = 0.92 + Math.random() * 0.16;
   const isCrit = Math.random() < critChance;
   const critFactor = isCrit ? critMult : 1;
-  const damage = Math.max(1, Math.round(rawAtk * mitigation * variance * critFactor * (1 + vulnBonus)));
+  const damage = Math.max(
+    1,
+    Math.round(safeMul(safeNum(rawAtk, 1, SAFE_STAT_CAP), mitigation * variance * critFactor * (1 + vulnBonus), SAFE_STAT_CAP))
+  );
   return { damage, isCrit };
 }
 
@@ -414,13 +456,14 @@ export function shouldAutoSalvageItem(
 export function addItemToBagOrSalvage(
   save: SaveData,
   item: EquipmentItem
-): { salvaged: boolean; stones: number } {
+): { salvaged: boolean; stones: number; evictedStones?: number } {
   if (shouldAutoSalvageItem(save, item)) {
     const stones = getSalvageValue(item);
-    save.stones += stones;
+    save.stones = safeAdd(save.stones, stones, SAFE_RESOURCE_CAP);
     return { salvaged: true, stones };
   }
 
+  let evictedStones = 0;
   if (save.bag.length >= save.bagCapacity) {
     let worstIdx = -1;
     let worstScore = Number.POSITIVE_INFINITY;
@@ -433,16 +476,17 @@ export function addItemToBagOrSalvage(
     }
     if (worstIdx >= 0) {
       const removed = save.bag.splice(worstIdx, 1)[0];
-      save.stones += getSalvageValue(removed);
+      evictedStones = getSalvageValue(removed);
+      save.stones = safeAdd(save.stones, evictedStones, SAFE_RESOURCE_CAP);
     } else {
       const stones = getSalvageValue(item);
-      save.stones += stones;
+      save.stones = safeAdd(save.stones, stones, SAFE_RESOURCE_CAP);
       return { salvaged: true, stones };
     }
   }
 
   save.bag.unshift(item);
-  return { salvaged: false, stones: 0 };
+  return { salvaged: false, stones: 0, evictedStones };
 }
 
 function handleSingleEnemyKill(
@@ -453,17 +497,17 @@ function handleSingleEnemyKill(
   cb: TickCallbacks
 ): void {
   const qiDecay = runtime.activeChallenge ? 1.0 : getFloorQiDecay(save.playerLevel, save.floor);
-  const qiGain = Math.max(1, Math.round(enemy.qiReward * stats.qiGainMult * qiDecay));
-  const stoneGain = Math.max(1, Math.round(enemy.stoneReward * stats.stoneGainMult));
+  const qiGain = Math.max(1, Math.round(safeMul(enemy.qiReward, stats.qiGainMult * qiDecay, SAFE_RESOURCE_CAP)));
+  const stoneGain = Math.max(1, Math.round(safeMul(enemy.stoneReward, stats.stoneGainMult, SAFE_RESOURCE_CAP)));
   const herbGain = enemy.isBoss
-    ? Math.max(2, Math.round(enemy.herbReward * (1 + stats.dropLuck * 0.12)))
+    ? Math.max(2, Math.round(safeMul(enemy.herbReward, 1 + stats.dropLuck * 0.12, SAFE_RESOURCE_CAP)))
     : Math.random() < 0.28
-      ? Math.max(1, Math.round(enemy.herbReward * (1 + stats.dropLuck * 0.12)))
+      ? Math.max(1, Math.round(safeMul(enemy.herbReward, 1 + stats.dropLuck * 0.12, SAFE_RESOURCE_CAP)))
       : 0;
 
-  save.qi += qiGain;
-  save.stones += stoneGain;
-  save.herbs += herbGain;
+  save.qi = safeAdd(save.qi, qiGain, SAFE_RESOURCE_CAP);
+  save.stones = safeAdd(save.stones, stoneGain, SAFE_RESOURCE_CAP);
+  save.herbs = safeAdd(save.herbs, herbGain, SAFE_RESOURCE_CAP);
   save.totalKills += 1;
   if (enemy.challengeMode !== 'sword') {
     save.bestiary[enemy.bestiaryId] =
@@ -477,50 +521,10 @@ function handleSingleEnemyKill(
   });
 
   if (enemy.towerStage !== undefined) {
-    const cfg = getTowerStageConfig(enemy.towerStage);
-    const dropFloor = Math.max(save.floor, Math.min(save.playerLevel, cfg.recommendedFloor));
-    const item = generateEquipment(save, dropFloor, stats.dropLuck + 0.45, {
-      minRarity: cfg.minDropRarity,
-      isBossOrForge: true,
-    });
-    const res = addItemToBagOrSalvage(save, item);
-    cb.onVisual({
-      type: 'loot_drop',
-      targetSlot: enemy.slotIndex,
-      rarity: item.rarity,
-      label: item.name,
-    });
-    cb.onItemDrop(item, res.salvaged, res.stones);
-
+    // 镇妖至尊击杀只记首领击杀数；通关奖励与保底爆装延后到整波清场（含2名护法全部阵亡）后统一发放
     save.totalBossKills += 1;
-    const isFirstClear = enemy.towerStage > (save.towerCleared ?? 0);
-    if (isFirstClear) {
-      save.towerCleared = enemy.towerStage;
-      // 自动领悟该重镇妖塔解锁的专属被动心法（初始 Lv.1 立即生效）
-      for (const pid of PASSIVE_SKILL_ORDER) {
-        const def = SKILLS[pid];
-        if (def.unlockTowerStage && def.unlockTowerStage <= save.towerCleared && (save.skills[pid] ?? 0) === 0) {
-          save.skills[pid] = 1;
-        }
-      }
-      const isEndlessTower = enemy.towerStage > TOWER_STAGES.length;
-      cb.onVisual({
-        type: 'breakthrough',
-        label: isEndlessTower ? `无尽镇妖第${enemy.towerStage}重` : `镇妖第${enemy.towerStage}重首通`,
-      });
-      cb.onStatsDirty?.();
-      const unlockTip = cfg.unlockRewardText ? ` · 解锁【${cfg.unlockRewardText}】` : '';
-      cb.onLog(
-        `首通【${cfg.title} · ${enemy.name}】！获保底${RARITIES[cfg.minDropRarity].name}法宝${unlockTip}`,
-        'realm'
-      );
-    } else {
-      cb.onLog(
-        `再斩镇妖至尊【${enemy.name}】 +${formatNum(qiGain)}修为 +${formatNum(stoneGain)}灵石`,
-        'boss'
-      );
-    }
-  } else {
+    cb.onLog(`击溃镇妖至尊【${enemy.name}】，肃清剩余护法即算通关`, 'boss');
+  } else if (!enemy.challengeMode) {
     const dropChance = enemy.isBoss
       ? 1.0
       : enemy.isMutant
@@ -548,16 +552,16 @@ function handleSingleEnemyKill(
       cb.onItemDrop(item, res.salvaged, res.stones);
     }
 
-      if (enemy.isBoss) {
+    if (enemy.isBoss) {
       save.totalBossKills += 1;
-      // 天机星域【天机双宝】：斩杀妖王概率额外爆装 + 双倍灵草
+      // 天机星域【天机双宝】：主线妖王概率额外爆装 + 双倍灵草（不误触发古剑剑碑/洪荒双王）
       if (stats.bossDoubleLootChance > 0 && Math.random() < stats.bossDoubleLootChance) {
         const extraItem = generateEquipment(save, save.floor, stats.dropLuck + 0.35, {
           minRarity: enemy.monsterRarity === 'ancient' ? 2 : 1,
           isBossOrForge: true,
         });
         const extraRes = addItemToBagOrSalvage(save, extraItem);
-        if (herbGain > 0) save.herbs += herbGain;
+        if (herbGain > 0) save.herbs = safeAdd(save.herbs, herbGain, SAFE_RESOURCE_CAP);
         cb.onVisual({
           type: 'loot_drop',
           targetSlot: enemy.slotIndex,
@@ -574,6 +578,8 @@ function handleSingleEnemyKill(
     } else if (enemy.isMutant) {
       cb.onLog(`诛灭异变妖兽【${enemy.name}】 图鉴进度+3`, 'loot');
     }
+  } else if (enemy.isBoss) {
+    save.totalBossKills += 1;
   }
 
   const remaining = getAliveEnemies(runtime.enemies);
@@ -582,45 +588,34 @@ function handleSingleEnemyKill(
   }
 }
 
-/** 评估玩家在第 floor 层挂机 1v3 妖兽波次的胜率充裕度（>= 1.25 表示可稳健通关） */
+/** 评估玩家在第 floor 层挂机 1v3 妖兽波次的胜率充裕度（复用统一期望 DPS 与同量纲护体模型，>= 1.25 表示可稳健通关） */
 function estimateFloorReadiness(floor: number, save: SaveData, stats: ComputedStats): number {
   const f = Math.max(1, floor);
   const hpRamp = getEarlyHpRamp(f);
+  const hpGap = getEnemyHpGapMult(f);
   const scale = levelScale(f);
   const pMult = enemyPowerMult(f);
 
-  const mobHp = 2800 * hpRamp * scale * pMult;
-  const mobAtk = 92 * hpRamp * scale * pMult;
-  const mobDef = 80 * scale * pMult;
+  const mobHp = safeMul(2800 * hpRamp * hpGap, safeMul(scale, pMult, SAFE_STAT_CAP), SAFE_STAT_CAP);
+  const mobAtk = safeMul(92 * hpRamp, safeMul(scale, pMult, SAFE_STAT_CAP), SAFE_STAT_CAP);
+  const mobDef = safeMul(80, safeMul(scale, pMult, SAFE_STAT_CAP), SAFE_STAT_CAP);
 
-  // 估算玩家综合秒伤（普攻 + 连击 + 神通 + 灵兽）
-  const kPlayer = Math.min(1e300, 120 * levelScale(Math.max(1, save.playerLevel)) * getArmorKMult(f));
-  const effMobDef = Math.max(0, mobDef * (1 - Math.min(0.92, stats.penetration)));
-  const pMit = kPlayer / (kPlayer + effMobDef);
-  const avgCrit = 1 + stats.critChance * (stats.critMult - 1);
-  const comboBoost = 1 + stats.comboChance * 0.75 + stats.extraSlashChance * 0.6;
-  const estDps = Math.max(
-    1,
-    stats.atk * stats.atkSpeed * avgCrit * comboBoost * pMit * (1 + (stats.skillPowerMult - 1) * 0.45 + 0.35)
-  );
-
-  // 估算 3 只同层小怪的秒伤（含玩家护甲、减伤、闪避）
-  const kEnemy = Math.min(1e300, 120 * levelScale(f) * getArmorKMult(f) * 0.55);
-  const effPlayerDef = Math.max(0, stats.def * 0.92);
-  const eMit = kEnemy / (kEnemy + effPlayerDef);
-  const singleMobHit = Math.max(1, mobAtk * eMit * (1 - stats.dmgReduce));
+  const estDps = estimatePlayerDpsForFloor(save, stats, f, mobDef, mobHp, false);
+  const eMit = calcArmorMitigation(stats.def, getPlayerDefReferenceK(f), 0.08, true);
+  const singleMobHit = Math.max(1, safeMul(mobAtk, eMit * (1 - stats.dmgReduce), SAFE_STAT_CAP));
   const incomingDps = (singleMobHit / 2.05) * 3 * (1 - stats.dodgeChance);
 
-  const waveHp = mobHp * 3.1;
-  const clearTime = waveHp / estDps;
-  const offenseRatio = 10 / Math.max(0.1, clearTime); // 10 秒内清完一波为 1.0
+  const waveHp = safeMul(mobHp, 3.1, SAFE_STAT_CAP);
+  const clearTime = waveHp / Math.max(1, estDps);
+  const offenseRatio = 10 / Math.max(0.1, clearTime);
 
-  const sustainPerSec = estDps * stats.lifesteal + stats.maxHp * 0.025;
+  const shieldBonus = stats.overhealShieldRatio > 0 || stats.mainRoot === 'fire' || stats.setShieldOnHitPct > 0 ? 1.25 : 1;
+  const sustainPerSec = estDps * stats.lifesteal + stats.maxHp * 0.025 * shieldBonus;
   const netLossPerSec = Math.max(0, incomingDps - sustainPerSec);
   const defenseRatio =
     netLossPerSec <= 0
       ? 3.0
-      : (stats.maxHp * 0.72) / Math.max(1, netLossPerSec * Math.min(clearTime, 12));
+      : (stats.maxHp * 0.72 * shieldBonus) / Math.max(1, netLossPerSec * Math.min(clearTime, 12));
 
   return Math.min(offenseRatio, defenseRatio);
 }
@@ -669,9 +664,72 @@ function handleWaveCleared(
   stats: ComputedStats,
   cb: TickCallbacks
 ): void {
+  bumpWaveGeneration(runtime);
   if (runtime.activeChallenge) {
     const ch = runtime.activeChallenge;
     if (ch.mode === 'tower') {
+      // 整波（镇妖至尊 + 2护法）全部肃清后统一结算通关、保底高品法宝与天机双宝
+      const cfg = getTowerStageConfig(ch.stage);
+      const dropFloor = Math.max(save.floor, Math.min(save.playerLevel, cfg.recommendedFloor));
+      const item = generateEquipment(save, dropFloor, stats.dropLuck + 0.45, {
+        minRarity: cfg.minDropRarity,
+        isBossOrForge: true,
+      });
+      const res = addItemToBagOrSalvage(save, item);
+      cb.onVisual({
+        type: 'loot_drop',
+        targetSlot: 0,
+        rarity: item.rarity,
+        label: item.name,
+      });
+      cb.onItemDrop(item, res.salvaged, res.stones);
+
+      // 天机星域【天机双宝】：镇妖塔清场同样有概率触发双宝
+      if (stats.bossDoubleLootChance > 0 && Math.random() < stats.bossDoubleLootChance) {
+        const extraItem = generateEquipment(save, dropFloor, stats.dropLuck + 0.45, {
+          minRarity: cfg.minDropRarity,
+          isBossOrForge: true,
+        });
+        const extraRes = addItemToBagOrSalvage(save, extraItem);
+        const bonusHerbs = Math.max(6, Math.round(getFieldMobHerb(cfg.powerScaleFloor) * 8));
+        save.herbs = safeAdd(save.herbs, bonusHerbs, SAFE_RESOURCE_CAP);
+        cb.onVisual({
+          type: 'loot_drop',
+          targetSlot: 0,
+          rarity: extraItem.rarity,
+          label: `天机双宝·${extraItem.name}`,
+        });
+        cb.onItemDrop(extraItem, extraRes.salvaged, extraRes.stones);
+        cb.onLog(
+          `镇妖触发【天机双宝】！额外获得 ${RARITIES[extraItem.rarity].name}【${extraItem.name}】 +${formatNum(bonusHerbs)}灵草`,
+          'loot'
+        );
+      }
+
+      const isFirstClear = ch.stage > (save.towerCleared ?? 0);
+      if (isFirstClear) {
+        save.towerCleared = ch.stage;
+        for (const pid of PASSIVE_SKILL_ORDER) {
+          const def = SKILLS[pid];
+          if (def.unlockTowerStage && def.unlockTowerStage <= save.towerCleared && (save.skills[pid] ?? 0) === 0) {
+            save.skills[pid] = 1;
+          }
+        }
+        const isEndlessTower = ch.stage > TOWER_STAGES.length;
+        cb.onVisual({
+          type: 'breakthrough',
+          label: isEndlessTower ? `无尽镇妖第${ch.stage}重` : `镇妖第${ch.stage}重首通`,
+        });
+        cb.onStatsDirty?.();
+        const unlockTip = cfg.unlockRewardText ? ` · 解锁【${cfg.unlockRewardText}】` : '';
+        cb.onLog(
+          `首通【${cfg.title} · ${cfg.name}】！获保底${RARITIES[cfg.minDropRarity].name}法宝${unlockTip}`,
+          'realm'
+        );
+      } else if (!ch.autoRepeat) {
+        cb.onLog(`通关【${cfg.title} · ${cfg.name}】！获保底${RARITIES[cfg.minDropRarity].name}法宝`, 'boss');
+      }
+
       if (ch.autoNext) {
         ch.stage += 1;
         ch.wave = 1;
@@ -686,7 +744,6 @@ function handleWaveCleared(
         return;
       }
       if (ch.autoRepeat) {
-        const cfg = getTowerStageConfig(ch.stage);
         ch.repeatCount = (ch.repeatCount ?? 0) + 1;
         ch.wave = 1;
         ch.respawnTimer = 2.0;
@@ -714,7 +771,7 @@ function handleWaveCleared(
       }
       const isFirst = ch.stage > (save.herbCleared ?? 0);
       const herbGain = isFirst ? cfg.herbReward : cfg.repeatHerbReward;
-      save.herbs += herbGain;
+      save.herbs = safeAdd(save.herbs, herbGain, SAFE_RESOURCE_CAP);
       if (isFirst) {
         save.herbCleared = ch.stage;
         cb.onVisual({
@@ -776,8 +833,8 @@ function handleWaveCleared(
       const bonusStones = isEndless ? Math.min(1e280, Math.round(endlessBase * stats.stoneGainMult)) : 0;
       const bonusQi = isEndless ? Math.min(1e280, Math.round(endlessBase * stats.qiGainMult)) : 0;
       if (isEndless) {
-        save.stones += bonusStones;
-        save.qi += bonusQi;
+        save.stones = safeAdd(save.stones, bonusStones, SAFE_RESOURCE_CAP);
+        save.qi = safeAdd(save.qi, bonusQi, SAFE_RESOURCE_CAP);
       }
       const bonusTip = isEndless
         ? ` · +${formatNum(bonusStones)}灵石 +${formatNum(bonusQi)}修为`
@@ -861,8 +918,8 @@ function handleWaveCleared(
           )
         : 0;
       if (isEndless) {
-        save.stones += bonusStones;
-        save.herbs += bonusHerbs;
+        save.stones = safeAdd(save.stones, bonusStones, SAFE_RESOURCE_CAP);
+        save.herbs = safeAdd(save.herbs, bonusHerbs, SAFE_RESOURCE_CAP);
       }
       const bonusTip = isEndless
         ? ` · +${formatNum(bonusStones)}灵石 +${formatNum(bonusHerbs)}灵草`
@@ -1014,14 +1071,7 @@ function triggerWaterWoodSpring(
   if (stats.mainRoot !== 'water') return;
   const { primaryVal: healPct } = ELEMENT_SYNERGY_MAP.water.getParams(stats.rootSynergyLv);
   const heal = Math.max(1, Math.round(stats.maxHp * healPct));
-  const overflow = Math.max(0, runtime.playerHp + heal - stats.maxHp);
-  runtime.playerHp = Math.min(stats.maxHp, runtime.playerHp + heal);
-  if (overflow > 0 && stats.overhealShieldRatio > 0) {
-    runtime.playerShield = Math.min(
-      Math.round(stats.maxHp * 1.5),
-      runtime.playerShield + Math.round(overflow * stats.overhealShieldRatio)
-    );
-  }
+  applyPlayerHeal(runtime, stats, heal);
   runtime.waterSpringBuff = true;
   cb.onVisual({ type: 'player_recover', label: `水生木 +${formatNum(heal)}`, color: '#63e3a6' });
 }
@@ -1059,7 +1109,7 @@ function triggerEarthMetalCounter(
     `土生金·反斩 ${formatNum(hit.damage)}`,
     '#f2d06b',
     cb,
-    { allowProcs: false }
+    { allowProcs: false, procScale: 0.35 }
   );
 }
 
@@ -1099,16 +1149,11 @@ function executeActivePetsAttack(
     const chosen = aliveNow.slice(0, petMeta.aoeTargets);
     if (pid === 'turtle') {
       const heal = Math.round(stats.maxHp * 0.05 * dmgScale);
-      const overflow = Math.max(0, runtime.playerHp + heal - stats.maxHp);
-      runtime.playerHp = Math.min(stats.maxHp, runtime.playerHp + heal);
-      if (overflow > 0 && stats.overhealShieldRatio > 0) {
-        runtime.playerShield = Math.min(
-          Math.round(stats.maxHp * 1.5),
-          runtime.playerShield + Math.round(overflow * stats.overhealShieldRatio)
-        );
-      }
+      applyPlayerHeal(runtime, stats, heal);
     }
+    const startGen = runtime.waveGeneration ?? 0;
     chosen.forEach((t, idx) => {
+      if ((runtime.waveGeneration ?? 0) !== startGen || t.hp <= 0) return;
       const vuln = t.debuffVulnTimer > 0 ? 0.3 : 0;
       const petRaw =
         stats.atk * petMeta.attackMult(softActionScale(petLv)) * stats.petPowerMult * dmgScale * springBoost;
@@ -1133,6 +1178,7 @@ function executeActivePetsAttack(
       hitEnemy(t, save, runtime, stats, petHit.damage, petHit.isCrit, 'pet_attack', label, petMeta.color, cb, {
         allowProcs: dmgScale >= 1,
         isPetHit: true,
+        procScale: 0.35,
       });
     });
   }
@@ -1159,10 +1205,12 @@ function hitEnemy(
   label: string | undefined,
   color: string | undefined,
   cb: TickCallbacks,
-  options?: { allowProcs?: boolean; isSwordHit?: boolean; isPetHit?: boolean }
+  options?: { allowProcs?: boolean; isSwordHit?: boolean; isPetHit?: boolean; procScale?: number }
 ): void {
   if (target.hp <= 0) return;
-  let finalDamage = damage;
+  const startGen = runtime.waveGeneration ?? 0;
+  const procScale = options?.procScale ?? 1;
+  let finalDamage = safeNum(damage, 1, SAFE_STAT_CAP);
   let displayLabel = label;
   let displayColor = color;
 
@@ -1173,24 +1221,24 @@ function hitEnemy(
       shieldAmp += ELEMENT_SYNERGY_MAP.fire.getParams(stats.rootSynergyLv).secondaryVal;
     }
     if (shieldAmp > 0) {
-      finalDamage = Math.round(finalDamage * (1 + shieldAmp));
+      finalDamage = Math.round(safeMul(finalDamage, 1 + shieldAmp, SAFE_STAT_CAP));
     }
   }
   // 剑道星域【首领特攻】：对妖王/历练首领专属增伤
   if (target.isBoss && stats.bossDmgBonus > 0) {
-    finalDamage = Math.round(finalDamage * (1 + stats.bossDmgBonus));
+    finalDamage = Math.round(safeMul(finalDamage, 1 + stats.bossDmgBonus, SAFE_STAT_CAP));
   }
   // 剑道星域【剑意叠层】：每层增伤，普攻/连击/剑影叠满 10 层触发「剑意爆发」
   if (stats.swordIntentPerStack > 0) {
     let stacks = runtime.swordIntentStacks ?? 0;
     if (stacks > 0) {
-      finalDamage = Math.round(finalDamage * (1 + stacks * stats.swordIntentPerStack));
+      finalDamage = Math.round(safeMul(finalDamage, 1 + stacks * stats.swordIntentPerStack, SAFE_STAT_CAP));
     }
     if (options?.isSwordHit) {
       stacks += 1;
       if (stacks >= 10) {
         runtime.swordIntentStacks = 0;
-        finalDamage = Math.round(finalDamage * 1.9);
+        finalDamage = Math.round(safeMul(finalDamage, 1.9, SAFE_STAT_CAP));
         displayLabel = `剑意爆发 ${formatNum(finalDamage)}`;
         displayColor = '#58f7d2';
       } else {
@@ -1199,30 +1247,35 @@ function hitEnemy(
     }
   }
 
-  // 斩神百分比真伤（套装 4 件与星图基石联动，对抗无限高层血牛永不过时）
+  // 斩神百分比真伤（按主攻击/子段触发系数 procScale 缩放，避免高频子段无限白嫖满额上限）
   if (stats.pctHpDmg > 0) {
     const bossFactor = target.isBoss ? 0.28 : 0.75;
-    const pctCap = Math.round(stats.atk * (target.isBoss ? 2.5 : 3.5));
-    const pctBonus = Math.min(pctCap, Math.round(target.maxHp * stats.pctHpDmg * bossFactor));
+    const pctCap = Math.round(safeMul(stats.atk, (target.isBoss ? 2.5 : 3.5) * procScale, SAFE_STAT_CAP));
+    const pctBonus = Math.min(
+      pctCap,
+      Math.round(safeMul(target.maxHp, stats.pctHpDmg * bossFactor * procScale, SAFE_STAT_CAP))
+    );
     if (pctBonus > 0) {
-      finalDamage += pctBonus;
+      finalDamage = safeAdd(finalDamage, pctBonus, SAFE_STAT_CAP);
     }
   }
 
   target.hp = Math.max(0, target.hp - finalDamage);
-  runtime.dpsWindowDamage += finalDamage;
+  runtime.dpsWindowDamage = safeAdd(runtime.dpsWindowDamage, finalDamage, SAFE_STAT_CAP);
 
-  // 剑道星域【妖王斩杀】：妖王血量跌破斩杀线时触发额外斩杀真伤
+  // 剑道星域【妖王斩杀】：每只妖王血量首次跌破斩杀线时触发一次强力斩杀爆发（防高频子段连爆）
   if (
     target.isBoss &&
+    !target.executedOnce &&
     target.hp > 0 &&
     stats.bossExecutePct > 0 &&
     target.hp / Math.max(1, target.maxHp) <= stats.bossExecutePct
   ) {
-    const execDmg = Math.min(Math.round(stats.atk * 8), target.hp);
+    target.executedOnce = true;
+    const execDmg = Math.min(Math.round(safeMul(stats.atk, 14, SAFE_STAT_CAP)), target.hp);
     if (execDmg > 0) {
       target.hp = Math.max(0, target.hp - execDmg);
-      runtime.dpsWindowDamage += execDmg;
+      runtime.dpsWindowDamage = safeAdd(runtime.dpsWindowDamage, execDmg, SAFE_STAT_CAP);
       cb.onVisual({
         type: 'damage_pop',
         targetSlot: target.slotIndex,
@@ -1235,16 +1288,8 @@ function hitEnemy(
   }
 
   if (stats.lifesteal > 0) {
-    const heal = Math.max(1, Math.round(finalDamage * stats.lifesteal));
-    const overflow = Math.max(0, runtime.playerHp + heal - stats.maxHp);
-    runtime.playerHp = Math.min(stats.maxHp, runtime.playerHp + heal);
-    // 炼体星域【血盾同源】：溢出吸血自动转化为常驻护盾
-    if (overflow > 0 && stats.overhealShieldRatio > 0) {
-      runtime.playerShield = Math.min(
-        Math.round(stats.maxHp * 1.5),
-        runtime.playerShield + Math.round(overflow * stats.overhealShieldRatio)
-      );
-    }
+    const heal = Math.max(1, Math.round(safeMul(finalDamage, stats.lifesteal, SAFE_STAT_CAP)));
+    applyPlayerHeal(runtime, stats, heal);
   }
 
   cb.onVisual({
@@ -1256,10 +1301,6 @@ function hitEnemy(
     color: displayColor,
   });
 
-  if (target.hp <= 0) {
-    handleSingleEnemyKill(target, save, runtime, stats, cb);
-  }
-
   // 五行相生·火生土【熔岩铸甲】：打出会心凝聚熔岩护盾（内置 0.6s 冷却）
   if (
     isCrit &&
@@ -1269,18 +1310,35 @@ function hitEnemy(
   ) {
     const { primaryVal: shieldPct } = ELEMENT_SYNERGY_MAP.fire.getParams(stats.rootSynergyLv);
     const addShield = Math.max(1, Math.round(stats.maxHp * shieldPct));
-    runtime.playerShield = Math.min(Math.round(stats.maxHp * 1.5), runtime.playerShield + addShield);
+    applyPlayerShield(runtime, stats, addShield);
     runtime.fireShieldCd = 0.6;
     cb.onVisual({ type: 'player_recover', label: `火生土 +${formatNum(addShield)}盾`, color: '#f5b85d' });
   }
 
-  // 五行相生·木生火【燃木焚天】：人物命中带「灼魂印」目标立即引爆范围火伤
+  // 五行相生·木生火无宠兜底：尚未出战任何灵兽时，人物剑击有 25% 概率自行挂「灼魂印」
+  const hadWoodMark = (target.woodMarkTimer ?? 0) > 0;
   if (
-    options?.allowProcs !== false &&
-    !options?.isPetHit &&
+    !hadWoodMark &&
+    target.hp > 0 &&
+    options?.isSwordHit &&
     stats.mainRoot === 'wood' &&
-    (target.woodMarkTimer ?? 0) > 0
+    (save.activePets?.length ?? 0) === 0 &&
+    Math.random() < 0.25
   ) {
+    target.woodMarkTimer = 6.0;
+  }
+
+  if (target.hp <= 0) {
+    handleSingleEnemyKill(target, save, runtime, stats, cb);
+  }
+
+  // 波次或试炼已切换：立即中止本帧剩余追击，杜绝跨波次穿伤！
+  if ((runtime.waveGeneration ?? 0) !== startGen) {
+    return;
+  }
+
+  // 五行相生·木生火【燃木焚天】：人物命中带「灼魂印」目标立即引爆范围火伤
+  if (options?.allowProcs !== false && !options?.isPetHit && stats.mainRoot === 'wood' && hadWoodMark) {
     target.woodMarkTimer = 0;
     const { primaryVal: burstMult, secondaryVal: maxTargets } = ELEMENT_SYNERGY_MAP.wood.getParams(stats.rootSynergyLv);
     const fireTargets = getAliveEnemies(runtime.enemies).slice(0, maxTargets);
@@ -1288,6 +1346,7 @@ function hitEnemy(
       const playerArmorK = getArmorKMult(getActiveCombatFloor(save, runtime));
       cb.onVisual({ type: 'skill_flame', targetSlots: fireTargets.map((e) => e.slotIndex) });
       fireTargets.forEach((e, idx) => {
+        if ((runtime.waveGeneration ?? 0) !== startGen || e.hp <= 0) return;
         const fHit = calculateDamage(
           stats.atk * burstMult,
           e.def,
@@ -1309,13 +1368,17 @@ function hitEnemy(
           idx === 0 ? `木生火·引爆 ${formatNum(fHit.damage)}` : formatNum(fHit.damage),
           '#ff8a5c',
           cb,
-          { allowProcs: false }
+          { allowProcs: false, procScale: 0.35 }
         );
       });
     }
   }
 
-  // 雷法星域【会心引雷】：会心概率引落连锁天雷轰击最多 2 名存活敌人（非递归防死循环）
+  if ((runtime.waveGeneration ?? 0) !== startGen) {
+    return;
+  }
+
+  // 雷法星域【会心引雷】：会心概率引落连锁天雷轰击最多 2 名存活敌人（非递归且防跨波穿伤）
   if (
     isCrit &&
     options?.allowProcs !== false &&
@@ -1327,6 +1390,7 @@ function hitEnemy(
       const playerArmorK = getArmorKMult(getActiveCombatFloor(save, runtime));
       cb.onVisual({ type: 'skill_thunder', targetSlots: arcTargets.map((e) => e.slotIndex) });
       arcTargets.forEach((e, idx) => {
+        if ((runtime.waveGeneration ?? 0) !== startGen || e.hp <= 0) return;
         const arcHit = calculateDamage(
           stats.atk * (0.95 + (stats.skillPowerMult - 1) * 0.6),
           e.def,
@@ -1348,7 +1412,7 @@ function hitEnemy(
           idx === 0 ? `引雷 ${formatNum(arcHit.damage)}` : formatNum(arcHit.damage),
           '#c598ff',
           cb,
-          { allowProcs: false }
+          { allowProcs: false, procScale: 0.35 }
         );
       });
     }
@@ -1362,8 +1426,19 @@ export function tryCastSkill(
   stats: ComputedStats,
   cb: TickCallbacks
 ): boolean {
+  const startGen = runtime.waveGeneration ?? 0;
   const casted = executeSkillCastCore(skillId, save, runtime, stats, cb);
   if (!casted) return false;
+
+  // 五行相生·水生木【灵泉润生】：释放主动神通触发回血与灵兽增伤
+  if (stats.mainRoot === 'water') {
+    triggerWaterWoodSpring(runtime, stats, cb);
+  }
+
+  // 若主神通已清场切波，不再对新波次追加残影或协战穿伤
+  if ((runtime.waveGeneration ?? 0) !== startGen) {
+    return true;
+  }
 
   // 雷法星域【神通重鸣】：释放任意神通概率追加一道 65% 威力神通残影轰击全场最多 3 敌
   if (stats.skillEchoChance > 0 && Math.random() < stats.skillEchoChance) {
@@ -1373,6 +1448,7 @@ export function tryCastSkill(
       const echoScale = (1.35 + softActionScale(save.skills[skillId] ?? 1) * 0.14) * stats.skillPowerMult * 0.65;
       cb.onVisual({ type: 'skill_star', targetSlots: echoTargets.map((e) => e.slotIndex) });
       echoTargets.forEach((enemy, idx) => {
+        if ((runtime.waveGeneration ?? 0) !== startGen || enemy.hp <= 0) return;
         const hit = calculateDamage(
           stats.atk * echoScale,
           enemy.def,
@@ -1394,15 +1470,14 @@ export function tryCastSkill(
           idx === 0 ? `重鸣 ${formatNum(hit.damage)}` : formatNum(hit.damage),
           '#d9a6ff',
           cb,
-          { allowProcs: false }
+          { allowProcs: false, procScale: 0.35 }
         );
       });
     }
   }
 
-  // 五行相生·水生木【灵泉润生】：释放主动神通触发回血与灵兽增伤
-  if (stats.mainRoot === 'water') {
-    triggerWaterWoodSpring(runtime, stats, cb);
+  if ((runtime.waveGeneration ?? 0) !== startGen) {
+    return true;
   }
 
   // 御兽星域【人兽合击】：释放主动神通概率触发出战灵兽协同追加扑击
@@ -1503,8 +1578,8 @@ function executeSkillCastCore(
   if (skillId === 'lotus_guard') {
     const healAmt = Math.round(stats.maxHp * (0.15 + level * 0.014));
     const shieldAmt = Math.round(stats.maxHp * (0.18 + level * 0.016));
-    runtime.playerHp = Math.min(stats.maxHp, runtime.playerHp + healAmt);
-    runtime.playerShield = Math.min(stats.maxHp * 0.75, runtime.playerShield + shieldAmt);
+    applyPlayerHeal(runtime, stats, healAmt);
+    applyPlayerShield(runtime, stats, shieldAmt);
     cb.onVisual({ type: 'skill_lotus', value: healAmt, label: `回血+${formatNum(healAmt)}` });
     return true;
   }
@@ -1586,7 +1661,7 @@ function executeSkillCastCore(
       playerArmorK
     );
     const vampHeal = Math.max(1, Math.round(hit.damage * 0.45));
-    runtime.playerHp = Math.min(stats.maxHp, runtime.playerHp + vampHeal);
+    applyPlayerHeal(runtime, stats, vampHeal);
     cb.onVisual({
       type: 'skill_blood',
       targetSlot: target.slotIndex,
@@ -1718,7 +1793,7 @@ function executeSkillCastCore(
       );
     });
     if (totalDmg > 0) {
-      runtime.playerHp = Math.min(stats.maxHp, runtime.playerHp + Math.round(totalDmg * 0.2));
+      applyPlayerHeal(runtime, stats, Math.round(totalDmg * 0.2));
     }
     return true;
   }
@@ -1726,8 +1801,8 @@ function executeSkillCastCore(
   if (skillId === 'dao_aegis') {
     const healAmt = Math.round(stats.maxHp * 0.25);
     const shieldAmt = Math.round(stats.maxHp * 0.32);
-    runtime.playerHp = Math.min(stats.maxHp, runtime.playerHp + healAmt);
-    runtime.playerShield = Math.min(stats.maxHp * 0.85, runtime.playerShield + shieldAmt);
+    applyPlayerHeal(runtime, stats, healAmt);
+    applyPlayerShield(runtime, stats, shieldAmt);
     const slots = alive.map((e) => e.slotIndex);
     cb.onVisual({ type: 'skill_lotus', value: healAmt, label: `护道+${formatNum(healAmt)}` });
     cb.onVisual({ type: 'skill_myriad', targetSlots: slots });
@@ -2046,7 +2121,7 @@ export function stepCombat(
         `连击 ${formatNum(comboHit.damage)}`,
         undefined,
         cb,
-        { isSwordHit: true }
+        { isSwordHit: true, procScale: 0.35 }
       );
       triggerMetalWaterFlow(save, runtime, stats, cb);
     }
@@ -2076,7 +2151,7 @@ export function stepCombat(
         `剑影 ${formatNum(extraHit.damage)}`,
         '#68f0cf',
         cb,
-        { isSwordHit: true }
+        { isSwordHit: true, procScale: 0.35 }
       );
       triggerMetalWaterFlow(save, runtime, stats, cb);
     }
@@ -2098,8 +2173,8 @@ export function stepCombat(
     }
   }
 
-  // 1vN 多怪轮番进攻
-  const enemyArmorKMult = getArmorKMult(combatFloor) * 0.55;
+  // 1vN 多怪轮番进攻（玩家护体采用同量纲比值缓和模型，永不在高层归零）
+  const playerDefKRef = getPlayerDefReferenceK(combatFloor);
   for (const enemy of getAliveEnemies(runtime.enemies)) {
     enemy.atkTimer -= dt;
     if (enemy.atkTimer <= 0) {
@@ -2120,7 +2195,9 @@ export function stepCombat(
         1.5,
         0,
         enemy.isBoss ? 0.18 : 0.08,
-        enemyArmorKMult
+        1,
+        true,
+        playerDefKRef
       );
       let remaining = Math.max(1, Math.round(hit.damage * (1 - stats.dmgReduce)));
       // 玄武镇岳 4 件：将本次受击部分伤害转化为护盾（先由既有护盾与气血承伤，转化护盾留作后续抵挡）
@@ -2138,10 +2215,7 @@ export function stepCombat(
         runtime.playerHp = Math.max(0, runtime.playerHp - remaining);
       }
       if (shieldGainAfterHit > 0 && runtime.playerHp > 0) {
-        runtime.playerShield = Math.min(
-          Math.round(stats.maxHp * 1.5),
-          runtime.playerShield + shieldGainAfterHit
-        );
+        applyPlayerShield(runtime, stats, shieldGainAfterHit);
       }
       cb.onVisual({
         type: 'enemy_hit',
@@ -2217,6 +2291,41 @@ export function stepCombat(
 const MIN_OFFLINE_POPUP_SEC = 30;
 let offlineReportSeq = 1;
 
+/** 确定性离线期望小怪模型（按当前秘境怪池均值 + 8% 异变期望计算，彻底消除单次随机变异导致的 2.63× 收益波动） */
+function getExpectedMobStats(floor: number): { maxHp: number; def: number; rewardMult: number } {
+  const f = Math.max(1, floor);
+  const theme = getSecretRealmTheme(f);
+  const hpRamp = getEarlyHpRamp(f);
+  const hpGap = getEnemyHpGapMult(f);
+  const scale = levelScale(f);
+  const powerMult = enemyPowerMult(f);
+  const mobs = theme.mobs;
+  let avgHpMult = 1;
+  let avgRewardMult = 1;
+  if (mobs.length > 0) {
+    let sumHp = 0;
+    let sumRew = 0;
+    for (const m of mobs) {
+      sumHp += MONSTER_RARITIES[m.rarity].hpMult;
+      sumRew += MONSTER_RARITIES[m.rarity].rewardMult;
+    }
+    avgHpMult = sumHp / mobs.length;
+    avgRewardMult = sumRew / mobs.length;
+  }
+  const mutantHpExpect = (1 - MUTANT_SPAWN_CHANCE) * 1.0 + MUTANT_SPAWN_CHANCE * 1.85;
+  const mutantDefExpect = (1 - MUTANT_SPAWN_CHANCE) * 1.0 + MUTANT_SPAWN_CHANCE * 1.15;
+  const mutantRewExpect = (1 - MUTANT_SPAWN_CHANCE) * 1.0 + MUTANT_SPAWN_CHANCE * 2.6;
+  const maxHp = Math.min(
+    SAFE_STAT_CAP,
+    Math.round(safeMul(2800 * hpRamp * hpGap * avgHpMult * mutantHpExpect, safeMul(scale, powerMult, SAFE_STAT_CAP), SAFE_STAT_CAP))
+  );
+  const def = Math.min(
+    SAFE_STAT_CAP,
+    Math.round(safeMul(80 * mutantDefExpect, safeMul(scale, powerMult, SAFE_STAT_CAP), SAFE_STAT_CAP))
+  );
+  return { maxHp, def, rewardMult: avgRewardMult * mutantRewExpect };
+}
+
 export function computeAndApplyOfflineProgress(
   save: SaveData,
   explicitElapsedSec?: number
@@ -2234,21 +2343,17 @@ export function computeAndApplyOfflineProgress(
   const elapsedSec = Math.min(rawElapsedSec, maxOfflineSec);
   const levelBefore = save.playerLevel;
   const floor = Math.max(1, save.floor);
-  const sampleMob = createSingleEnemy(floor, false, 0, false);
+  const expectedMob = getExpectedMobStats(floor);
 
-  const avgCrit = 1 + stats.critChance * (stats.critMult - 1);
-  const comboBoost = 1 + stats.comboChance * 0.75 + stats.extraSlashChance * 0.6;
-  const k = Math.min(1e300, 120 * levelScale(Math.max(1, save.playerLevel)) * getArmorKMult(floor));
-  const mitigation = k / (k + sampleMob.def * (1 - Math.min(0.92, stats.penetration)));
-  const skillFactor = 1 + (stats.skillPowerMult - 1) * 0.45 + 0.35;
-  const estDps = Math.max(4, stats.atk * stats.atkSpeed * avgCrit * comboBoost * mitigation * skillFactor);
-  const secPerKill = Math.max(1.8, sampleMob.maxHp / estDps + 0.6);
+  // 复用统一实战期望秒伤（含灵兽、斩神真伤、星图机制与五行协同）
+  const estDps = estimatePlayerDpsForFloor(save, stats, floor, expectedMob.def, expectedMob.maxHp, false);
+  const secPerKill = Math.max(1.8, expectedMob.maxHp / Math.max(1, estDps) + 0.6);
   const kills = Math.max(1, Math.floor((elapsedSec / secPerKill) * 0.82 * stats.offlineMult));
 
   const econScale = floorEconScale(floor);
-  const qiPerKill = Math.max(3, 4.5 * econScale);
-  const stonePerKill = Math.max(2, 3.8 * econScale);
-  const herbPerKill = getFieldMobHerb(floor) * 0.28 * (1 + stats.dropLuck * 0.12);
+  const qiPerKill = Math.max(3, safeMul(4.5 * expectedMob.rewardMult, econScale, SAFE_RESOURCE_CAP));
+  const stonePerKill = Math.max(2, safeMul(3.8 * expectedMob.rewardMult, econScale, SAFE_RESOURCE_CAP));
+  const herbPerKill = safeMul(getFieldMobHerb(floor), 0.28 * (1 + stats.dropLuck * 0.12), SAFE_RESOURCE_CAP);
 
   // 分段模拟离线修为递增衰减：避免 24h 离线套用单一初始衰减系数造成过度膨胀或过度惩罚
   let simLv = save.playerLevel;
@@ -2258,9 +2363,9 @@ export function computeAndApplyOfflineProgress(
   const killsPerChunk = kills / chunks;
   for (let c = 0; c < chunks; c += 1) {
     const decay = getFloorQiDecay(simLv, floor);
-    const chunkQi = killsPerChunk * qiPerKill * stats.qiGainMult * decay;
-    qiGained += chunkQi;
-    simQi += chunkQi;
+    const chunkQi = safeMul(killsPerChunk, safeMul(qiPerKill, stats.qiGainMult * decay, SAFE_RESOURCE_CAP), SAFE_RESOURCE_CAP);
+    qiGained = safeAdd(qiGained, chunkQi, SAFE_RESOURCE_CAP);
+    simQi = safeAdd(simQi, chunkQi, SAFE_RESOURCE_CAP);
     let guard = 0;
     while (guard < 40 && !isAtTribulationCap(simLv, save.tribulationStage)) {
       const req = getQiRequired(simLv, save.tribulationStage);
@@ -2270,13 +2375,16 @@ export function computeAndApplyOfflineProgress(
       guard += 1;
     }
   }
-  qiGained = Math.min(1e280, Math.max(1, Math.round(qiGained)));
-  const stonesGained = Math.min(1e280, Math.max(1, Math.round(kills * stonePerKill * stats.stoneGainMult)));
-  const herbsGained = Math.min(1e260, Math.max(0, Math.round(kills * herbPerKill)));
+  qiGained = Math.min(SAFE_RESOURCE_CAP, Math.max(1, Math.round(qiGained)));
+  const stonesGained = Math.min(
+    SAFE_RESOURCE_CAP,
+    Math.max(1, Math.round(safeMul(kills, safeMul(stonePerKill, stats.stoneGainMult, SAFE_RESOURCE_CAP), SAFE_RESOURCE_CAP)))
+  );
+  const herbsGained = Math.min(SAFE_RESOURCE_CAP, Math.max(0, Math.round(safeMul(kills, herbPerKill, SAFE_RESOURCE_CAP))));
 
-  save.qi += qiGained;
-  save.stones += stonesGained;
-  save.herbs += herbsGained;
+  save.qi = safeAdd(save.qi, qiGained, SAFE_RESOURCE_CAP);
+  save.stones = safeAdd(save.stones, stonesGained, SAFE_RESOURCE_CAP);
+  save.herbs = safeAdd(save.herbs, herbsGained, SAFE_RESOURCE_CAP);
   save.totalKills += kills;
 
   // 离线击杀同样均摊计入当前秘境的妖兽图鉴进度
@@ -2289,7 +2397,7 @@ export function computeAndApplyOfflineProgress(
   }
 
   const totalDrops = Math.min(120, Math.max(2, Math.floor(kills * 0.18)));
-  const itemsKept: EquipmentItem[] = [];
+  const droppedIds = new Set<string>();
   let itemsSalvaged = 0;
   let salvageStones = 0;
 
@@ -2300,13 +2408,18 @@ export function computeAndApplyOfflineProgress(
     const res = addItemToBagOrSalvage(save, item);
     if (res.salvaged) {
       itemsSalvaged += 1;
-      salvageStones += res.stones;
+      salvageStones = safeAdd(salvageStones, res.stones, SAFE_RESOURCE_CAP);
     } else {
-      itemsKept.push(item);
+      droppedIds.add(item.id);
+      if (res.evictedStones && res.evictedStones > 0) {
+        itemsSalvaged += 1;
+        salvageStones = safeAdd(salvageStones, res.evictedStones, SAFE_RESOURCE_CAP);
+      }
     }
   }
 
-  // 入囊法宝按稀有度降序、战力降序排列，方便弹窗展示最亮眼收获
+  // 只统计最终真正留在行囊里的离线掉落装备，绝不虚报超出 bagCapacity 的留包数量
+  const itemsKept = save.bag.filter((it) => droppedIds.has(it.id));
   itemsKept.sort((a, b) => (b.rarity !== a.rarity ? b.rarity - a.rarity : b.power - a.power));
 
   save.lastSavedAt = now;

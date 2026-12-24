@@ -3501,6 +3501,35 @@ button:disabled {
   color: #57606a;
 }
 
+.act-btn.wish-btn {
+  padding-inline: 8px;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.act-btn.wish-btn.on {
+  background: rgba(242, 193, 90, 0.12);
+}
+
+.chaos-infusion-box {
+  padding: 7px 8px;
+  border-radius: 8px;
+  border: 1px solid rgba(242, 193, 90, 0.34);
+  background: rgba(242, 193, 90, 0.08);
+}
+
+.chaos-infusion-actions {
+  display: flex;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.chaos-infusion-actions .talent-mini-btn {
+  flex: 1;
+  padding: 4px 6px;
+  font-size: 11px;
+}
+
 /* ===== 响应式（兼容手机触屏） ===== */
 @media (max-width: 960px) {
   .game-shell {

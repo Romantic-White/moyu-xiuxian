@@ -8,6 +8,7 @@ import {
   SLOT_ORDER,
   SLOTS,
 } from './data';
+import { SAFE_RESOURCE_CAP, safeMul } from './mathSafe';
 import { evaluateItemScore } from './stats';
 import type { EquipSlot, EquipmentItem, GearSetId, RarityId, SaveData, StatKey, StatModifier } from './types';
 
@@ -198,7 +199,12 @@ export function generateEquipment(
   save: SaveData,
   floor: number,
   luckBonus: number,
-  options?: { slot?: EquipSlot; minRarity?: RarityId; isBossOrForge?: boolean }
+  options?: {
+    slot?: EquipSlot;
+    minRarity?: RarityId;
+    isBossOrForge?: boolean;
+    wishSetId?: GearSetId | null;
+  }
 ): EquipmentItem {
   const slot = options?.slot ?? pick(SLOT_ORDER);
   const isBossOrForge = options?.isBossOrForge ?? false;
@@ -229,9 +235,14 @@ export function generateEquipment(
   }
 
   let setId: GearSetId | undefined;
-  const setChance = rarity >= 4 ? 1.0 : rarity === 3 ? 0.72 : rarity === 2 ? 0.45 : 0;
+  const setChance = rarity >= 4 ? 1.0 : rarity === 3 ? 0.78 : rarity === 2 ? 0.52 : 0;
   if (Math.random() < setChance) {
-    setId = pick(GEAR_SET_ORDER);
+    const wish = options?.wishSetId;
+    if (wish && GEAR_SETS[wish] && Math.random() < 0.4) {
+      setId = wish;
+    } else {
+      setId = pick(GEAR_SET_ORDER);
+    }
   }
 
   const rarityPrefix =
@@ -272,8 +283,8 @@ export function generateEquipment(
 export function getSalvageValue(item: EquipmentItem): number {
   const rMeta = RARITIES[item.rarity];
   return Math.min(
-    1e270,
-    Math.max(4, Math.round(1.6 * floorEconScale(item.itemLevel) * Math.pow(rMeta.salvageMult, 0.55)))
+    SAFE_RESOURCE_CAP,
+    Math.max(4, Math.round(safeMul(1.6 * Math.pow(rMeta.salvageMult, 0.55), floorEconScale(item.itemLevel), SAFE_RESOURCE_CAP)))
   );
 }
 

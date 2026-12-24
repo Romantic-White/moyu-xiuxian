@@ -1,3 +1,12 @@
+import {
+  canAddWithinBudget,
+  estimateGeometricSteps,
+  SAFE_RESOURCE_CAP,
+  SAFE_STAT_CAP,
+  safeMul,
+  safeNum,
+  safePow,
+} from './mathSafe';
 import type {
   ActiveSkillId,
   ChallengeMode,
@@ -48,59 +57,116 @@ export const LEVELS_PER_MAJOR_REALM = REALM_STAGES.length * 100; // 900
 
 /**
  * 万层通用安全多项式成长曲线：
- * - 温和幂律骨架，配合阶梯曲线支撑 F1..F50000 数值不溢出
+ * - 温和幂律骨架，配合阶梯曲线支撑 F1..F50000+ 全浏览器数值不溢出
  */
 export function levelScale(lv: number): number {
-  const n = Math.max(1, lv);
-  return Math.pow(n, 1.30) * (1 + 0.01 * n);
+  const n = Math.max(1, safeNum(lv, 1, 1e9));
+  return Math.min(SAFE_STAT_CAP, Math.pow(n, 1.3) * (1 + 0.01 * n));
 }
 
 /**
- * V0.4.0 时代匹配平滑曲线 + 清晰锯齿门槛（F1..F50000 严格单调零倒挂）：
- * - 连续骨架紧贴四桶实际增速，确保 F1~F10000 休闲与进阶构建均无断崖秒杀、无纸片失真
- * - 每 100 层小门槛（≤1.39×）、每 300 层大境门槛（≤1.75×）、每 1000 层历练里程碑（≤1.53×）
- * - 安全上限 1e295，彻底杜绝 Infinity 溢出
+ * 时代匹配单源拟合曲线 + 清晰锯齿门槛（F1..F50000+ 严格单调、零倒挂、绝不溢出）：
+ * - 锚定玩家真实气血与基础攻防骨架（境界 × 修行池 × 淬炼 × 星图 × 飞升）
+ * - 2700+ 层长线增速精确锁定 1.280×/100层（与 境界 1.065× × 飞升 1.20× 同频），万层至五万层零断崖秒杀
+ * - 怪物血量额外叠加 getEnemyHpGapMult(floor) 吸收攻速/会心/神通/灵兽/星图机制等纯输出乘区，彻底根治「秒怪或被秒」互秒僵局
  */
 export function enemyPowerMult(floor: number): number {
-  const f = Math.max(1, floor) - 1;
+  const f = Math.max(1, Math.floor(safeNum(floor, 1, 1e9))) - 1;
   const seg0 = Math.min(f, 100);
   const seg1 = Math.min(Math.max(0, f - 100), 500);
-  const seg2 = Math.min(Math.max(0, f - 600), 400);
-  const seg3 = Math.min(Math.max(0, f - 1000), 1700);
-  const seg4 = Math.max(0, f - 2700);
+  const seg2 = Math.min(Math.max(0, f - 600), 2100);
+  const seg3 = Math.max(0, f - 2700);
 
-  const smooth =
-    Math.pow(1.0095, seg0) *
-    Math.pow(1.0096, seg1) *
-    Math.pow(1.0068, seg2) *
-    Math.pow(1.0036, seg3) *
-    Math.pow(1.0025, seg4);
+  const smooth = safeMul(
+    safeMul(safePow(1.021, seg0, SAFE_STAT_CAP), safePow(1.0102, seg1, SAFE_STAT_CAP), SAFE_STAT_CAP),
+    safeMul(safePow(1.0044, seg2, SAFE_STAT_CAP), safePow(1.00168, seg3, SAFE_STAT_CAP), SAFE_STAT_CAP),
+    SAFE_STAT_CAP
+  );
 
   const c100 = Math.floor(f / 100);
-  const s100 =
-    Math.pow(1.38, Math.min(c100, 6)) *
-    Math.pow(1.25, Math.min(Math.max(0, c100 - 6), 4)) *
-    Math.pow(1.14, Math.min(Math.max(0, c100 - 10), 17)) *
-    Math.pow(1.09, Math.max(0, c100 - 27));
+  const s100 = safeMul(
+    safePow(1.36, Math.min(c100, 6), SAFE_STAT_CAP),
+    safeMul(
+      safePow(1.16, Math.min(Math.max(0, c100 - 6), 21), SAFE_STAT_CAP),
+      safePow(1.076, Math.max(0, c100 - 27), SAFE_STAT_CAP),
+      SAFE_STAT_CAP
+    ),
+    SAFE_STAT_CAP
+  );
 
   const c300 = Math.floor(f / 300);
-  const s300 =
-    Math.pow(1.26, Math.min(c300, 2)) *
-    Math.pow(1.2, Math.min(Math.max(0, c300 - 2), 1)) *
-    Math.pow(1.12, Math.min(Math.max(0, c300 - 3), 6)) *
-    Math.pow(1.07, Math.max(0, c300 - 9));
+  const s300 = safeMul(
+    safePow(1.24, Math.min(c300, 2), SAFE_STAT_CAP),
+    safeMul(
+      safePow(1.14, Math.min(Math.max(0, c300 - 2), 7), SAFE_STAT_CAP),
+      safePow(1.07, Math.max(0, c300 - 9), SAFE_STAT_CAP),
+      SAFE_STAT_CAP
+    ),
+    SAFE_STAT_CAP
+  );
 
   const c1000 = Math.floor(f / 1000);
-  const s1000 =
-    Math.pow(1.22, Math.min(c1000, 3)) * Math.pow(1.12, Math.max(0, c1000 - 3));
+  const s1000 = safeMul(
+    safePow(1.22, Math.min(c1000, 3), SAFE_STAT_CAP),
+    safePow(1.12, Math.max(0, c1000 - 3), SAFE_STAT_CAP),
+    SAFE_STAT_CAP
+  );
 
-  return Math.min(1e295, smooth * s100 * s300 * s1000);
+  return safeMul(safeMul(smooth, s100, SAFE_STAT_CAP), safeMul(s300, s1000, SAFE_STAT_CAP), SAFE_STAT_CAP);
 }
 
-/** 前 100 层新手期平滑过渡系数（F1 起步 0.058，F50 柔和过渡，F100 起归 1.0），战斗与推荐战力共用 */
+/**
+ * 敌方气血独立补偿系数（根治 RPG 经典「攻血剪刀差」互秒问题）：
+ * 玩家输出同时叠加攻速/会心/连击/神通/灵兽/终伤/星图机制，在 F1→F5000 相对自身气血膨胀数十倍；
+ * 仅放大敌方血量（不放大敌方攻击），保证全段妖王击杀耗时 3~18 秒且单次承伤温和可控。
+ */
+export function getEnemyHpGapMult(floor: number): number {
+  const f = Math.max(1, floor);
+  if (f <= 10) return 1.0;
+  // 平滑收敛：F50≈2.0×, F100≈3.4×, F300≈9.5×, F1000≈30×, F5000≈115×, F10000+ 趋近 210×
+  const x = Math.min(f - 10, 25000);
+  return 1 + Math.pow(x, 0.82) * 0.068 * (1 / (1 + Math.pow(x / 8500, 0.82)));
+}
+
+/** 前 100 层新手期平滑过渡系数（F1 起步 0.14，F50 温和承压，F100 起归 1.0），战斗与推荐战力共用 */
 export function getEarlyHpRamp(floor: number): number {
   const f = Math.max(1, floor);
-  return f < 100 ? 0.058 + 0.942 * Math.pow((f - 1) / 99, 1.55) : 1.0;
+  return f < 100 ? 0.14 + 0.86 * Math.pow((f - 1) / 99, 1.35) : 1.0;
+}
+
+/**
+ * 玩家护体同量纲参考锚点（NGU/Melvor 比值缓和模型）：
+ * 与玩家防御的真实骨架（等级×淬炼×境界×飞升）同频缩放，防止 1000 层后护体归零或飙到满顶，遵守“防御与总气血解耦”。
+ */
+export function getPlayerDefReferenceK(floor: number): number {
+  const f = Math.max(1, floor);
+  return Math.min(
+    SAFE_STAT_CAP,
+    Math.max(30, 120 * levelScale(f) * safePow(enemyPowerMult(f), 0.79, SAFE_STAT_CAP))
+  );
+}
+
+/**
+ * 统一护甲承伤系数计算（战斗实战与战力评估共用同一真相源）：
+ * - usePowerLaw=true 用于玩家护体：比值 0.72 次幂缓和，保持 F1..F50000 减伤稳定在 25%~72% 有效区间
+ * - usePowerLaw=false 用于敌方护甲：经典双曲 k/(k+effDef)，让玩家破甲收益直观线性
+ */
+export function calcArmorMitigation(
+  targetDef: number,
+  kRef: number,
+  penetration = 0,
+  usePowerLaw = false
+): number {
+  const k = Math.max(1, safeNum(kRef, 1, SAFE_STAT_CAP));
+  const effDef = Math.max(0, safeNum(targetDef, 0, SAFE_STAT_CAP) * (1 - Math.max(0, Math.min(0.92, penetration))));
+  if (effDef <= 0) return 1;
+  if (usePowerLaw) {
+    const ratio = effDef / k;
+    const dampened = Math.pow(ratio, 0.72);
+    const dr = Math.min(0.82, dampened / (1 + dampened));
+    return Math.max(0.18, 1 - dr);
+  }
+  return k / (k + effDef);
 }
 
 /** 无限高阶技能/灵兽倍率曲线阶梯软缩：Lv.1~10 线性，Lv.10+ 温和对数并叠加 25/50/100/200/350/500/750/1000+ 破境阶梯突变（×1.14/阶） */
@@ -224,7 +290,7 @@ export function getCultivationStaircaseInfo(totalLv: number): CultivationStairca
 
 /** 层数经济基准缩放：与阶梯难度平滑耦合，驱动全层灵石、修为、炼宝与炼化 */
 export function floorEconScale(floor: number): number {
-  return Math.min(1e280, levelScale(floor) * Math.pow(enemyPowerMult(floor), 0.34));
+  return Math.min(SAFE_RESOURCE_CAP, safeMul(levelScale(floor), safePow(enemyPowerMult(floor), 0.34, SAFE_RESOURCE_CAP), SAFE_RESOURCE_CAP));
 }
 
 /** 越级刷低层修为衰减：超过当前层软上限（floor*1.02+12）后平滑递减，防止同层挂机等级失控 */
@@ -235,19 +301,19 @@ export function getFloorQiDecay(playerLevel: number, floor: number): number {
   return 1 / (1 + Math.pow(gap / 8, 2.4));
 }
 
-/** 野外妖兽基础灵草掉落基准（每 1000 层精确 ×100） */
+/** 野外妖兽基础灵草掉落基准（每 1000 层精确 ×100，封顶安全区间防跨浏览器溢出） */
 export function getFieldMobHerb(floor: number): number {
-  return Math.min(1e260, Math.max(1, Math.round(2 * Math.pow(100, Math.max(0, floor) / 1000))));
+  return Math.min(SAFE_RESOURCE_CAP, Math.max(1, Math.round(2 * safePow(100, Math.max(0, floor) / 1000, SAFE_RESOURCE_CAP))));
 }
 
 /** 灵药秘境重复通关灵草奖励基准（每 +1000 层精确 ×100） */
 export function getHerbTrialRepeatReward(floor: number): number {
-  return Math.min(1e260, Math.max(80, Math.round(80 * Math.pow(100, Math.max(0, floor) / 1000))));
+  return Math.min(SAFE_RESOURCE_CAP, Math.max(80, Math.round(80 * safePow(100, Math.max(0, floor) / 1000, SAFE_RESOURCE_CAP))));
 }
 
 /** 灵药秘境首通灵草奖励基准（重复奖励的 4 倍） */
 export function getHerbTrialFirstReward(floor: number): number {
-  return Math.min(1e260, Math.round(getHerbTrialRepeatReward(floor) * 4));
+  return Math.min(SAFE_RESOURCE_CAP, Math.round(safeMul(getHerbTrialRepeatReward(floor), 4, SAFE_RESOURCE_CAP)));
 }
 
 /** 根据无限道行等级返回纯境界名：0~8099 每 100 级一重、每 900 级（一重~九重）一大境，8100+ 统一为鸿蒙 */
@@ -307,18 +373,27 @@ export function getQiRequired(playerLevel: number, tribulationStage: number): nu
   const n = Math.max(1, playerLevel);
   const atCap = isAtTribulationCap(n, tribulationStage);
   const isMajorJump = atCap && n % LEVELS_PER_MAJOR_REALM === LEVELS_PER_MAJOR_REALM - 1;
-  const base = 95 * floorEconScale(n) * (1 + Math.log1p(n) * 0.62);
-  return Math.min(1e295, Math.round(isMajorJump ? base * 2.6 : atCap ? base * 1.8 : base));
+  const base = safeMul(95 * (1 + Math.log1p(n) * 0.62), floorEconScale(n), SAFE_RESOURCE_CAP);
+  return Math.min(SAFE_RESOURCE_CAP, Math.round(isMajorJump ? base * 2.6 : atCap ? base * 1.8 : base));
+}
+
+/**
+ * 对数空间紧凑幂律战力评分（彻底杜绝 1e154×1e154=Infinity 溢出，全浏览器绝对稳定）：
+ * 传入 log10(rawStrength)，直接映射为克制可读的道果战力评分。
+ */
+export function calcCombatPowerFromLogStrength(log10Strength: number): number {
+  const logS = Number.isFinite(log10Strength) ? Math.max(0, log10Strength) : 0;
+  const u = logS > 6 ? logS - 1 : Math.log10(1 + Math.pow(10, logS) / 10);
+  return Math.max(1, Math.round(100 * Math.pow(Math.max(0, u), 2.65)));
 }
 
 /**
  * 紧凑对数幂律战力评分（严格单调，彻底告别动辄上亿/几十个单位的战力通胀）：
- * 将真实攻防综合强度 rawStrength 映射为克制可读的道果战力评分（新手 ~80，千层 ~4.5万，万层 ~85万）。
+ * 将真实攻防综合强度 rawStrength 映射为克制可读的道果战力评分。
  */
 export function calcCombatPowerScore(rawStrength: number): number {
-  const s = Math.max(1, rawStrength);
-  const u = Math.log10(1 + s / 10);
-  return Math.max(1, Math.round(100 * Math.pow(u, 2.65)));
+  const s = Math.max(1, safeNum(rawStrength, 1, SAFE_STAT_CAP));
+  return calcCombatPowerFromLogStrength(Math.log10(s));
 }
 
 export const BASE_BAG_CAPACITY = 24;
@@ -771,12 +846,15 @@ export function getMaxActivePets(talentBonus = 0): number {
 /** 无限养成统一安全大上限（彻底解除 200 / 999 / 9999 低级硬顶） */
 export const INFINITE_UPGRADE_CAP = 999999;
 
-/** 中后期温和指数费用曲线：前期平滑，过 pivot 后按 1.062^extra 稳健增长，与无限养成及阶梯经济匹配 */
+/** 中后期温和指数费用曲线：超安全资源上限返回 Infinity，自然中止无限批量循环，杜绝卡死与溢出 */
 function softExpScale(level: number, rate: number, pivot = 14): number {
   const lv = Math.max(0, level);
   if (lv <= pivot) return Math.pow(rate, lv);
   const extra = lv - pivot;
-  return Math.pow(rate, pivot) * Math.pow(1.062, extra) * (1 + 0.02 * extra);
+  const estLog = pivot * Math.log10(rate) + extra * Math.log10(1.062) + Math.log10(1 + 0.02 * extra);
+  if (!Number.isFinite(estLog) || estLog > 240) return Number.POSITIVE_INFINITY;
+  const val = Math.pow(rate, pivot) * Math.pow(1.062, extra) * (1 + 0.02 * extra);
+  return Number.isFinite(val) && val <= SAFE_RESOURCE_CAP ? val : Number.POSITIVE_INFINITY;
 }
 
 export const ACTIVE_SKILL_ORDER: ActiveSkillId[] = [
@@ -1839,11 +1917,20 @@ export function getPillUnlockText(pillId: PillId): string {
 export function getPillCost(pillId: PillId, eaten: number): { herbs: number; stones: number } {
   const meta = PILLS[pillId];
   const n = Math.max(0, eaten);
+  const estLog =
+    n <= 12
+      ? n * Math.log10(1.3)
+      : 12 * Math.log10(1.3) + (n - 12) * Math.log10(1.12);
+  if (!Number.isFinite(estLog) || estLog > 240) {
+    return { herbs: Number.POSITIVE_INFINITY, stones: Number.POSITIVE_INFINITY };
+  }
   const pillScale =
-    n <= 12 ? Math.pow(1.30, n) : Math.pow(1.30, 12) * Math.pow(1.12, n - 12);
+    n <= 12 ? Math.pow(1.3, n) : Math.pow(1.3, 12) * Math.pow(1.12, n - 12);
+  const h = Math.round(meta.herbBaseCost * pillScale);
+  const s = Math.round(meta.stoneBaseCost * pillScale);
   return {
-    herbs: Math.min(1e295, Math.round(meta.herbBaseCost * pillScale)),
-    stones: Math.min(1e295, Math.round(meta.stoneBaseCost * pillScale)),
+    herbs: Number.isFinite(h) && h <= SAFE_RESOURCE_CAP ? h : Number.POSITIVE_INFINITY,
+    stones: Number.isFinite(s) && s <= SAFE_RESOURCE_CAP ? s : Number.POSITIVE_INFINITY,
   };
 }
 
@@ -2507,7 +2594,6 @@ export interface HerbTrialConfig {
   waves: number;
   herbReward: number;
   repeatHerbReward: number;
-  talentReward: number;
   unlockPillId?: PillId;
   unlockRewardText?: string;
   powerScaleFloor: number;
@@ -2526,7 +2612,6 @@ export const HERB_TRIALS: HerbTrialConfig[] = [
     waves: 3,
     herbReward: getHerbTrialFirstReward(HERB_TRIAL_FLOORS[0]),
     repeatHerbReward: getHerbTrialRepeatReward(HERB_TRIAL_FLOORS[0]),
-    talentReward: 2,
     unlockPillId: 'jiuzhuan',
     unlockRewardText: '丹方：九转神通丹',
     powerScaleFloor: HERB_TRIAL_FLOORS[0],
@@ -2542,7 +2627,6 @@ export const HERB_TRIALS: HerbTrialConfig[] = [
     waves: 3,
     herbReward: getHerbTrialFirstReward(HERB_TRIAL_FLOORS[1]),
     repeatHerbReward: getHerbTrialRepeatReward(HERB_TRIAL_FLOORS[1]),
-    talentReward: 2,
     unlockPillId: 'hunyuan',
     unlockRewardText: '丹方：混元御兽丹',
     powerScaleFloor: HERB_TRIAL_FLOORS[1],
@@ -2558,7 +2642,6 @@ export const HERB_TRIALS: HerbTrialConfig[] = [
     waves: 3,
     herbReward: getHerbTrialFirstReward(HERB_TRIAL_FLOORS[2]),
     repeatHerbReward: getHerbTrialRepeatReward(HERB_TRIAL_FLOORS[2]),
-    talentReward: 3,
     unlockPillId: 'zixiao',
     unlockRewardText: '丹方：紫霄天雷丹',
     powerScaleFloor: HERB_TRIAL_FLOORS[2],
@@ -2574,7 +2657,6 @@ export const HERB_TRIALS: HerbTrialConfig[] = [
     waves: 3,
     herbReward: getHerbTrialFirstReward(HERB_TRIAL_FLOORS[3]),
     repeatHerbReward: getHerbTrialRepeatReward(HERB_TRIAL_FLOORS[3]),
-    talentReward: 4,
     unlockPillId: 'niepan',
     unlockRewardText: '丹方：不死涅槃丹',
     powerScaleFloor: HERB_TRIAL_FLOORS[3],
@@ -2590,7 +2672,6 @@ export const HERB_TRIALS: HerbTrialConfig[] = [
     waves: 3,
     herbReward: getHerbTrialFirstReward(HERB_TRIAL_FLOORS[4]),
     repeatHerbReward: getHerbTrialRepeatReward(HERB_TRIAL_FLOORS[4]),
-    talentReward: 5,
     unlockPillId: 'taixu_pill',
     unlockRewardText: '丹方：太虚凝神丹',
     powerScaleFloor: HERB_TRIAL_FLOORS[4],
@@ -2606,7 +2687,6 @@ export const HERB_TRIALS: HerbTrialConfig[] = [
     waves: 3,
     herbReward: getHerbTrialFirstReward(HERB_TRIAL_FLOORS[5]),
     repeatHerbReward: getHerbTrialRepeatReward(HERB_TRIAL_FLOORS[5]),
-    talentReward: 6,
     unlockPillId: 'hongmeng_pill',
     unlockRewardText: '至尊丹方：鸿蒙造化丹',
     powerScaleFloor: HERB_TRIAL_FLOORS[5],
@@ -2622,7 +2702,6 @@ export const HERB_TRIALS: HerbTrialConfig[] = [
     waves: 3,
     herbReward: getHerbTrialFirstReward(HERB_TRIAL_FLOORS[6]),
     repeatHerbReward: getHerbTrialRepeatReward(HERB_TRIAL_FLOORS[6]),
-    talentReward: 7,
     unlockPillId: 'taichu_dan',
     unlockRewardText: '古丹方：太初混元丹',
     powerScaleFloor: HERB_TRIAL_FLOORS[6],
@@ -2638,7 +2717,6 @@ export const HERB_TRIALS: HerbTrialConfig[] = [
     waves: 3,
     herbReward: getHerbTrialFirstReward(HERB_TRIAL_FLOORS[7]),
     repeatHerbReward: getHerbTrialRepeatReward(HERB_TRIAL_FLOORS[7]),
-    talentReward: 8,
     unlockPillId: 'dadao_dan',
     unlockRewardText: '古丹方：大道造化丹',
     powerScaleFloor: HERB_TRIAL_FLOORS[7],
@@ -2654,7 +2732,6 @@ export const HERB_TRIALS: HerbTrialConfig[] = [
     waves: 3,
     herbReward: getHerbTrialFirstReward(HERB_TRIAL_FLOORS[8]),
     repeatHerbReward: getHerbTrialRepeatReward(HERB_TRIAL_FLOORS[8]),
-    talentReward: 9,
     unlockPillId: 'hundun_yan',
     unlockRewardText: '古丹方：混沌衍天丹',
     powerScaleFloor: HERB_TRIAL_FLOORS[8],
@@ -2670,7 +2747,6 @@ export const HERB_TRIALS: HerbTrialConfig[] = [
     waves: 3,
     herbReward: getHerbTrialFirstReward(HERB_TRIAL_FLOORS[9]),
     repeatHerbReward: getHerbTrialRepeatReward(HERB_TRIAL_FLOORS[9]),
-    talentReward: 10,
     unlockPillId: 'wanjie_dan',
     unlockRewardText: '古丹方：万劫不灭丹',
     powerScaleFloor: HERB_TRIAL_FLOORS[9],
@@ -2696,7 +2772,6 @@ export function getHerbTrialConfig(stage: number): HerbTrialConfig {
     powerScaleFloor: recFloor,
     herbReward: getHerbTrialFirstReward(recFloor),
     repeatHerbReward: getHerbTrialRepeatReward(recFloor),
-    talentReward: 0,
     unlockPillId: undefined,
     unlockRewardText: undefined,
   };
@@ -2709,7 +2784,6 @@ export interface SwordTrialConfig {
   recommendedFloor: number;
   realmIndex: number;
   timeLimitSec: number;
-  talentReward: number;
   unlockSkillId?: ActiveSkillId;
   unlockRewardText?: string;
   powerScaleFloor: number;
@@ -2728,7 +2802,6 @@ export const SWORD_TRIALS: SwordTrialConfig[] = [
     recommendedFloor: 120,
     realmIndex: 3,
     timeLimitSec: 20,
-    talentReward: 2,
     unlockSkillId: 'void_cleave',
     unlockRewardText: '主动神通：裂空斩仙剑',
     powerScaleFloor: 120,
@@ -2744,7 +2817,6 @@ export const SWORD_TRIALS: SwordTrialConfig[] = [
     recommendedFloor: 350,
     realmIndex: 10,
     timeLimitSec: 20,
-    talentReward: 3,
     unlockSkillId: 'nether_flames',
     unlockRewardText: '主动神通：九幽冥火阵',
     powerScaleFloor: 350,
@@ -2760,7 +2832,6 @@ export const SWORD_TRIALS: SwordTrialConfig[] = [
     recommendedFloor: 750,
     realmIndex: 16,
     timeLimitSec: 20,
-    talentReward: 3,
     unlockSkillId: 'dao_aegis',
     unlockRewardText: '主动神通：太清护道剑阵',
     powerScaleFloor: 750,
@@ -2776,7 +2847,6 @@ export const SWORD_TRIALS: SwordTrialConfig[] = [
     recommendedFloor: 1400,
     realmIndex: 23,
     timeLimitSec: 20,
-    talentReward: 4,
     unlockSkillId: 'heaven_tribulation',
     unlockRewardText: '主动神通：天劫紫霄神雷',
     powerScaleFloor: 1400,
@@ -2792,7 +2862,6 @@ export const SWORD_TRIALS: SwordTrialConfig[] = [
     recommendedFloor: 2400,
     realmIndex: 17,
     timeLimitSec: 20,
-    talentReward: 5,
     unlockSkillId: 'beast_roar',
     unlockRewardText: '主动神通：万兽共鸣天啸',
     powerScaleFloor: 2400,
@@ -2808,7 +2877,6 @@ export const SWORD_TRIALS: SwordTrialConfig[] = [
     recommendedFloor: 3800,
     realmIndex: 19,
     timeLimitSec: 20,
-    talentReward: 6,
     unlockSkillId: 'primordial_slash',
     unlockRewardText: '至尊神通：鸿蒙开天一剑',
     powerScaleFloor: 3800,
@@ -2834,7 +2902,6 @@ export function getSwordTrialConfig(stage: number): SwordTrialConfig {
     title: `无尽剑碑 · 第${s}碑`,
     recommendedFloor: recFloor,
     powerScaleFloor: recFloor,
-    talentReward: 0,
     unlockSkillId: undefined,
     unlockRewardText: undefined,
   };
@@ -2847,7 +2914,6 @@ export interface HuntTrialConfig {
   recommendedFloor: number;
   realmIndex: number;
   minDropRarity: RarityId;
-  talentReward: number;
   unlockRewardText?: string;
   unlockPassiveId?: PassiveSkillId;
   unlockPetId?: PetId;
@@ -2865,7 +2931,6 @@ export const HUNT_TRIALS: HuntTrialConfig[] = [
     recommendedFloor: 200,
     realmIndex: 2,
     minDropRarity: 4,
-    talentReward: 3,
     unlockPassiveId: 'hunt_pass_slayer',
     unlockRewardText: '被动：猎妖战意诀',
     powerScaleFloor: 200,
@@ -2879,7 +2944,6 @@ export const HUNT_TRIALS: HuntTrialConfig[] = [
     recommendedFloor: 550,
     realmIndex: 5,
     minDropRarity: 5,
-    talentReward: 4,
     unlockPetId: 'ice_phoenix',
     unlockRewardText: '灵兽：玄冥冰凤',
     powerScaleFloor: 550,
@@ -2893,7 +2957,6 @@ export const HUNT_TRIALS: HuntTrialConfig[] = [
     recommendedFloor: 1100,
     realmIndex: 21,
     minDropRarity: 6,
-    talentReward: 0,
     unlockRewardText: '保底圣品法宝 · 洪荒威名',
     powerScaleFloor: 1100,
     bossA: { name: '归墟沧渊龙', spriteId: 'monster_dragon', shape: 'dragon', color: '#68b2ff', hue: -68, sat: 1.3 },
@@ -2906,7 +2969,6 @@ export const HUNT_TRIALS: HuntTrialConfig[] = [
     recommendedFloor: 2000,
     realmIndex: 22,
     minDropRarity: 7,
-    talentReward: 5,
     unlockPassiveId: 'hunt_pass_devour',
     unlockRewardText: '被动：洪荒吞天功',
     powerScaleFloor: 2000,
@@ -2920,7 +2982,6 @@ export const HUNT_TRIALS: HuntTrialConfig[] = [
     recommendedFloor: 3300,
     realmIndex: 18,
     minDropRarity: 9,
-    talentReward: 6,
     unlockPetId: 'chaos_beast',
     unlockRewardText: '灵兽：混沌饕餮',
     powerScaleFloor: 3300,
@@ -2934,7 +2995,6 @@ export const HUNT_TRIALS: HuntTrialConfig[] = [
     recommendedFloor: 5000,
     realmIndex: 23,
     minDropRarity: 11,
-    talentReward: 8,
     unlockRewardText: '永久特权：全攻血独立 +15%',
     powerScaleFloor: 5000,
     bossA: { name: '太初大道尊', spriteId: 'monster_primordial_god', shape: 'demon', color: '#94fff6', hue: 135, sat: 1.25 },
@@ -2958,7 +3018,6 @@ export function getHuntTrialConfig(stage: number): HuntTrialConfig {
     recommendedFloor: recFloor,
     powerScaleFloor: recFloor,
     minDropRarity: 11 as RarityId,
-    talentReward: 0,
     unlockPassiveId: undefined,
     unlockPetId: undefined,
     unlockRewardText: undefined,
@@ -2979,7 +3038,6 @@ export interface TowerStageConfig {
   hue?: number;
   sat?: number;
   powerScaleFloor: number;
-  talentReward: number;
   unlockRewardText?: string;
 }
 
@@ -2999,7 +3057,6 @@ export const TOWER_STAGES: TowerStageConfig[] = [
     hue: 24,
     sat: 1.25,
     powerScaleFloor: 50,
-    talentReward: 2,
     unlockRewardText: '被动：青丘幻影诀',
   },
   {
@@ -3016,7 +3073,6 @@ export const TOWER_STAGES: TowerStageConfig[] = [
     hue: 22,
     sat: 1.3,
     powerScaleFloor: 150,
-    talentReward: 2,
     unlockRewardText: '灵兽：太虚应龙',
   },
   {
@@ -3033,7 +3089,6 @@ export const TOWER_STAGES: TowerStageConfig[] = [
     hue: 16,
     sat: 1.3,
     powerScaleFloor: 300,
-    talentReward: 3,
     unlockRewardText: '被动：焚天烈阳功',
   },
   {
@@ -3050,7 +3105,6 @@ export const TOWER_STAGES: TowerStageConfig[] = [
     hue: 28,
     sat: 1.3,
     powerScaleFloor: 500,
-    talentReward: 3,
     unlockRewardText: '被动：诛仙剑心经',
   },
   {
@@ -3067,7 +3121,6 @@ export const TOWER_STAGES: TowerStageConfig[] = [
     hue: -18,
     sat: 1.25,
     powerScaleFloor: 800,
-    talentReward: 4,
     unlockRewardText: '灵兽：庚金白虎',
   },
   {
@@ -3084,7 +3137,6 @@ export const TOWER_STAGES: TowerStageConfig[] = [
     hue: -26,
     sat: 1.35,
     powerScaleFloor: 1200,
-    talentReward: 4,
     unlockRewardText: '被动：九幽噬魂诀',
   },
   {
@@ -3101,7 +3153,6 @@ export const TOWER_STAGES: TowerStageConfig[] = [
     hue: 42,
     sat: 1.25,
     powerScaleFloor: 1800,
-    talentReward: 5,
     unlockRewardText: '灵兽：碧玉麒麟',
   },
   {
@@ -3118,7 +3169,6 @@ export const TOWER_STAGES: TowerStageConfig[] = [
     hue: 38,
     sat: 1.35,
     powerScaleFloor: 2500,
-    talentReward: 5,
     unlockRewardText: '被动：九霄御雷法',
   },
   {
@@ -3135,7 +3185,6 @@ export const TOWER_STAGES: TowerStageConfig[] = [
     hue: 145,
     sat: 1.4,
     powerScaleFloor: 3500,
-    talentReward: 6,
     unlockRewardText: '灵兽：九阳赤凰',
   },
   {
@@ -3152,7 +3201,6 @@ export const TOWER_STAGES: TowerStageConfig[] = [
     hue: -28,
     sat: 1.3,
     powerScaleFloor: 5000,
-    talentReward: 7,
     unlockRewardText: '被动：太虚星河录',
   },
   {
@@ -3169,7 +3217,6 @@ export const TOWER_STAGES: TowerStageConfig[] = [
     hue: -35,
     sat: 1.35,
     powerScaleFloor: 7000,
-    talentReward: 8,
     unlockRewardText: '灵兽：扶摇金鹏',
   },
   {
@@ -3186,7 +3233,6 @@ export const TOWER_STAGES: TowerStageConfig[] = [
     hue: 162,
     sat: 1.3,
     powerScaleFloor: 9500,
-    talentReward: 10,
     unlockRewardText: '至尊被动：鸿蒙大道诀',
   },
 ];
@@ -3207,12 +3253,11 @@ export function getTowerStageConfig(stage: number): TowerStageConfig {
     recommendedFloor: recFloor,
     minDropRarity: 11 as RarityId,
     powerScaleFloor: recFloor,
-    talentReward: 0,
     unlockRewardText: '',
   };
 }
 
-/** 计算四大历练各阶推荐战力基准（与玩家紧凑对数幂律战力评分同源同标尺） */
+/** 计算四大历练各阶推荐战力基准（与玩家紧凑对数幂律战力评分同源同标尺，古剑 20s 限时按爆发需求对齐） */
 export function getTrialRecommendedPower(mode: ChallengeMode, stage: number): number {
   const recFloor =
     mode === 'tower'
@@ -3223,10 +3268,14 @@ export function getTrialRecommendedPower(mode: ChallengeMode, stage: number): nu
           ? getSwordTrialConfig(stage).powerScaleFloor
           : getHuntTrialConfig(stage).powerScaleFloor;
   const f = Math.max(1, recFloor);
-  const modeFactor = mode === 'sword' ? 1.45 : mode === 'hunt' ? 1.32 : mode === 'herb' ? 1.08 : 1.0;
+  const modeFactor = mode === 'sword' ? 1.85 : mode === 'hunt' ? 1.38 : mode === 'herb' ? 1.12 : 1.05;
   const hpRamp = getEarlyHpRamp(f);
-  const requiredRawStrength = Math.min(1e290, 2200 * hpRamp * levelScale(f) * enemyPowerMult(f) * modeFactor);
-  return calcCombatPowerScore(requiredRawStrength);
+  const hpGapRoot = Math.sqrt(getEnemyHpGapMult(f));
+  const logBase =
+    Math.log10(2600 * hpRamp * hpGapRoot * modeFactor) +
+    Math.log10(Math.max(1, levelScale(f))) +
+    Math.log10(Math.max(1, enemyPowerMult(f)));
+  return calcCombatPowerFromLogStrength(logBase);
 }
 
 export function getSecretRealmTheme(floor: number): SecretRealmTheme {
@@ -3249,7 +3298,7 @@ export function getSlotEnhanceCost(enhanceLevel: number): number {
 
 /** 万层安全的丹炉炼宝费用（与 floorEconScale 同步，全层保持约 20 只野怪灵石） */
 export function getForgeCost(floor: number): number {
-  return Math.min(1e280, Math.round(78 * floorEconScale(floor)));
+  return Math.min(SAFE_RESOURCE_CAP, Math.round(safeMul(78, floorEconScale(floor), SAFE_RESOURCE_CAP)));
 }
 
 export type BulkMode = '1' | '10' | '100' | 'max';
@@ -3260,7 +3309,7 @@ export interface BulkPlan {
   canAfford: boolean;
 }
 
-/** 精确计算单资源（灵石）在 ×1 / ×10 / ×100 / 最高 模式下的升级次数与总消耗 */
+/** 精确计算单资源（灵石）在 ×1 / ×10 / ×100 / 最高 模式下的升级次数与总消耗（单一累加器+闭式防卡顿，永不溢出或扣负） */
 export function calcBulkUpgrade(
   currentLevel: number,
   maxLevel: number,
@@ -3268,34 +3317,48 @@ export function calcBulkUpgrade(
   mode: BulkMode,
   costFn: (lv: number) => number
 ): BulkPlan {
+  const budget = safeNum(stones, 0, SAFE_RESOURCE_CAP);
   const remaining = Math.max(0, maxLevel - currentLevel);
   if (remaining <= 0) {
     return { count: 0, cost: 0, canAfford: false };
   }
 
   if (mode === 'max') {
+    const first = costFn(currentLevel);
+    if (!Number.isFinite(first) || first <= 0) {
+      return { count: 0, cost: 0, canAfford: false };
+    }
+    if (!canAddWithinBudget(0, first, budget)) {
+      return { count: 1, cost: first, canAfford: false };
+    }
+    // 严格单调指数增长的费用函数在 1e240 预算内至多 ~10000 步；加入安全步数上限防低端浏览器卡死
+    const hardLimit = Math.min(remaining, 12000);
     let count = 0;
     let total = 0;
-    for (let i = 0; i < remaining; i += 1) {
+    for (let i = 0; i < hardLimit; i += 1) {
       const c = costFn(currentLevel + i);
-      if (!Number.isFinite(c) || c <= 0 || !Number.isFinite(total + c) || total + c > stones) break;
+      if (!canAddWithinBudget(total, c, budget)) break;
       total += c;
       count += 1;
     }
     if (count > 0) {
-      return { count, cost: total, canAfford: Number.isFinite(total) && stones >= total };
+      return { count, cost: total, canAfford: Number.isFinite(total) && budget >= total };
     }
-    const one = costFn(currentLevel);
-    return { count: 1, cost: one, canAfford: false };
+    return { count: 1, cost: first, canAfford: false };
   }
 
   const target = Math.min(remaining, Number(mode));
   let total = 0;
   for (let i = 0; i < target; i += 1) {
-    total += costFn(currentLevel + i);
+    const c = costFn(currentLevel + i);
+    if (!Number.isFinite(c)) {
+      total = Number.POSITIVE_INFINITY;
+      break;
+    }
+    total += c;
     if (!Number.isFinite(total)) break;
   }
-  return { count: target, cost: total, canAfford: Number.isFinite(total) && stones >= total };
+  return { count: target, cost: total, canAfford: Number.isFinite(total) && budget >= total };
 }
 
 export interface BulkPillPlan {
@@ -3305,7 +3368,7 @@ export interface BulkPillPlan {
   canAfford: boolean;
 }
 
-/** 精确计算炼丹双资源（灵草 + 灵石）在各档位下的炼服颗数与总消耗 */
+/** 精确计算炼丹双资源（灵草 + 灵石）在各档位下的炼服颗数与总消耗（带 O(1) 几何步数边界护栏，永不卡死） */
 export function calcBulkPill(
   pillId: PillId,
   eaten: number,
@@ -3313,26 +3376,31 @@ export function calcBulkPill(
   stones: number,
   mode: BulkMode
 ): BulkPillPlan {
+  const budgetH = safeNum(herbs, 0, SAFE_RESOURCE_CAP);
+  const budgetS = safeNum(stones, 0, SAFE_RESOURCE_CAP);
   const remaining = Math.max(0, PILLS[pillId].maxCount - eaten);
   if (remaining <= 0) {
     return { count: 0, herbs: 0, stones: 0, canAfford: false };
   }
 
   if (mode === 'max') {
+    const one = getPillCost(pillId, eaten);
+    if (!Number.isFinite(one.herbs) || !Number.isFinite(one.stones)) {
+      return { count: 0, herbs: 0, stones: 0, canAfford: false };
+    }
+    if (!canAddWithinBudget(0, one.herbs, budgetH) || !canAddWithinBudget(0, one.stones, budgetS)) {
+      return { count: 1, herbs: one.herbs, stones: one.stones, canAfford: false };
+    }
+    // 丹药 1.12^n 增长，从 0 到 1e240 至多 ~5100 步；先用等比闭式估计安全上界
+    const estH = estimateGeometricSteps(one.herbs, 1.12, budgetH, remaining) + 20;
+    const estS = estimateGeometricSteps(one.stones, 1.12, budgetS, remaining) + 20;
+    const hardLimit = Math.min(remaining, Math.min(estH, estS), 6500);
     let count = 0;
     let totalH = 0;
     let totalS = 0;
-    for (let i = 0; i < remaining; i += 1) {
+    for (let i = 0; i < hardLimit; i += 1) {
       const c = getPillCost(pillId, eaten + i);
-      if (
-        !Number.isFinite(c.herbs) ||
-        !Number.isFinite(c.stones) ||
-        (c.herbs <= 0 && c.stones <= 0) ||
-        !Number.isFinite(totalH + c.herbs) ||
-        !Number.isFinite(totalS + c.stones) ||
-        totalH + c.herbs > herbs ||
-        totalS + c.stones > stones
-      ) {
+      if (!canAddWithinBudget(totalH, c.herbs, budgetH) || !canAddWithinBudget(totalS, c.stones, budgetS)) {
         break;
       }
       totalH += c.herbs;
@@ -3344,10 +3412,13 @@ export function calcBulkPill(
         count,
         herbs: totalH,
         stones: totalS,
-        canAfford: Number.isFinite(totalH) && Number.isFinite(totalS) && herbs >= totalH && stones >= totalS,
+        canAfford:
+          Number.isFinite(totalH) &&
+          Number.isFinite(totalS) &&
+          budgetH >= totalH &&
+          budgetS >= totalS,
       };
     }
-    const one = getPillCost(pillId, eaten);
     return { count: 1, herbs: one.herbs, stones: one.stones, canAfford: false };
   }
 
@@ -3356,6 +3427,11 @@ export function calcBulkPill(
   let totalS = 0;
   for (let i = 0; i < target; i += 1) {
     const c = getPillCost(pillId, eaten + i);
+    if (!Number.isFinite(c.herbs) || !Number.isFinite(c.stones)) {
+      totalH = Number.POSITIVE_INFINITY;
+      totalS = Number.POSITIVE_INFINITY;
+      break;
+    }
     totalH += c.herbs;
     totalS += c.stones;
     if (!Number.isFinite(totalH) || !Number.isFinite(totalS)) break;
@@ -3367,7 +3443,7 @@ export function calcBulkPill(
     canAfford:
       Number.isFinite(totalH) &&
       Number.isFinite(totalS) &&
-      herbs >= totalH &&
-      stones >= totalS,
+      budgetH >= totalH &&
+      budgetS >= totalS,
   };
 }

@@ -6,8 +6,10 @@ import {
   findShortestPathToNode,
   getAllocatedNodeCount,
   getAvailableTalentPoints,
+  getChaosInfusionCost,
   getPathTalentCost,
   getSpentTalentPoints,
+  planChaosInfusion,
   SECTOR_META,
   TALENT_TREE,
   type TalentNodeDef,
@@ -149,6 +151,18 @@ export class TalentTreeModal {
     });
     this.statsPanelEl?.addEventListener('mousedown', (ev) => ev.stopPropagation());
     this.statsPanelEl?.addEventListener('wheel', (ev) => ev.stopPropagation());
+    this.statsBodyEl?.addEventListener('click', (ev) => {
+      const btn = (ev.target as HTMLElement).closest<HTMLButtonElement>('[data-chaos-act]');
+      if (!btn || !this.engine) return;
+      const act = btn.dataset.chaosAct;
+      const res = this.engine.infuseChaosPoints(act === 'all' ? 10000 : 1);
+      if (res.levels > 0) {
+        this.invalidateNodeCache();
+        this.lastMetaSig = '';
+        this.syncHeaderMeta();
+        this.requestDraw();
+      }
+    });
     host.querySelector('[data-t-overview]')?.addEventListener('click', () => this.fitOverview());
     host.querySelector('[data-t-center]')?.addEventListener('click', () => {
       this.panX = 0;
@@ -198,7 +212,8 @@ export class TalentTreeModal {
     const avail = getAvailableTalentPoints(this.engine.save);
     const spent = getSpentTalentPoints(this.engine.save);
     const nodeCnt = getAllocatedNodeCount(this.engine.save);
-    const metaSig = `${avail}:${spent}:${nodeCnt}:${this.engine.save.maxFloor}:${this.engine.save.ascensionCount ?? 0}:${this.engine.save.ascensionBestFloor ?? 0}`;
+    const chaosLv = Math.max(0, Math.floor(this.engine.save.chaosInfusion ?? 0));
+    const metaSig = `${avail}:${spent}:${nodeCnt}:${chaosLv}:${this.engine.save.maxFloor}:${this.engine.save.ascensionCount ?? 0}:${this.engine.save.ascensionBestFloor ?? 0}`;
     if (metaSig === this.lastMetaSig) return;
     this.lastMetaSig = metaSig;
     if (this.ptsBadgeEl) {
@@ -291,6 +306,31 @@ export class TalentTreeModal {
         .join('');
 
     const sections: string[] = [];
+    const avail = getAvailableTalentPoints(this.engine.save);
+    const chaosLv = b.chaosInfusionLevel;
+    const nextChaosCost = getChaosInfusionCost(chaosLv);
+    const chaosPlan = planChaosInfusion(avail, chaosLv, 10000);
+    const nodeCnt = getAllocatedNodeCount(this.engine.save);
+    const treeComplete = nodeCnt >= TALENT_TREE.nodes.length - 1;
+    if (chaosLv > 0 || treeComplete || avail >= nextChaosCost) {
+      sections.push(`
+        <div class="tstat-sec chaos-infusion-box">
+          <div class="tstat-sec-title">无尽巅峰 · 混沌道果（洗点全返）</div>
+          <div class="tstat-row">
+            <span class="tstat-k">当前阶数</span>
+            <strong class="tstat-v mono gold">Lv.${chaosLv}（攻血 ×${b.chaosInfusionMult.toFixed(2)}）</strong>
+          </div>
+          <div class="chaos-infusion-actions">
+            <button class="talent-mini-btn ${avail >= nextChaosCost ? 'auto-alloc ready' : ''}" type="button" data-chaos-act="one" ${avail < nextChaosCost ? 'disabled' : ''}>
+              +1阶 · ${nextChaosCost}点
+            </button>
+            <button class="talent-mini-btn ${chaosPlan.levels > 0 ? 'auto-alloc ready' : ''}" type="button" data-chaos-act="all" ${chaosPlan.levels <= 0 ? 'disabled' : ''}>
+              全注入${chaosPlan.levels > 0 ? `(+${chaosPlan.levels})` : ''}
+            </button>
+          </div>
+        </div>
+      `);
+    }
     if (multRows.length > 0) {
       sections.push(
         `<div class="tstat-sec"><div class="tstat-sec-title">核心独立乘区</div><div class="tstat-grid">${renderPairs(multRows, 'gold')}</div></div>`

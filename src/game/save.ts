@@ -2,12 +2,15 @@ import {
   ACTIVE_SKILL_ORDER,
   BASE_BAG_CAPACITY,
   CLASSIC_REALM_LEVEL_CAP,
+  GEAR_SET_ORDER,
   getMaxActivePets,
   getMaxEquippedSkills,
+  INFINITE_UPGRADE_CAP,
   MAX_BAG_CAPACITY,
   PET_ORDER,
 } from './data';
 import { createStarterWeapon } from './loot';
+import { SAFE_RESOURCE_CAP, SAFE_STAT_CAP, safeInt, safeNum } from './mathSafe';
 import {
   computeTalentBonuses,
   findShortestPathToNode,
@@ -145,6 +148,8 @@ export function createInitialSave(): SaveData {
     },
     bestiary: {},
     talentNodes: ['origin'],
+    chaosInfusion: 0,
+    forgeWishSet: null,
     migrationTalentBonus: 0,
     ascensionCount: 0,
     ascensionPoints: 0,
@@ -171,13 +176,31 @@ function sanitizeSave(raw: unknown): SaveData {
   const needsSlotStarMigration = rawVersion < 4;
   const needsV5TalentComp = rawVersion < 5;
 
+  const sanitizeItem = (it: SaveData['bag'][number] | null | undefined) => {
+    if (!it || typeof it !== 'object') return null;
+    const baseVal = safeNum(it.baseMod?.value, 1, SAFE_STAT_CAP);
+    const cleanAffixes = Array.isArray(it.affixes)
+      ? it.affixes.map((a) => ({
+          ...a,
+          value: safeNum(a?.value, 0, SAFE_STAT_CAP),
+        }))
+      : [];
+    return {
+      ...it,
+      rarity: safeInt(it.rarity, 0, 0, 11) as RarityId,
+      itemLevel: safeInt(it.itemLevel, 1, 1, 1e9),
+      baseMod: { ...it.baseMod, value: Math.max(1, baseVal) },
+      affixes: cleanAffixes,
+      power: safeInt(it.power, 1, 1, 1e12),
+      locked: isLegacyV1 ? false : Boolean(it.locked),
+    };
+  };
+
   const rawBag = Array.isArray(obj.bag) ? (obj.bag as SaveData['bag']) : [];
-  const migratedBag = rawBag.slice(0, MAX_BAG_CAPACITY).map((it) => ({
-    ...it,
-    rarity: Math.max(0, Math.min(11, Math.floor(Number(it.rarity) || 0))) as RarityId,
-    itemLevel: Math.max(1, Math.floor(Number(it.itemLevel) || 1)),
-    locked: isLegacyV1 ? false : Boolean(it.locked),
-  }));
+  const migratedBag = rawBag
+    .slice(0, MAX_BAG_CAPACITY)
+    .map((it) => sanitizeItem(it))
+    .filter((it): it is SaveData['bag'][number] => it !== null);
 
   const rawCap = Number(obj.bagCapacity);
   const computedCap =
@@ -189,6 +212,9 @@ function sanitizeSave(raw: unknown): SaveData {
     ...fresh.skills,
     ...((obj.skills as Partial<SaveData['skills']>) ?? {}),
   };
+  for (const k of Object.keys(mergedSkills) as Array<keyof SaveData['skills']>) {
+    mergedSkills[k] = safeInt(mergedSkills[k], 0, 0, INFINITE_UPGRADE_CAP);
+  }
 
   const rawPlayerLv = Number(obj.playerLevel);
   const legacyRealmTier = Math.max(0, Math.floor(Number(obj.realmTier) || 0));
@@ -228,6 +254,9 @@ function sanitizeSave(raw: unknown): SaveData {
     ...fresh.pets,
     ...((obj.pets as Partial<SaveData['pets']>) ?? {}),
   };
+  for (const k of Object.keys(mergedPets) as Array<keyof SaveData['pets']>) {
+    mergedPets[k] = safeInt(mergedPets[k], 0, 0, INFINITE_UPGRADE_CAP);
+  }
 
   // 先识别旧档已有效装配的神通与灵兽列表（用于判断是否已解锁额外槽位）
   const validActiveSet = new Set<string>(ACTIVE_SKILL_ORDER);
@@ -390,6 +419,47 @@ function sanitizeSave(raw: unknown): SaveData {
       ? rawTrialMode
       : 'auto_next';
 
+  const rawChaosInfusion = safeInt(obj.chaosInfusion, 0, 0, 100000);
+  const rawWish = obj.forgeWishSet;
+  const forgeWishSet =
+    typeof rawWish === 'string' && (GEAR_SET_ORDER as readonly string[]).includes(rawWish)
+      ? (rawWish as SaveData['forgeWishSet'])
+      : null;
+
+  const rawEqObj = (obj.equipped as Partial<SaveData['equipped']>) ?? {};
+  const cleanEquipped: SaveData['equipped'] = {
+    weapon: sanitizeItem(rawEqObj.weapon ?? fresh.equipped.weapon),
+    armor: sanitizeItem(rawEqObj.armor),
+    seal: sanitizeItem(rawEqObj.seal),
+    jade: sanitizeItem(rawEqObj.jade),
+    boots: sanitizeItem(rawEqObj.boots),
+    artifact: sanitizeItem(rawEqObj.artifact),
+  };
+
+  const cleanSlotEnhance: SaveData['slotEnhance'] = {
+    ...fresh.slotEnhance,
+    ...((obj.slotEnhance as Partial<SaveData['slotEnhance']>) ?? {}),
+  };
+  for (const k of Object.keys(cleanSlotEnhance) as Array<keyof SaveData['slotEnhance']>) {
+    cleanSlotEnhance[k] = safeInt(cleanSlotEnhance[k], 0, 0, INFINITE_UPGRADE_CAP);
+  }
+
+  const cleanRoots: SaveData['roots'] = {
+    ...fresh.roots,
+    ...((obj.roots as Partial<SaveData['roots']>) ?? {}),
+  };
+  for (const k of Object.keys(cleanRoots) as Array<keyof SaveData['roots']>) {
+    cleanRoots[k] = safeInt(cleanRoots[k], 0, 0, INFINITE_UPGRADE_CAP);
+  }
+
+  const cleanPills: SaveData['pills'] = {
+    ...fresh.pills,
+    ...((obj.pills as Partial<SaveData['pills']>) ?? {}),
+  };
+  for (const k of Object.keys(cleanPills) as Array<keyof SaveData['pills']>) {
+    cleanPills[k] = safeInt(cleanPills[k], 0, 0, INFINITE_UPGRADE_CAP);
+  }
+
   const merged: SaveData = {
     ...fresh,
     ...(obj as Partial<SaveData>),
@@ -401,29 +471,19 @@ function sanitizeSave(raw: unknown): SaveData {
     trialMode,
     autoSalvage,
     autoSalvageRarity: autoSalvage.enabled ? autoSalvage.maxRarity : -1,
-    equipped: {
-      ...fresh.equipped,
-      ...((obj.equipped as Partial<SaveData['equipped']>) ?? {}),
-    },
-    slotEnhance: {
-      ...fresh.slotEnhance,
-      ...((obj.slotEnhance as Partial<SaveData['slotEnhance']>) ?? {}),
-    },
+    equipped: cleanEquipped,
+    slotEnhance: cleanSlotEnhance,
     skills: mergedSkills,
     equippedSkills,
-    roots: {
-      ...fresh.roots,
-      ...((obj.roots as Partial<SaveData['roots']>) ?? {}),
-    },
+    roots: cleanRoots,
     pets: mergedPets,
     activePets,
     activePet: activePets[0] ?? null,
-    pills: {
-      ...fresh.pills,
-      ...((obj.pills as Partial<SaveData['pills']>) ?? {}),
-    },
+    pills: cleanPills,
     bestiary,
     talentNodes,
+    chaosInfusion: rawChaosInfusion,
+    forgeWishSet,
     migrationTalentBonus,
     ascensionCount,
     ascensionPoints,
@@ -438,11 +498,16 @@ function sanitizeSave(raw: unknown): SaveData {
     pityHigh: Math.max(0, Math.floor(Number(obj.pityHigh ?? obj.pityLegend ?? 0) || 0)),
   };
 
-  merged.floor = Math.max(1, Math.floor(Number(merged.floor) || 1));
-  merged.maxFloor = Math.max(merged.floor, Math.floor(Number(merged.maxFloor) || 1));
-  merged.wave = Math.max(1, Math.min(5, Math.floor(Number(merged.wave) || 1)));
+  merged.floor = safeInt(merged.floor, 1, 1, 1e9);
+  merged.maxFloor = Math.max(merged.floor, safeInt(merged.maxFloor, 1, 1, 1e9));
+  merged.wave = safeInt(merged.wave, 1, 1, 5);
+  merged.totalKills = safeInt(merged.totalKills, 0, 0, 1e14);
+  merged.totalBossKills = safeInt(merged.totalBossKills, 0, 0, 1e14);
 
-  // 兜底校验：确保已消耗点数绝不超总可用点数
+  // 兜底校验：确保已消耗点数（星点 + 混沌道果）绝不超总可用点数
+  if (getSpentTalentPoints(merged) > getTotalTalentPoints(merged)) {
+    merged.chaosInfusion = 0;
+  }
   if (getSpentTalentPoints(merged) > getTotalTalentPoints(merged)) {
     merged.talentNodes = ['origin'];
     const baseMaxPets = getMaxActivePets(0);
@@ -455,9 +520,9 @@ function sanitizeSave(raw: unknown): SaveData {
       merged.equippedSkills = merged.equippedSkills.slice(0, baseMaxSkills);
     }
   }
-  merged.qi = Math.max(0, Number(merged.qi) || 0);
-  merged.stones = Math.max(0, Math.floor(Number(merged.stones) || 0));
-  merged.herbs = Math.max(0, Math.floor(Number(merged.herbs ?? fresh.herbs) || 0));
+  merged.qi = safeNum(merged.qi, 0, SAFE_RESOURCE_CAP);
+  merged.stones = Math.floor(safeNum(merged.stones, 0, SAFE_RESOURCE_CAP));
+  merged.herbs = Math.floor(safeNum(merged.herbs ?? fresh.herbs, 0, SAFE_RESOURCE_CAP));
   const rawMainRoot = obj.mainRoot;
   merged.mainRoot =
     rawMainRoot === 'metal' ||
@@ -492,6 +557,10 @@ export function loadSave(): SaveData {
 
 export function writeSave(save: SaveData): void {
   try {
+    // 落盘前强护栏：杜绝任何 Infinity/NaN 被 JSON.stringify 写成 null 损坏存档
+    save.qi = safeNum(save.qi, 0, SAFE_RESOURCE_CAP);
+    save.stones = Math.floor(safeNum(save.stones, 0, SAFE_RESOURCE_CAP));
+    save.herbs = Math.floor(safeNum(save.herbs, 0, SAFE_RESOURCE_CAP));
     save.lastSavedAt = Date.now();
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(save));
   } catch {
