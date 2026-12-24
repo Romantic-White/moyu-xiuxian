@@ -1,5 +1,6 @@
 import { getAliveEnemies, getPrimaryEnemy } from '../game/combat';
 import {
+  ACTIVE_SKILL_ORDER,
   AUTO_BREAKTHROUGH_UNLOCK_LEVEL,
   BAG_EXPAND_STEP,
   calcBulkPill,
@@ -10,30 +11,43 @@ import {
   getBagExpandCost,
   getBreakthroughConfig,
   getForgeCost,
+  getPetUnlockText,
   getPetUpgradeCost,
+  getPillUnlockText,
   getQiRequired,
   getRealmDisplay,
   getRootUpgradeCost,
   getSecretRealmTheme,
+  getSkillUnlockText,
   getSkillUpgradeCost,
   getSlotEnhanceCost,
+  getTowerStageConfig,
+  HERB_TRIALS,
+  HUNT_TRIALS,
   isAtTribulationCap,
+  isPetUnlocked,
+  isPillUnlocked,
+  isSkillUnlocked,
   MAX_BAG_CAPACITY,
-  MAX_EQUIPPED_SKILLS,
+  MONSTER_RARITIES,
+  PASSIVE_SKILL_ORDER,
   PET_ORDER,
   PETS,
   PILL_ORDER,
   PILLS,
   RARITIES,
+  RARITY_ORDER,
   SKILL_ORDER,
   SKILLS,
   SLOT_ORDER,
   SLOTS,
+  SWORD_TRIALS,
   type BulkMode,
 } from '../game/data';
 import type { GameEngine } from '../game/engine';
 import { getSalvageValue } from '../game/loot';
 import { canEquipItem, getEquipPowerDelta } from '../game/stats';
+import { getAvailableTalentPoints } from '../game/talents';
 import type {
   ActiveSkillId,
   ElementRootId,
@@ -41,12 +55,18 @@ import type {
   NumberFormatMode,
   PetId,
   PillId,
+  RarityId,
   SkillId,
 } from '../game/types';
 import { BattleCanvas } from '../render/battleCanvas';
+import { BestiaryModal } from './bestiaryModal';
 import { formatDuration, formatModifier, formatNum, formatPct } from './format';
+import { TalentTreeModal } from './talentTreeModal';
+import { TowerModal } from './towerModal';
 
 type SideTab = 'bag' | 'skills' | 'cultivate' | 'refine';
+type SkillSubTab = 'active' | 'passive' | 'pets';
+type CultivateSubTab = 'roots' | 'pills';
 
 export class AppView {
   private root: HTMLElement;
@@ -54,10 +74,20 @@ export class AppView {
   private onToggleBossKey: () => void;
   private battleCanvas: BattleCanvas | null = null;
   private activeTab: SideTab = 'bag';
+  private skillSubTab: SkillSubTab = 'active';
+  private cultivateSubTab: CultivateSubTab = 'roots';
   private bulkMode: BulkMode = '1';
   private bagPage = 0;
   private bagPageSize = 6;
   private saveModalOpen = false;
+  private bestiaryModalOpen = false;
+  private talentModalOpen = false;
+  private towerModalOpen = false;
+  private salvagePopoverOpen = false;
+  private salvagePopoverAnchor: { top: number; right: number } | null = null;
+  private bestiaryModal = new BestiaryModal();
+  private talentModal = new TalentTreeModal();
+  private towerModal = new TowerModal();
   private saveToast = '';
   private lastPanelSig = '';
   private lastLogSig = '';
@@ -69,6 +99,8 @@ export class AppView {
   private headerStonesEl!: HTMLElement;
   private headerHerbsEl!: HTMLElement;
   private headerPowerEl!: HTMLElement;
+  private talentPtsDotEl!: HTMLElement;
+  private towerProgTagEl!: HTMLElement;
   private soundBtnEl!: HTMLButtonElement;
 
   private realmTitleEl!: HTMLElement;
@@ -98,6 +130,7 @@ export class AppView {
   private sideTabsEl!: HTMLElement;
   private sideBodyEl!: HTMLElement;
   private modalHostEl!: HTMLElement;
+  private popoverHostEl!: HTMLElement;
 
   constructor(root: HTMLElement, engine: GameEngine, onToggleBossKey: () => void) {
     this.root = root;
@@ -148,6 +181,13 @@ export class AppView {
           </div>
 
           <div class="top-controls">
+            <button class="icon-btn feature-btn tower-btn" type="button" data-action="open-tower">
+              历练 <span class="tower-prog-tag mono" data-ref="tower-prog-tag"></span>
+            </button>
+            <button class="icon-btn feature-btn" type="button" data-action="open-bestiary">图鉴</button>
+            <button class="icon-btn feature-btn talent-btn" type="button" data-action="open-talent">
+              星图 <span class="talent-dot mono" data-ref="talent-pts-dot"></span>
+            </button>
             <button class="icon-btn" type="button" data-action="toggle-sound">已静音</button>
             <button class="icon-btn" type="button" data-action="open-save">设置</button>
             <button class="boss-trigger-btn" type="button" data-action="boss-key">
@@ -242,6 +282,7 @@ export class AppView {
         </main>
       </div>
       <div class="modal-host" data-ref="modal-host"></div>
+      <div class="popover-host" data-ref="popover-host"></div>
     `;
 
     const q = <T extends HTMLElement>(sel: string): T => this.root.querySelector(sel) as T;
@@ -249,6 +290,8 @@ export class AppView {
     this.headerStonesEl = q('[data-ref="header-stones"]');
     this.headerHerbsEl = q('[data-ref="header-herbs"]');
     this.headerPowerEl = q('[data-ref="header-power"]');
+    this.talentPtsDotEl = q('[data-ref="talent-pts-dot"]');
+    this.towerProgTagEl = q('[data-ref="tower-prog-tag"]');
     this.soundBtnEl = q('[data-action="toggle-sound"]');
 
     this.realmTitleEl = q('[data-ref="realm-title"]');
@@ -278,6 +321,7 @@ export class AppView {
     this.sideTabsEl = q('[data-ref="side-tabs"]');
     this.sideBodyEl = q('[data-ref="side-body"]');
     this.modalHostEl = q('[data-ref="modal-host"]');
+    this.popoverHostEl = q('[data-ref="popover-host"]');
 
     const canvas = q<HTMLCanvasElement>('#battle-canvas');
     this.battleCanvas = new BattleCanvas(canvas, this.engine);
@@ -288,7 +332,31 @@ export class AppView {
     this.root.querySelector('[data-action="toggle-sound"]')?.addEventListener('click', () => {
       this.engine.toggleSound();
     });
+    this.root.querySelector('[data-action="open-tower"]')?.addEventListener('click', () => {
+      this.bestiaryModalOpen = false;
+      this.talentModalOpen = false;
+      this.saveModalOpen = false;
+      this.towerModalOpen = true;
+      this.renderModals();
+    });
+    this.root.querySelector('[data-action="open-bestiary"]')?.addEventListener('click', () => {
+      this.towerModalOpen = false;
+      this.talentModalOpen = false;
+      this.saveModalOpen = false;
+      this.bestiaryModalOpen = true;
+      this.renderModals();
+    });
+    this.root.querySelector('[data-action="open-talent"]')?.addEventListener('click', () => {
+      this.towerModalOpen = false;
+      this.bestiaryModalOpen = false;
+      this.saveModalOpen = false;
+      this.talentModalOpen = true;
+      this.renderModals();
+    });
     this.root.querySelector('[data-action="open-save"]')?.addEventListener('click', () => {
+      this.towerModalOpen = false;
+      this.bestiaryModalOpen = false;
+      this.talentModalOpen = false;
       this.saveModalOpen = true;
       this.saveToast = '';
       this.renderModals();
@@ -299,13 +367,22 @@ export class AppView {
     this.floorPrevBtn.addEventListener('click', () => this.engine.changeFloor(-1));
     this.floorNextBtn.addEventListener('click', () => this.engine.changeFloor(1));
     this.autoAdvBtn.addEventListener('click', () => this.engine.toggleAutoAdvance());
-    this.bossChallengeBtn.addEventListener('click', () => this.engine.challengeBossNow());
+    this.bossChallengeBtn.addEventListener('click', () => {
+      if (this.engine.runtime.activeChallenge !== null || this.engine.runtime.activeTowerStage !== null) {
+        this.engine.exitChallenge();
+      } else {
+        this.engine.challengeBossNow();
+      }
+    });
     this.breakthroughBtn.addEventListener('click', () => this.engine.breakthrough());
     this.autoBreakBtn.addEventListener('click', () => this.engine.toggleAutoBreakthrough());
 
     this.sideTabsEl.querySelectorAll<HTMLButtonElement>('[data-tab]').forEach((btn) => {
       btn.addEventListener('click', () => {
         this.activeTab = btn.dataset.tab as SideTab;
+        if (this.activeTab !== 'bag') {
+          this.closeSalvagePopover();
+        }
         this.sideTabsEl.querySelectorAll('[data-tab]').forEach((b) => {
           b.classList.toggle('active', b === btn);
         });
@@ -315,6 +392,55 @@ export class AppView {
           this.scheduleBagFitCheck();
         }
       });
+    });
+
+    document.addEventListener('mousedown', this.handleDocumentMouseDown);
+    window.addEventListener('resize', this.handleWindowResize);
+
+    this.popoverHostEl.addEventListener('click', (ev) => {
+      const target = (ev.target as HTMLElement).closest<HTMLElement>('[data-pop-act]');
+      if (!target) return;
+      const act = target.dataset.popAct;
+      const val = target.dataset.val ?? '';
+      if (act === 'toggle-enabled') {
+        this.engine.updateAutoSalvageConfig({ enabled: !this.engine.save.autoSalvage.enabled });
+        this.renderSalvagePopover();
+      } else if (act === 'set-rarity') {
+        const raw = Number(val);
+        if (raw < 0) {
+          this.engine.updateAutoSalvageConfig({ maxRarity: -1 });
+        } else {
+          const r = Math.max(0, Math.min(11, raw)) as RarityId;
+          // 再次点击当前已选品质时可取消品质过滤，仅保留战力清除规则
+          const cur = this.engine.save.autoSalvage;
+          if (cur.enabled && cur.maxRarity === r && cur.salvageLowerPower) {
+            this.engine.updateAutoSalvageConfig({ maxRarity: -1 });
+          } else {
+            this.engine.updateAutoSalvageConfig({ enabled: true, maxRarity: r });
+          }
+        }
+        this.renderSalvagePopover();
+      } else if (act === 'toggle-salvage-lower') {
+        const nextVal = !this.engine.save.autoSalvage.salvageLowerPower;
+        this.engine.updateAutoSalvageConfig({
+          enabled: nextVal ? true : this.engine.save.autoSalvage.enabled,
+          salvageLowerPower: nextVal,
+        });
+        this.renderSalvagePopover();
+      } else if (act === 'toggle-keep-sets') {
+        this.engine.updateAutoSalvageConfig({ keepSets: !this.engine.save.autoSalvage.keepSets });
+        this.renderSalvagePopover();
+      } else if (act === 'toggle-keep-higher') {
+        this.engine.updateAutoSalvageConfig({
+          keepHigherPower: !this.engine.save.autoSalvage.keepHigherPower,
+        });
+        this.renderSalvagePopover();
+      } else if (act === 'apply-bag') {
+        this.engine.applyAutoSalvageToBag();
+        this.renderSalvagePopover();
+      } else if (act === 'close') {
+        this.closeSalvagePopover();
+      }
     });
 
     this.sideBodyEl.addEventListener('click', (ev) => {
@@ -331,12 +457,32 @@ export class AppView {
       else if (act === 'equip-best') this.engine.equipBestAll();
       else if (act === 'salvage-weaker') this.engine.salvageWeakerAll();
       else if (act === 'forge') this.engine.forgeEquipment();
-      else if (act === 'set-auto-salvage') this.engine.setAutoSalvageRarity(Number(id));
+      else if (act === 'toggle-salvage-popover') {
+        if (this.salvagePopoverOpen) {
+          this.closeSalvagePopover();
+        } else {
+          this.openSalvagePopover(target);
+        }
+      } else if (act === 'set-auto-salvage') this.engine.setAutoSalvageRarity(Number(id));
       else if (act === 'set-bulk-mode') {
         this.bulkMode = id as BulkMode;
         this.lastPanelSig = '';
         this.renderSidePanel();
-      } else if (act === 'upgrade-skill') this.engine.upgradeSkill(id as SkillId, this.bulkMode);
+      } else if (act === 'set-skill-sub') {
+        this.skillSubTab = id as SkillSubTab;
+        this.lastPanelSig = '';
+        this.renderSidePanel();
+      } else if (act === 'set-cult-sub') {
+        this.cultivateSubTab = id as CultivateSubTab;
+        this.lastPanelSig = '';
+        this.renderSidePanel();
+      } else if (act === 'avg-equipped-skills') this.engine.upgradeEquippedSkillsAverage();
+      else if (act === 'avg-passives') this.engine.upgradePassivesAverage();
+      else if (act === 'avg-active-pets') this.engine.upgradeActivePetsAverage();
+      else if (act === 'avg-roots') this.engine.upgradeRootsAverage();
+      else if (act === 'avg-pills') this.engine.brewPillsAverage();
+      else if (act === 'avg-enhance') this.engine.enhanceSlotsAverage();
+      else if (act === 'upgrade-skill') this.engine.upgradeSkill(id as SkillId, this.bulkMode);
       else if (act === 'toggle-skill-equip') this.engine.toggleEquipSkill(id as ActiveSkillId);
       else if (act === 'enhance-slot') this.engine.enhanceSlot(id as keyof GameEngine['save']['slotEnhance'], this.bulkMode);
       else if (act === 'upgrade-root') this.engine.upgradeRoot(id as ElementRootId, this.bulkMode);
@@ -413,26 +559,71 @@ export class AppView {
     this.headerPowerEl.textContent = formatNum(stats.combatPower);
     this.headerStonesEl.textContent = formatNum(save.stones);
     this.headerHerbsEl.textContent = formatNum(save.herbs);
+    const availPts = getAvailableTalentPoints(save);
+    this.talentPtsDotEl.textContent = availPts > 0 ? `+${availPts}` : '';
+    this.talentPtsDotEl.classList.toggle('has-pts', availPts > 0);
+    const totalTrialsCleared =
+      Math.min(12, save.towerCleared ?? 0) +
+      (save.herbCleared ?? 0) +
+      (save.swordCleared ?? 0) +
+      (save.huntCleared ?? 0);
+    this.towerProgTagEl.textContent = `${totalTrialsCleared}/30`;
+    if (this.talentModalOpen) {
+      this.talentModal.syncHeaderMeta();
+    }
+    if (this.salvagePopoverOpen) {
+      this.syncSalvagePopoverCount();
+    }
     this.soundBtnEl.textContent = save.soundEnabled ? '音效开' : '已静音';
     this.soundBtnEl.classList.toggle('active', save.soundEnabled);
 
     const alive = getAliveEnemies(runtime.enemies);
     const primary = getPrimaryEnemy(runtime.enemies) ?? runtime.enemies[0];
     const hasBoss = alive.some((e) => e.isBoss);
+    const ch = runtime.activeChallenge;
 
-    const theme = getSecretRealmTheme(save.floor);
-    this.realmTitleEl.textContent = theme.name;
-    this.floorTextEl.textContent = `第 ${save.floor} 层`;
-    this.waveBadgeEl.textContent = hasBoss
-      ? `妖王 · ${Math.ceil(runtime.bossTimer)}s`
-      : `波次 ${save.wave}/4 · 1v${alive.length}`;
-    this.waveBadgeEl.classList.toggle('is-boss', hasBoss);
-
-    this.floorPrevBtn.disabled = save.floor <= 1;
-    this.floorNextBtn.disabled = save.floor >= save.maxFloor;
+    if (ch !== null) {
+      if (ch.mode === 'tower') {
+        const tCfg = getTowerStageConfig(ch.stage);
+        this.realmTitleEl.textContent = tCfg.title;
+        this.floorTextEl.textContent = '至尊试炼';
+        this.waveBadgeEl.textContent = `镇妖 · ${Math.ceil(runtime.bossTimer)}s`;
+      } else if (ch.mode === 'herb') {
+        const hCfg = HERB_TRIALS[Math.max(0, Math.min(HERB_TRIALS.length - 1, ch.stage - 1))];
+        this.realmTitleEl.textContent = hCfg.title;
+        this.floorTextEl.textContent = `妖潮 ${ch.wave}/${ch.totalWaves}`;
+        this.waveBadgeEl.textContent = `护丹 · ${Math.ceil(runtime.bossTimer)}s`;
+      } else if (ch.mode === 'sword') {
+        const sCfg = SWORD_TRIALS[Math.max(0, Math.min(SWORD_TRIALS.length - 1, ch.stage - 1))];
+        this.realmTitleEl.textContent = sCfg.title;
+        this.floorTextEl.textContent = '20s斩碑';
+        this.waveBadgeEl.textContent = `竞速 · ${Math.ceil(runtime.bossTimer)}s`;
+      } else {
+        const uCfg = HUNT_TRIALS[Math.max(0, Math.min(HUNT_TRIALS.length - 1, ch.stage - 1))];
+        this.realmTitleEl.textContent = uCfg.title;
+        this.floorTextEl.textContent = '双王绝境';
+        this.waveBadgeEl.textContent = `围猎 · ${Math.ceil(runtime.bossTimer)}s`;
+      }
+      this.waveBadgeEl.classList.toggle('is-boss', true);
+      this.floorPrevBtn.disabled = true;
+      this.floorNextBtn.disabled = true;
+      this.bossChallengeBtn.disabled = false;
+      this.bossChallengeBtn.textContent = '退出试炼';
+    } else {
+      const theme = getSecretRealmTheme(save.floor);
+      this.realmTitleEl.textContent = theme.name;
+      this.floorTextEl.textContent = `第 ${save.floor} 层`;
+      this.waveBadgeEl.textContent = hasBoss
+        ? `妖王 · ${Math.ceil(runtime.bossTimer)}s`
+        : `波次 ${save.wave}/4 · 1v${alive.length}`;
+      this.waveBadgeEl.classList.toggle('is-boss', hasBoss);
+      this.floorPrevBtn.disabled = save.floor <= 1;
+      this.floorNextBtn.disabled = save.floor >= save.maxFloor;
+      this.bossChallengeBtn.disabled = hasBoss || runtime.recoveringTimer > 0;
+      this.bossChallengeBtn.textContent = '邀战妖王';
+    }
     this.autoAdvBtn.classList.toggle('active', save.autoAdvance);
     this.autoAdvBtn.textContent = save.autoAdvance ? '自动冲层' : '稳健挂机';
-    this.bossChallengeBtn.disabled = hasBoss || runtime.recoveringTimer > 0;
 
     const hpPct = Math.max(0, Math.min(100, (runtime.playerHp / stats.maxHp) * 100));
     const shieldPct = Math.max(0, Math.min(100, (runtime.playerShield / stats.maxHp) * 100));
@@ -473,9 +664,23 @@ export class AppView {
 
     if (primary) {
       const eHpPct = Math.max(0, Math.min(100, (primary.hp / primary.maxHp) * 100));
+      const rMeta = MONSTER_RARITIES[primary.monsterRarity];
+      const tag =
+        primary.monsterRarity === 'sovereign'
+          ? '【镇妖至尊】'
+          : primary.monsterRarity === 'ancient'
+            ? '【古神】'
+            : primary.isBoss
+              ? '【妖王】'
+              : primary.isMutant
+                ? '【异变】'
+                : primary.monsterRarity === 'elite'
+                  ? '【精英】'
+                  : '';
       this.enemyNameEl.textContent = primary.isBoss
-        ? `【妖王】${primary.name}`
-        : `${primary.name} Lv.${primary.level}`;
+        ? `${tag}${primary.name}`
+        : `${tag}${primary.name} Lv.${primary.level}`;
+      this.enemyNameEl.style.color = primary.isMutant ? '#74fff0' : primary.isBoss ? rMeta.color : '';
       this.enemyNameEl.classList.toggle('is-boss', primary.isBoss);
       this.enemySubEl.textContent =
         primary.freezeTimer > 0
@@ -508,11 +713,15 @@ export class AppView {
   }
 
   private renderSkillBar(): void {
-    const { save, runtime } = this.engine;
+    const { save, runtime, stats } = this.engine;
+    const maxSlots = stats.maxEquippedSkills;
     const slots: Array<ActiveSkillId | null> = [];
-    for (let i = 0; i < MAX_EQUIPPED_SKILLS; i += 1) {
+    for (let i = 0; i < maxSlots; i += 1) {
       slots.push(save.equippedSkills[i] ?? null);
     }
+    const cols = maxSlots <= 5 ? maxSlots : Math.ceil(maxSlots / 2);
+    this.skillBarEl.classList.toggle('compact', maxSlots > 5);
+    this.skillBarEl.style.gridTemplateColumns = `repeat(${cols}, minmax(0, 1fr))`;
 
     this.skillBarEl.innerHTML = slots
       .map((id) => {
@@ -569,7 +778,9 @@ export class AppView {
           : 0;
       const eqSig = SLOT_ORDER.map((s) => `${save.equipped[s]?.id ?? '-'}:${save.slotEnhance[s]}`).join('|');
       const bagSig = save.bag.map((it) => `${it.id}:${it.locked ? 1 : 0}`).join(',');
-      return `bag#${fmt}#${this.bagPage}#${this.bagPageSize}#${save.playerLevel}#${save.bagCapacity}#${canExpand}#${save.floor}#${save.autoSalvageRarity}#${canForge}#${eqSig}#${bagSig}`;
+      const sal = save.autoSalvage;
+      const salSig = `${sal.enabled ? 1 : 0}:${sal.maxRarity}:${sal.salvageLowerPower ? 1 : 0}:${sal.keepSets ? 1 : 0}:${sal.keepHigherPower ? 1 : 0}:${this.salvagePopoverOpen ? 1 : 0}`;
+      return `bag#${fmt}#${this.bagPage}#${this.bagPageSize}#${save.playerLevel}#${save.bagCapacity}#${canExpand}#${save.floor}#${salSig}#${canForge}#${eqSig}#${bagSig}`;
     }
     if (this.activeTab === 'skills') {
       const skSig = SKILL_ORDER.map((id) => {
@@ -586,7 +797,13 @@ export class AppView {
         const p = calcBulkUpgrade(lv, 999, save.stones, effMode, (l) => getPetUpgradeCost(id, l));
         return `${lv}:${p.count}:${p.canAfford ? 1 : 0}`;
       }).join(',');
-      return `skills#${fmt}#${this.bulkMode}#${save.playerLevel}#${save.equippedSkills.join(',')}#${save.activePet ?? '-'}#${skSig}#${petSig}`;
+      const avgCnt =
+        this.skillSubTab === 'active'
+          ? this.engine.previewAverageEquippedSkills()
+          : this.skillSubTab === 'passive'
+            ? this.engine.previewAveragePassives()
+            : this.engine.previewAverageActivePets();
+      return `skills#${this.skillSubTab}#${fmt}#${this.bulkMode}#${save.playerLevel}#${save.towerCleared}#${save.swordCleared}#${save.huntCleared}#${avgCnt}#${this.engine.stats.maxEquippedSkills}#${this.engine.stats.maxActivePets}#${save.equippedSkills.join(',')}#${save.activePets.join(',')}#${skSig}#${petSig}`;
     }
     if (this.activeTab === 'cultivate') {
       const rootSig = ELEMENT_ROOT_ORDER.map((id) => {
@@ -599,14 +816,19 @@ export class AppView {
         const p = calcBulkPill(id, eaten, save.herbs, save.stones, this.bulkMode);
         return `${eaten}:${p.count}:${p.canAfford ? 1 : 0}`;
       }).join(',');
-      return `cultivate#${fmt}#${this.bulkMode}#${rootSig}#${pillSig}`;
+      const avgCnt =
+        this.cultivateSubTab === 'roots'
+          ? this.engine.previewAverageRoots()
+          : this.engine.previewAveragePills();
+      return `cultivate#${this.cultivateSubTab}#${fmt}#${this.bulkMode}#${save.playerLevel}#${save.herbCleared}#${avgCnt}#${rootSig}#${pillSig}`;
     }
     const enhSig = SLOT_ORDER.map((s) => {
       const lv = save.slotEnhance[s];
       const p = calcBulkUpgrade(lv, 9999, save.stones, this.bulkMode, getSlotEnhanceCost);
       return `${lv}:${p.count}:${p.canAfford ? 1 : 0}`;
     }).join(',');
-    return `refine#${fmt}#${this.bulkMode}#${save.playerLevel}#${save.maxFloor}#${save.totalKills}#${this.engine.stats.combatPower}#${enhSig}`;
+    const avgEnh = this.engine.previewAverageEnhance();
+    return `refine#${fmt}#${this.bulkMode}#${avgEnh}#${save.playerLevel}#${save.maxFloor}#${save.totalKills}#${this.engine.stats.combatPower}#${enhSig}`;
   }
 
   private renderSidePanel(): void {
@@ -702,23 +924,20 @@ export class AppView {
         ? `<div class="empty-bag">行囊空</div>`
         : pageItems.map((item) => this.renderItemCard(item)).join('');
 
-    const salvageOptions: Array<{ val: number; label: string; color?: string }> = [
-      { val: -1, label: '关' },
-      { val: 0, label: '凡', color: RARITIES[0].color },
-      { val: 1, label: '≤灵', color: RARITIES[1].color },
-      { val: 2, label: '≤玄', color: RARITIES[2].color },
-      { val: 3, label: '≤地', color: RARITIES[3].color },
-      { val: 4, label: '≤天', color: RARITIES[4].color },
-    ];
-
-    const salvageBarHtml = salvageOptions
-      .map((o) => {
-        const active = save.autoSalvageRarity === o.val;
-        const style =
-          active && o.color ? `border-color:${o.color};color:${o.color};background:${o.color}22` : '';
-        return `<button class="salvage-pill ${active ? 'active' : ''}" type="button" data-act="set-auto-salvage" data-id="${o.val}" style="${style}">${o.label}</button>`;
-      })
-      .join('');
+    const salCfg = save.autoSalvage;
+    const salR = salCfg.maxRarity >= 0 ? RARITIES[salCfg.maxRarity as RarityId] : null;
+    const salParts: string[] = [];
+    if (salR) salParts.push(`≤${salR.short}`);
+    if (salCfg.salvageLowerPower) salParts.push('炼低战');
+    if (salCfg.keepSets) salParts.push('留套');
+    if (salCfg.keepHigherPower) salParts.push('留高战');
+    const salSummary = salCfg.enabled ? (salParts.length > 0 ? salParts.join('·') : '开') : '关';
+    const salBtnStyle =
+      salCfg.enabled && salR
+        ? `border-color:${salR.border};color:${salR.color};background:${salR.bgTint}`
+        : salCfg.enabled
+          ? 'border-color:rgba(242,182,92,0.65);color:#ffd98a;background:rgba(242,156,76,0.14)'
+          : '';
 
     this.sideBodyEl.innerHTML = `
       <div class="equip-grid">${equippedHtml}</div>
@@ -748,10 +967,11 @@ export class AppView {
               : `<span class="bag-max-tag">满阶</span>`
           }
         </div>
-        <div class="salvage-group" role="group">
-          <span class="salvage-label">自动炼</span>
-          <div class="salvage-pills">${salvageBarHtml}</div>
-        </div>
+        <button class="auto-salvage-trigger ${salCfg.enabled ? 'on' : ''} ${this.salvagePopoverOpen ? 'open' : ''}"
+                type="button" data-act="toggle-salvage-popover" style="${salBtnStyle}">
+          <span>自动炼化：${salSummary}</span>
+          <span class="salvage-caret">${this.salvagePopoverOpen ? '▴' : '▾'}</span>
+        </button>
       </div>
 
       <div class="bag-list">${bagHtml}</div>
@@ -789,7 +1009,7 @@ export class AppView {
             ${setBadge}
             <strong class="item-name" style="color:${r.color}">${item.name}</strong>
             <span class="item-meta mono">${slotMeta.name}·Lv.${item.itemLevel}</span>
-            ${!equippable ? `<span class="req-lv-tag mono">需Lv.${item.itemLevel}</span>` : ''}
+            ${!equippable ? `<span class="req-lv-tag mono">Lv.${item.itemLevel}</span>` : ''}
             ${deltaHtml}
           </div>
           <div class="item-actions">
@@ -827,87 +1047,171 @@ export class AppView {
     `;
   }
 
-  private renderSkillsAndPetsTab(): void {
+  private renderSkillCard(id: SkillId, eqCount: number, maxSlots: number): string {
     const { save } = this.engine;
-    const eqCount = save.equippedSkills.length;
+    const def = SKILLS[id];
+    const lv = save.skills[id] ?? 0;
+    const unlocked = isSkillUnlocked(save, id);
+    const maxed = lv >= def.maxLevel;
+    const effMode: BulkMode = lv === 0 ? '1' : this.bulkMode;
+    const plan = calcBulkUpgrade(lv, def.maxLevel, save.stones, effMode, (l) =>
+      getSkillUpgradeCost(id, l)
+    );
+    const canPay = unlocked && !maxed && plan.canAfford;
+    const isEquipped = def.kind === 'active' && save.equippedSkills.includes(id as ActiveSkillId);
+    const canToggleEquip =
+      def.kind === 'active' &&
+      lv > 0 &&
+      (isEquipped ? eqCount > 1 : eqCount < maxSlots);
+    const lockReason = getSkillUnlockText(id);
+    const isTrialSkill = Boolean(def.unlockTowerStage || def.unlockSwordStage || def.unlockHuntStage);
+    const upgLabel = maxed
+      ? '满级'
+      : !unlocked
+        ? lockReason
+        : lv === 0
+          ? `领悟·${formatNum(plan.cost)}`
+          : `升${plan.count > 1 ? plan.count : ''}·${formatNum(plan.cost)}`;
 
-    const skillsHtml = SKILL_ORDER.map((id) => {
-      const def = SKILLS[id];
-      const lv = save.skills[id] ?? 0;
-      const unlocked = save.playerLevel >= def.unlockLevel;
-      const maxed = lv >= def.maxLevel;
-      const effMode: BulkMode = lv === 0 ? '1' : this.bulkMode;
-      const plan = calcBulkUpgrade(lv, def.maxLevel, save.stones, effMode, (l) =>
-        getSkillUpgradeCost(id, l)
-      );
-      const canPay = unlocked && !maxed && plan.canAfford;
-      const isEquipped = def.kind === 'active' && save.equippedSkills.includes(id as ActiveSkillId);
-      const canToggleEquip =
-        def.kind === 'active' &&
-        lv > 0 &&
-        (isEquipped ? eqCount > 1 : eqCount < MAX_EQUIPPED_SKILLS);
-      const upgLabel = maxed
-        ? '满级'
-        : !unlocked
-          ? `需Lv.${def.unlockLevel}`
-          : lv === 0
-            ? `领悟·${formatNum(plan.cost)}`
-            : `升${plan.count > 1 ? plan.count : ''}·${formatNum(plan.cost)}`;
-
-      return `
-        <article class="skill-card ${!unlocked ? 'locked' : ''} ${isEquipped ? 'equipped' : ''}">
-          <div class="skill-card-head">
-            <div class="skill-head-left">
-              <strong class="serif">${def.name}</strong>
-              <span class="skill-tag">${def.tag}</span>
-              <span class="skill-lv mono">${lv > 0 ? `Lv.${lv}` : ''}</span>
-            </div>
-            <div class="skill-head-btns">
-              ${
-                def.kind === 'active' && lv > 0
-                  ? `<button class="mini-btn ${isEquipped ? 'equip' : ''}" type="button" data-act="toggle-skill-equip" data-id="${id}" ${!canToggleEquip ? 'disabled' : ''}>${isEquipped ? '已装' : '装配'}</button>`
-                  : ''
-              }
-              <button class="mini-act-btn ${canPay ? 'gold' : ''}" type="button" data-act="upgrade-skill" data-id="${id}" ${
-                !canPay ? 'disabled' : ''
-              }>${upgLabel}</button>
-            </div>
+    return `
+      <article class="skill-card ${!unlocked ? 'locked' : ''} ${isEquipped ? 'equipped' : ''} ${!unlocked && isTrialSkill ? 'tower-skill' : ''}">
+        <div class="skill-card-head">
+          <div class="skill-head-left">
+            <strong class="serif">${def.name}</strong>
+            <span class="skill-tag">${def.tag}</span>
+            <span class="skill-lv mono">${lv > 0 ? `Lv.${lv}` : ''}</span>
           </div>
-          <p class="skill-desc">${def.description(Math.max(1, lv))}</p>
-        </article>
-      `;
-    }).join('');
+          <div class="skill-head-btns">
+            ${
+              def.kind === 'active' && lv > 0
+                ? `<button class="mini-btn ${isEquipped ? 'equip' : ''}" type="button" data-act="toggle-skill-equip" data-id="${id}" ${!canToggleEquip ? 'disabled' : ''}>${isEquipped ? '已装' : '装配'}</button>`
+                : ''
+            }
+            <button class="mini-act-btn ${canPay ? 'gold' : ''}" type="button" data-act="upgrade-skill" data-id="${id}" ${
+              !canPay ? 'disabled' : ''
+            }>${upgLabel}</button>
+          </div>
+        </div>
+        <p class="skill-desc">${def.description(Math.max(1, lv))}</p>
+      </article>
+    `;
+  }
 
+  private renderSkillsAndPetsTab(): void {
+    const { save, stats } = this.engine;
+    const eqCount = save.equippedSkills.length;
+    const maxSlots = stats.maxEquippedSkills;
+    const maxPets = stats.maxActivePets;
+    const activePetCount = save.activePets.length;
+    const unlockedPassives = PASSIVE_SKILL_ORDER.filter((id) => isSkillUnlocked(save, id)).length;
+    const ownedPets = PET_ORDER.filter((id) => (save.pets[id] ?? 0) > 0).length;
+
+    const subTabsHtml = `
+      <div class="subtab-bar">
+        <button class="subtab-btn ${this.skillSubTab === 'active' ? 'active' : ''}" type="button" data-act="set-skill-sub" data-id="active">
+          主动神通 <small class="mono">${eqCount}/${maxSlots}</small>
+        </button>
+        <button class="subtab-btn ${this.skillSubTab === 'passive' ? 'active' : ''}" type="button" data-act="set-skill-sub" data-id="passive">
+          被动心法 <small class="mono">${unlockedPassives}/${PASSIVE_SKILL_ORDER.length}</small>
+        </button>
+        <button class="subtab-btn ${this.skillSubTab === 'pets' ? 'active' : ''}" type="button" data-act="set-skill-sub" data-id="pets">
+          本命灵兽 <small class="mono">${ownedPets}/${PET_ORDER.length}</small>
+        </button>
+      </div>
+    `;
+
+    if (this.skillSubTab === 'active') {
+      const avgSteps = this.engine.previewAverageEquippedSkills();
+      const nextSlotHint = maxSlots < 8 ? ' · 星图可扩至8槽' : ' · 已满槽';
+      const cardsHtml = ACTIVE_SKILL_ORDER.map((id) =>
+        this.renderSkillCard(id, eqCount, maxSlots)
+      ).join('');
+      this.sideBodyEl.innerHTML = `
+        ${subTabsHtml}
+        <div class="panel-section-head">
+          <div class="panel-head-left">
+            <span class="mono accent-jade">出战 ${eqCount}/${maxSlots}${nextSlotHint}</span>
+            <button class="avg-upg-btn ${avgSteps > 0 ? 'ready' : ''}" type="button" data-act="avg-equipped-skills" ${avgSteps <= 0 ? 'disabled' : ''}>
+              一键均升装配${avgSteps > 0 ? ` +${avgSteps}` : ''}
+            </button>
+          </div>
+          ${this.renderBulkBarHtml()}
+        </div>
+        <div class="subpanel-scroll">
+          <div class="skill-grid">${cardsHtml}</div>
+        </div>
+      `;
+      return;
+    }
+
+    if (this.skillSubTab === 'passive') {
+      const avgSteps = this.engine.previewAveragePassives();
+      const cardsHtml = PASSIVE_SKILL_ORDER.map((id) =>
+        this.renderSkillCard(id, eqCount, maxSlots)
+      ).join('');
+      this.sideBodyEl.innerHTML = `
+        ${subTabsHtml}
+        <div class="panel-section-head">
+          <div class="panel-head-left">
+            <span class="mono accent-gold">常驻生效 · 镇妖塔与洪荒猎场解锁</span>
+            <button class="avg-upg-btn ${avgSteps > 0 ? 'ready' : ''}" type="button" data-act="avg-passives" ${avgSteps <= 0 ? 'disabled' : ''}>
+              一键均升被动${avgSteps > 0 ? ` +${avgSteps}` : ''}
+            </button>
+          </div>
+          ${this.renderBulkBarHtml()}
+        </div>
+        <div class="subpanel-scroll">
+          <div class="skill-grid">${cardsHtml}</div>
+        </div>
+      `;
+      return;
+    }
+
+    const base = import.meta.env.BASE_URL || './';
+    const avgPets = this.engine.previewAverageActivePets();
+    const nextPetHint = maxPets < 5 ? ' · 星图可扩至5兽' : ' · 已满位';
     const petsHtml = PET_ORDER.map((id) => {
       const meta = PETS[id];
       const lv = save.pets[id] ?? 0;
-      const active = save.activePet === id;
+      const unlocked = isPetUnlocked(save, id);
+      const active = save.activePets.includes(id);
       const effMode: BulkMode = lv === 0 ? '1' : this.bulkMode;
       const plan = calcBulkUpgrade(lv, 999, save.stones, effMode, (l) => getPetUpgradeCost(id, l));
-      const petLabel =
-        plan.count <= 0
+      const canPay = unlocked && plan.canAfford && plan.count > 0;
+      const petLabel = !unlocked
+        ? getPetUnlockText(id)
+        : plan.count <= 0
           ? '满阶'
           : lv === 0
             ? `唤灵·${formatNum(plan.cost)}`
             : `升${plan.count > 1 ? plan.count : '阶'}·${formatNum(plan.cost)}`;
+      const disableToggle = active && activePetCount <= 1;
+      const imgClass = meta.flipHorizontal ? 'pet-thumb flip-x' : 'pet-thumb';
       return `
-        <article class="pet-card ${active ? 'active' : ''}" style="border-color:${active ? meta.color : 'var(--border-subtle)'}">
-          <div class="pet-head">
-            <div>
-              <strong style="color:${meta.color}">${meta.name}</strong>
-              <span class="pet-lv mono">${lv > 0 ? `${lv}阶` : ''}</span>
+        <article class="pet-card ${active ? 'active' : ''} ${!unlocked ? 'locked' : ''}" style="border-color:${active ? meta.color : 'var(--border-subtle)'}">
+          <div class="pet-card-top">
+            <div class="pet-thumb-box">
+              <img class="${imgClass}" src="${base}sprites/${meta.spriteKey}.png" alt="${meta.name}" />
             </div>
-            ${
-              lv > 0
-                ? `<button class="mini-btn ${active ? 'equip' : ''}" type="button" data-act="pet-activate" data-id="${id}" ${active ? 'disabled' : ''}>${active ? '出战' : '上阵'}</button>`
-                : `<span class="pet-tag">${meta.tag}</span>`
-            }
+            <div class="pet-card-main">
+              <div class="pet-head">
+                <div>
+                  <strong style="color:${unlocked ? meta.color : 'var(--ink-muted)'}">${meta.name}</strong>
+                  <span class="pet-lv mono">${lv > 0 ? `${lv}阶` : ''}</span>
+                </div>
+                ${
+                  lv > 0
+                    ? `<button class="mini-btn ${active ? 'equip' : ''}" type="button" data-act="pet-activate" data-id="${id}" ${disableToggle ? 'disabled' : ''}>${active ? (activePetCount > 1 ? '下阵' : '出战') : '上阵'}</button>`
+                    : `<span class="pet-tag">${meta.tag}</span>`
+                }
+              </div>
+              <div class="pet-desc">${meta.passiveText(Math.max(1, lv))}</div>
+            </div>
           </div>
-          <div class="pet-desc">${meta.passiveText(Math.max(1, lv))}</div>
           <div class="pet-foot">
             <span class="pet-skill">${meta.skillLabel}·${meta.aoeTargets}体</span>
-            <button class="mini-act-btn ${plan.canAfford ? 'gold' : ''}" type="button" data-act="pet-upgrade" data-id="${id}" ${
-              !plan.canAfford ? 'disabled' : ''
+            <button class="mini-act-btn ${canPay ? 'gold' : ''}" type="button" data-act="pet-upgrade" data-id="${id}" ${
+              !canPay ? 'disabled' : ''
             }>${petLabel}</button>
           </div>
         </article>
@@ -915,64 +1219,113 @@ export class AppView {
     }).join('');
 
     this.sideBodyEl.innerHTML = `
+      ${subTabsHtml}
       <div class="panel-section-head">
         <div class="panel-head-left">
-          <span class="panel-section-title">功法神通</span>
-          <span class="mono accent-jade">出战 ${eqCount}/${MAX_EQUIPPED_SKILLS}</span>
+          <span class="mono accent-gold">出战 ${activePetCount}/${maxPets}${nextPetHint}</span>
+          <button class="avg-upg-btn ${avgPets > 0 ? 'ready' : ''}" type="button" data-act="avg-active-pets" ${avgPets <= 0 ? 'disabled' : ''}>
+            一键均升上阵${avgPets > 0 ? ` +${avgPets}` : ''}
+          </button>
         </div>
         ${this.renderBulkBarHtml()}
       </div>
-      <div class="skill-grid">${skillsHtml}</div>
-      <div class="panel-section-title">本命灵兽</div>
-      <div class="pet-grid">${petsHtml}</div>
+      <div class="subpanel-scroll">
+        <div class="pet-grid">${petsHtml}</div>
+      </div>
     `;
   }
 
   private renderRootsAndAlchemyTab(): void {
     const { save } = this.engine;
     const totalRoot = ELEMENT_ROOT_ORDER.reduce((acc, id) => acc + (save.roots[id] ?? 0), 0);
+    const unlockedPills = PILL_ORDER.filter((id) => isPillUnlocked(save, id)).length;
+    const totalPillsEaten = PILL_ORDER.reduce((acc, id) => acc + (save.pills[id] ?? 0), 0);
     const resTier = Math.floor(totalRoot / 10);
     const nextNeed = 10 - (totalRoot % 10);
 
-    const rootsHtml = ELEMENT_ROOT_ORDER.map((id) => {
-      const meta = ELEMENT_ROOTS[id];
-      const lv = save.roots[id] ?? 0;
-      const plan = calcBulkUpgrade(lv, 9999, save.stones, this.bulkMode, getRootUpgradeCost);
-      const label = plan.count > 1 ? `温养${plan.count}·${formatNum(plan.cost)}` : `温养·${formatNum(plan.cost)}`;
-      return `
-        <div class="root-row">
-          <span class="root-glyph serif" style="color:${meta.color};border-color:${meta.color}66;background:${meta.color}18">${meta.glyph}</span>
-          <div class="root-info">
-            <div class="root-title-line">
-              <strong style="color:${meta.color}">${meta.name}</strong>
-              <span class="mono root-lv">${lv}重</span>
+    const subTabsHtml = `
+      <div class="subtab-bar">
+        <button class="subtab-btn ${this.cultivateSubTab === 'roots' ? 'active' : ''}" type="button" data-act="set-cult-sub" data-id="roots">
+          五行灵根 <small class="mono">共${totalRoot}重</small>
+        </button>
+        <button class="subtab-btn ${this.cultivateSubTab === 'pills' ? 'active' : ''}" type="button" data-act="set-cult-sub" data-id="pills">
+          洞府炼丹 <small class="mono">${unlockedPills}/${PILL_ORDER.length}方·服${totalPillsEaten}</small>
+        </button>
+      </div>
+    `;
+
+    if (this.cultivateSubTab === 'roots') {
+      const avgRoots = this.engine.previewAverageRoots();
+      const rootsHtml = ELEMENT_ROOT_ORDER.map((id) => {
+        const meta = ELEMENT_ROOTS[id];
+        const lv = save.roots[id] ?? 0;
+        const plan = calcBulkUpgrade(lv, 9999, save.stones, this.bulkMode, getRootUpgradeCost);
+        const label =
+          plan.count > 1 ? `温养${plan.count}·${formatNum(plan.cost)}` : `温养·${formatNum(plan.cost)}`;
+        return `
+          <div class="root-row">
+            <span class="root-glyph serif" style="color:${meta.color};border-color:${meta.color}66;background:${meta.color}18">${meta.glyph}</span>
+            <div class="root-info">
+              <div class="root-title-line">
+                <strong style="color:${meta.color}">${meta.name}</strong>
+                <span class="mono root-lv">${lv}重</span>
+              </div>
+              <div class="root-desc">${meta.summary(lv)}</div>
             </div>
-            <div class="root-desc">${meta.summary(lv)}</div>
+            <button class="mini-act-btn ${plan.canAfford ? 'gold' : ''}" type="button" data-act="upgrade-root" data-id="${id}" ${
+              !plan.canAfford ? 'disabled' : ''
+            }>${label}</button>
           </div>
-          <button class="mini-act-btn ${plan.canAfford ? 'gold' : ''}" type="button" data-act="upgrade-root" data-id="${id}" ${
-            !plan.canAfford ? 'disabled' : ''
-          }>${label}</button>
+        `;
+      }).join('');
+
+      this.sideBodyEl.innerHTML = `
+        ${subTabsHtml}
+        <div class="panel-section-head">
+          <div class="panel-head-left">
+            <span class="resonance-badge mono">共鸣+${resTier * 14}% · 差${nextNeed}重</span>
+            <button class="avg-upg-btn ${avgRoots > 0 ? 'ready' : ''}" type="button" data-act="avg-roots" ${avgRoots <= 0 ? 'disabled' : ''}>
+              一键均温养${avgRoots > 0 ? ` +${avgRoots}` : ''}
+            </button>
+          </div>
+          ${this.renderBulkBarHtml()}
+        </div>
+        <div class="subpanel-scroll">
+          <div class="root-list">${rootsHtml}</div>
         </div>
       `;
-    }).join('');
+      return;
+    }
 
+    const avgPills = this.engine.previewAveragePills();
     const pillsHtml = PILL_ORDER.map((id) => {
       const meta = PILLS[id];
       const eaten = save.pills[id] ?? 0;
+      const unlocked = isPillUnlocked(save, id);
       const maxed = eaten >= meta.maxCount;
       const plan = calcBulkPill(id, eaten, save.herbs, save.stones, this.bulkMode);
-      const btnText = maxed ? '圆满' : plan.count > 1 ? `炼服${plan.count}` : '炼服';
+      const canBrew = unlocked && !maxed && plan.canAfford;
+      const btnText = !unlocked
+        ? getPillUnlockText(id)
+        : maxed
+          ? '圆满'
+          : plan.count > 1
+            ? `炼服${plan.count}`
+            : '炼服';
       return `
-        <article class="pill-card">
+        <article class="pill-card ${!unlocked ? 'locked' : ''} ${!unlocked && meta.unlockHerbStage ? 'herb-pill' : ''}">
           <div class="pill-head">
-            <strong style="color:${meta.color}">${meta.name}</strong>
+            <div class="skill-head-left">
+              <strong style="color:${unlocked ? meta.color : 'var(--ink-muted)'}">${meta.name}</strong>
+              ${!unlocked ? `<span class="skill-tag tower-tag">${meta.tag}</span>` : ''}
+            </div>
             <span class="mono pill-count">${eaten}/${meta.maxCount}</span>
           </div>
           <div class="pill-desc">${meta.effectText(Math.max(1, eaten))}</div>
           <div class="pill-foot">
-            <span class="mono pill-cost">${maxed ? '已满' : `${formatNum(plan.herbs)}灵草 · ${formatNum(plan.stones)}灵石`}</span>
-            <button class="mini-act-btn ${plan.canAfford ? 'primary' : ''}" type="button" data-act="brew-pill" data-id="${id}" ${
-              !plan.canAfford ? 'disabled' : ''
+            <span class="mono pill-cost">${!unlocked ? '通关灵药秘境解锁古丹方' : maxed ? '已满' : `${formatNum(plan.herbs)}灵草 · ${formatNum(plan.stones)}灵石`}</span>
+            <button class="mini-act-btn ${canBrew ? 'primary' : ''}" type="button" data-act="brew-pill" data-id="${id}" ${
+              !canBrew ? 'disabled' : ''
             }>${btnText}</button>
           </div>
         </article>
@@ -980,20 +1333,19 @@ export class AppView {
     }).join('');
 
     this.sideBodyEl.innerHTML = `
+      ${subTabsHtml}
       <div class="panel-section-head">
         <div class="panel-head-left">
-          <span class="panel-section-title">五行灵根</span>
-          <span class="resonance-badge mono">共鸣+${resTier * 6}% · 差${nextNeed}重</span>
+          <span class="mono accent-herb">灵草 ${formatNum(save.herbs)}</span>
+          <button class="avg-upg-btn ${avgPills > 0 ? 'ready' : ''}" type="button" data-act="avg-pills" ${avgPills <= 0 ? 'disabled' : ''}>
+            一键均炼${avgPills > 0 ? ` +${avgPills}` : ''}
+          </button>
         </div>
         ${this.renderBulkBarHtml()}
       </div>
-      <div class="root-list">${rootsHtml}</div>
-
-      <div class="panel-section-head">
-        <span class="panel-section-title">洞府炼丹</span>
-        <span class="mono accent-herb">灵草 ${formatNum(save.herbs)}</span>
+      <div class="subpanel-scroll">
+        <div class="pill-grid">${pillsHtml}</div>
       </div>
-      <div class="pill-grid">${pillsHtml}</div>
     `;
   }
 
@@ -1038,12 +1390,43 @@ export class AppView {
       ['斩妖/最高层', `${formatNum(save.totalKills)} · ${save.maxFloor}层`],
     ];
 
+    const multPairs: Array<[string, string]> = [
+      ['大境乘区', `×${stats.realmBreakMult.toFixed(2)}`],
+      ['灵根共鸣', `×${stats.rootMult.toFixed(2)}`],
+      ['丹道乘区', `×${stats.pillMult.toFixed(2)}`],
+      ['灵兽共鸣', `×${stats.petAuraMult.toFixed(2)}`],
+      ['万妖图鉴', `×${stats.bestiaryDmgMult.toFixed(2)}`],
+      ['道果星图', `×${stats.talentDmgMult.toFixed(2)}`],
+      ['溢出转化', `×${stats.overflowDmgMult.toFixed(2)}`],
+      ['轮回飞升', `×${stats.ascensionMult.toFixed(2)}`],
+    ];
+
+    const avgEnh = this.engine.previewAverageEnhance();
     this.sideBodyEl.innerHTML = `
       <div class="panel-section-head">
-        <span class="panel-section-title">槽位淬炼</span>
+        <div class="panel-head-left">
+          <span class="panel-section-title">槽位淬炼</span>
+          <button class="avg-upg-btn ${avgEnh > 0 ? 'ready' : ''}" type="button" data-act="avg-enhance" ${avgEnh <= 0 ? 'disabled' : ''}>
+            一键均淬${avgEnh > 0 ? ` +${avgEnh}` : ''}
+          </button>
+        </div>
         ${this.renderBulkBarHtml()}
       </div>
       <div class="refine-list">${enhanceRows}</div>
+
+      <div class="panel-section-title">独立乘区</div>
+      <div class="mult-grid">
+        ${multPairs
+          .map(
+            ([k, v]) => `
+          <div class="mult-cell">
+            <span>${k}</span>
+            <strong class="mono accent-gold">${v}</strong>
+          </div>
+        `
+          )
+          .join('')}
+      </div>
 
       <div class="panel-section-title">道体属性</div>
       <div class="stats-grid">
@@ -1067,6 +1450,16 @@ export class AppView {
     if (report) {
       return `offline#${report.id}#${report.rawElapsedSec}#${report.kills}#${report.itemsKept.length}#${report.levelAfter}#${fmt}`;
     }
+    if (this.talentModalOpen) {
+      return `talent#open`;
+    }
+    if (this.towerModalOpen) {
+      const ch = this.engine.runtime.activeChallenge;
+      return `tower#${this.engine.save.towerCleared}#${this.engine.save.herbCleared}#${this.engine.save.swordCleared}#${this.engine.save.huntCleared}#${ch ? `${ch.mode}:${ch.stage}` : '-'}#${this.engine.save.totalBossKills}`;
+    }
+    if (this.bestiaryModalOpen) {
+      return `bestiary#${fmt}#${this.engine.save.totalKills}`;
+    }
     if (this.saveModalOpen) {
       return `save#${fmt}#${this.saveToast}`;
     }
@@ -1077,6 +1470,7 @@ export class AppView {
     this.lastModalSig = this.computeModalSignature();
     const report = this.engine.runtime.pendingOfflineReport;
     if (report) {
+      this.talentModal.unmount();
       const realmName = getSecretRealmTheme(report.floor).name;
       const leveledUp = report.levelAfter > report.levelBefore;
       const atCap =
@@ -1101,7 +1495,7 @@ export class AppView {
           <div class="modal-card offline-modal">
             <div class="modal-head-row">
               <h2 class="serif">离线收获</h2>
-              <span class="offline-time-pill mono">离线 ${formatDuration(report.rawElapsedSec)}${report.capped ? ' · 上限24时' : ''}</span>
+              <span class="offline-time-pill mono">离线 ${formatDuration(report.rawElapsedSec)}${report.capped ? ` · 上限${24 + this.engine.stats.extraOfflineHours}时` : ''}</span>
             </div>
             <div class="offline-meta">
               <span class="offline-floor mono">第 ${report.floor} 层 · ${realmName}</span>
@@ -1152,6 +1546,43 @@ export class AppView {
       return;
     }
 
+    if (this.talentModalOpen) {
+      this.talentModal.mount(this.modalHostEl, this.engine, () => {
+        this.talentModalOpen = false;
+        this.talentModal.unmount();
+        this.renderModals();
+      });
+      return;
+    }
+
+    this.talentModal.unmount();
+
+    if (this.towerModalOpen) {
+      this.towerModal.render(
+        this.modalHostEl,
+        this.engine,
+        () => {
+          this.towerModalOpen = false;
+          this.renderModals();
+        },
+        (mode, stage) => {
+          if (this.engine.challengeTrial(mode, stage)) {
+            this.towerModalOpen = false;
+            this.renderModals();
+          }
+        }
+      );
+      return;
+    }
+
+    if (this.bestiaryModalOpen) {
+      this.bestiaryModal.render(this.modalHostEl, this.engine, () => {
+        this.bestiaryModalOpen = false;
+        this.renderModals();
+      });
+      return;
+    }
+
     if (this.saveModalOpen) {
       const code = this.engine.exportSave();
       const fmt = this.engine.save.numberFormat;
@@ -1165,7 +1596,7 @@ export class AppView {
           <div class="modal-card">
             <div class="modal-head-row">
               <h2 class="serif">设置</h2>
-              <span class="version-tag mono">V0.2</span>
+              <span class="version-tag mono">V0.3</span>
             </div>
 
             <div class="setting-row">
@@ -1234,7 +1665,145 @@ export class AppView {
     this.modalHostEl.innerHTML = '';
   }
 
+  private handleDocumentMouseDown = (ev: MouseEvent): void => {
+    if (!this.salvagePopoverOpen) return;
+    const el = ev.target as HTMLElement | null;
+    if (!el) return;
+    if (el.closest('.salvage-popover') || el.closest('[data-act="toggle-salvage-popover"]')) {
+      return;
+    }
+    this.closeSalvagePopover();
+  };
+
+  private handleWindowResize = (): void => {
+    if (this.salvagePopoverOpen) {
+      this.closeSalvagePopover();
+    }
+  };
+
+  private openSalvagePopover(triggerBtn: HTMLElement): void {
+    const rect = triggerBtn.getBoundingClientRect();
+    const estH = 385;
+    const top =
+      rect.bottom + 6 + estH > window.innerHeight
+        ? Math.max(10, window.innerHeight - estH - 10)
+        : rect.bottom + 6;
+    const right = Math.max(10, window.innerWidth - rect.right);
+    this.salvagePopoverAnchor = { top: Math.round(top), right: Math.round(right) };
+    this.salvagePopoverOpen = true;
+    this.renderSalvagePopover();
+    this.lastPanelSig = '';
+    this.renderSidePanel();
+  }
+
+  private closeSalvagePopover(): void {
+    if (!this.salvagePopoverOpen) return;
+    this.salvagePopoverOpen = false;
+    this.salvagePopoverAnchor = null;
+    this.popoverHostEl.innerHTML = '';
+    this.lastPanelSig = '';
+    if (this.activeTab === 'bag') {
+      this.renderSidePanel();
+    }
+  }
+
+  private syncSalvagePopoverCount(): void {
+    const btn = this.popoverHostEl.querySelector<HTMLButtonElement>('[data-pop-act="apply-bag"]');
+    if (!btn) return;
+    const cfg = this.engine.save.autoSalvage;
+    const matchCount = cfg.enabled ? this.engine.countAutoSalvageMatchesInBag() : 0;
+    const nextText = `立即清理行囊${matchCount > 0 ? `(${matchCount})` : ''}`;
+    if (btn.textContent !== nextText) btn.textContent = nextText;
+    const disabled = !cfg.enabled || matchCount === 0;
+    if (btn.disabled !== disabled) btn.disabled = disabled;
+    btn.classList.toggle('primary', !disabled);
+  }
+
+  private renderSalvagePopover(): void {
+    if (!this.salvagePopoverOpen || !this.salvagePopoverAnchor) {
+      this.popoverHostEl.innerHTML = '';
+      return;
+    }
+    const cfg = this.engine.save.autoSalvage;
+    const matchCount = cfg.enabled ? this.engine.countAutoSalvageMatchesInBag() : 0;
+    const rarityGridHtml = RARITY_ORDER.map((rId) => {
+      const meta = RARITIES[rId];
+      const active = cfg.enabled && cfg.maxRarity === rId;
+      const inRange = cfg.enabled && cfg.maxRarity >= 0 && rId <= cfg.maxRarity;
+      const style = active
+        ? `border-color:${meta.color};color:${meta.color};background:${meta.bgTint};box-shadow:0 0 0 1px ${meta.color}55`
+        : inRange
+          ? `border-color:${meta.border};color:${meta.color};background:${meta.bgTint}`
+          : `color:${meta.color}bb`;
+      return `
+        <button class="sal-rarity-btn ${active ? 'active' : ''} ${inRange ? 'in-range' : ''}"
+                type="button" data-pop-act="set-rarity" data-val="${rId}" style="${style}">
+          ${rId === 0 ? '仅凡品' : `≤${meta.name}`}
+        </button>
+      `;
+    }).join('');
+
+    this.popoverHostEl.innerHTML = `
+      <div class="salvage-popover" style="top:${this.salvagePopoverAnchor.top}px;right:${this.salvagePopoverAnchor.right}px">
+        <div class="sal-pop-head">
+          <strong class="serif">自动炼化条件</strong>
+          <button class="sal-switch-btn ${cfg.enabled ? 'on' : ''}" type="button" data-pop-act="toggle-enabled">
+            ${cfg.enabled ? '已开启' : '已关闭'}
+          </button>
+        </div>
+
+        <div class="sal-pop-section">
+          <div class="sal-pop-label-row">
+            <span class="sal-pop-label">品质条件（炼化 ≤ 所选品质）</span>
+            <button class="sal-clear-rarity ${cfg.maxRarity < 0 ? 'active' : ''}" type="button" data-pop-act="set-rarity" data-val="-1">不按品质</button>
+          </div>
+          <div class="sal-rarity-grid">${rarityGridHtml}</div>
+        </div>
+
+        <div class="sal-pop-section">
+          <div class="sal-pop-label">战力清除条件（命中即炼化，击穿品质与套装限制）</div>
+          <button class="sal-cond-row warn-row ${cfg.salvageLowerPower ? 'on' : ''}" type="button" data-pop-act="toggle-salvage-lower">
+            <div class="sal-cond-copy">
+              <strong>清除更低战力</strong>
+              <small>无论品质高低，战力 ≤ 当前穿戴同槽位即炼化</small>
+            </div>
+            <span class="sal-cond-pill">${cfg.salvageLowerPower ? '✓ 开启' : '关闭'}</span>
+          </button>
+        </div>
+
+        <div class="sal-pop-section">
+          <div class="sal-pop-label">保护条件（未上锁装备的保留策略）</div>
+          <button class="sal-cond-row ${cfg.keepSets ? 'on' : ''}" type="button" data-pop-act="toggle-keep-sets">
+            <div class="sal-cond-copy">
+              <strong>保留套装装备</strong>
+              <small>${cfg.salvageLowerPower ? '仅防品质误炼；低战力套装仍由上方规则清除' : '青莲 / 九霄 / 玄武 / 太虚套装不被品质炼化'}</small>
+            </div>
+            <span class="sal-cond-pill">${cfg.keepSets ? '✓ 保留' : '不保留'}</span>
+          </button>
+          <button class="sal-cond-row ${cfg.keepHigherPower ? 'on' : ''}" type="button" data-pop-act="toggle-keep-higher">
+            <div class="sal-cond-copy">
+              <strong>保留更高战力</strong>
+              <small>战力高于当前同槽位穿戴的始终保留</small>
+            </div>
+            <span class="sal-cond-pill">${cfg.keepHigherPower ? '✓ 保留' : '不保留'}</span>
+          </button>
+        </div>
+
+        <div class="sal-pop-foot">
+          <button class="act-btn ${cfg.enabled && matchCount > 0 ? 'primary' : ''}" type="button"
+                  data-pop-act="apply-bag" ${!cfg.enabled || matchCount === 0 ? 'disabled' : ''}>
+            立即清理行囊${matchCount > 0 ? `(${matchCount})` : ''}
+          </button>
+          <button class="act-btn" type="button" data-pop-act="close">完成</button>
+        </div>
+      </div>
+    `;
+  }
+
   destroy(): void {
+    document.removeEventListener('mousedown', this.handleDocumentMouseDown);
+    window.removeEventListener('resize', this.handleWindowResize);
+    this.talentModal.unmount();
     this.sideResizeObserver?.disconnect();
     if (this.adjustRafId !== null) window.cancelAnimationFrame(this.adjustRafId);
     this.battleCanvas?.destroy();

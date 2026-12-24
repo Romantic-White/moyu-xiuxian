@@ -1,13 +1,29 @@
-import { ACTIVE_SKILL_ORDER, BASE_BAG_CAPACITY, MAX_BAG_CAPACITY, MAX_EQUIPPED_SKILLS } from './data';
+import {
+  ACTIVE_SKILL_ORDER,
+  BASE_BAG_CAPACITY,
+  getMaxActivePets,
+  getMaxEquippedSkills,
+  MAX_BAG_CAPACITY,
+  PET_ORDER,
+} from './data';
 import { createStarterWeapon } from './loot';
-import type { ActiveSkillId, RarityId, SaveData } from './types';
+import {
+  computeTalentBonuses,
+  findShortestPathToNode,
+  getSpentTalentPoints,
+  getTotalTalentPoints,
+  PET_SLOT_KEYSTONE_IDS,
+  SKILL_SLOT_KEYSTONE_IDS,
+  TALENT_TREE,
+} from './talents';
+import type { ActiveSkillId, AutoSalvageConfig, PetId, RarityId, SaveData } from './types';
 
 const STORAGE_KEY = 'moyu_xiuxian_save_v1';
 
 export function createInitialSave(): SaveData {
   const now = Date.now();
   return {
-    version: 3,
+    version: 4,
     daoName: '摸鱼散修',
     playerLevel: 1,
     tribulationStage: 0,
@@ -23,6 +39,13 @@ export function createInitialSave(): SaveData {
     autoAdvance: true,
     autoBreakthrough: false,
     autoSalvageRarity: -1,
+    autoSalvage: {
+      enabled: false,
+      maxRarity: 2,
+      salvageLowerPower: false,
+      keepSets: true,
+      keepHigherPower: true,
+    },
     equipped: {
       weapon: createStarterWeapon(),
       armor: null,
@@ -49,8 +72,23 @@ export function createInitialSave(): SaveData {
       blood_blade: 0,
       frost_bind: 0,
       star_fall: 0,
+      void_cleave: 0,
+      nether_flames: 0,
+      dao_aegis: 0,
+      heaven_tribulation: 0,
+      beast_roar: 0,
+      primordial_slash: 0,
       spirit_focus: 1,
       iron_body: 0,
+      tower_pass_fox: 0,
+      tower_pass_flame: 0,
+      tower_pass_sword: 0,
+      tower_pass_soul: 0,
+      tower_pass_thunder: 0,
+      tower_pass_star: 0,
+      tower_pass_dao: 0,
+      hunt_pass_slayer: 0,
+      hunt_pass_devour: 0,
     },
     equippedSkills: ['sword_slash'],
     roots: {
@@ -65,14 +103,37 @@ export function createInitialSave(): SaveData {
       fox: 0,
       turtle: 0,
       dragon: 0,
+      white_tiger: 0,
+      qilin: 0,
+      phoenix: 0,
+      roc: 0,
+      ice_phoenix: 0,
+      chaos_beast: 0,
     },
     activePet: null,
+    activePets: [],
     pills: {
       peiyuan: 0,
       juqi: 0,
       xisui: 0,
       wudao: 0,
+      jiuzhuan: 0,
+      hunyuan: 0,
+      zixiao: 0,
+      niepan: 0,
+      taixu_pill: 0,
+      hongmeng_pill: 0,
     },
+    bestiary: {},
+    talentNodes: ['origin'],
+    migrationTalentBonus: 0,
+    ascensionCount: 0,
+    ascensionPoints: 0,
+    ascensionBestFloor: 0,
+    towerCleared: 0,
+    herbCleared: 0,
+    swordCleared: 0,
+    huntCleared: 0,
     pityMid: 0,
     pityHigh: 0,
     soundEnabled: false,
@@ -86,12 +147,14 @@ function sanitizeSave(raw: unknown): SaveData {
   const fresh = createInitialSave();
   if (!raw || typeof raw !== 'object') return fresh;
   const obj = raw as Record<string, unknown>;
-  const isLegacyV1 = obj.version === 1;
+  const rawVersion = Number(obj.version) || 1;
+  const isLegacyV1 = rawVersion === 1;
+  const needsSlotStarMigration = rawVersion < 4;
 
   const rawBag = Array.isArray(obj.bag) ? (obj.bag as SaveData['bag']) : [];
   const migratedBag = rawBag.slice(0, MAX_BAG_CAPACITY).map((it) => ({
     ...it,
-    rarity: Math.max(0, Math.min(8, Math.floor(Number(it.rarity) || 0))) as RarityId,
+    rarity: Math.max(0, Math.min(11, Math.floor(Number(it.rarity) || 0))) as RarityId,
     itemLevel: Math.max(1, Math.floor(Number(it.itemLevel) || 1)),
     locked: isLegacyV1 ? false : Boolean(it.locked),
   }));
@@ -107,22 +170,6 @@ function sanitizeSave(raw: unknown): SaveData {
     ...((obj.skills as Partial<SaveData['skills']>) ?? {}),
   };
 
-  const rawEqSkills = Array.isArray(obj.equippedSkills)
-    ? (obj.equippedSkills as ActiveSkillId[])
-    : ACTIVE_SKILL_ORDER.filter((id) => (mergedSkills[id] ?? 0) > 0).slice(0, MAX_EQUIPPED_SKILLS);
-
-  const validActiveSet = new Set<string>(ACTIVE_SKILL_ORDER);
-  const equippedSkills: ActiveSkillId[] = [];
-  for (const id of rawEqSkills) {
-    if (validActiveSet.has(id) && (mergedSkills[id] ?? 0) > 0 && !equippedSkills.includes(id)) {
-      equippedSkills.push(id);
-    }
-    if (equippedSkills.length >= MAX_EQUIPPED_SKILLS) break;
-  }
-  if (equippedSkills.length === 0 && mergedSkills.sword_slash > 0) {
-    equippedSkills.push('sword_slash');
-  }
-
   const rawPlayerLv = Number(obj.playerLevel);
   const legacyRealmTier = Math.max(0, Math.floor(Number(obj.realmTier) || 0));
   const playerLevel =
@@ -131,14 +178,184 @@ function sanitizeSave(raw: unknown): SaveData {
       : Math.max(1, legacyRealmTier * 5 + 1);
   // 与每 100 级一次阶段渡劫对齐（0~99 => 0, 100~199 => 1, ..., 2700+ => 27）
   const tribulationStage = Math.min(27, Math.floor(playerLevel / 100));
+  const ascensionCount = Math.max(0, Math.floor(Number(obj.ascensionCount) || 0));
+  const ascensionPoints = Math.max(0, Math.floor(Number(obj.ascensionPoints) || 0));
+  const ascensionBestFloor = Math.max(0, Math.floor(Number(obj.ascensionBestFloor) || 0));
+  const towerCleared = Math.max(0, Math.floor(Number(obj.towerCleared) || 0));
+  const herbCleared = Math.max(0, Math.floor(Number(obj.herbCleared) || 0));
+  const swordCleared = Math.max(0, Math.floor(Number(obj.swordCleared) || 0));
+  const huntCleared = Math.max(0, Math.floor(Number(obj.huntCleared) || 0));
+  let migrationTalentBonus = Math.max(0, Math.floor(Number(obj.migrationTalentBonus) || 0));
+
+  const mergedPets: SaveData['pets'] = {
+    ...fresh.pets,
+    ...((obj.pets as Partial<SaveData['pets']>) ?? {}),
+  };
+
+  // 先识别旧档已有效装配的神通与灵兽列表（用于判断是否已解锁额外槽位）
+  const validActiveSet = new Set<string>(ACTIVE_SKILL_ORDER);
+  const rawEqCandidates: ActiveSkillId[] = Array.isArray(obj.equippedSkills)
+    ? (obj.equippedSkills as ActiveSkillId[])
+    : ACTIVE_SKILL_ORDER.filter((id) => (mergedSkills[id] ?? 0) > 0);
+  const dedupValidEqSkills: ActiveSkillId[] = [];
+  for (const id of rawEqCandidates) {
+    if (validActiveSet.has(id) && (mergedSkills[id] ?? 0) > 0 && !dedupValidEqSkills.includes(id)) {
+      dedupValidEqSkills.push(id);
+    }
+  }
+
+  const validPetSet = new Set<string>(PET_ORDER);
+  const rawActivePetCandidates: PetId[] = Array.isArray(obj.activePets)
+    ? (obj.activePets as PetId[])
+    : typeof obj.activePet === 'string' && validPetSet.has(obj.activePet)
+      ? [obj.activePet as PetId]
+      : [];
+  const dedupValidActivePets: PetId[] = [];
+  for (const pid of rawActivePetCandidates) {
+    if (validPetSet.has(pid) && (mergedPets[pid] ?? 0) > 0 && !dedupValidActivePets.includes(pid)) {
+      dedupValidActivePets.push(pid);
+    }
+  }
+
+  // 清洗已点星图节点（永远保留 origin）
+  const rawTalents = Array.isArray(obj.talentNodes) ? (obj.talentNodes as string[]) : ['origin'];
+  let talentSet = new Set<string>(['origin']);
+  for (const tid of rawTalents) {
+    if (typeof tid === 'string' && TALENT_TREE.byId.has(tid)) {
+      talentSet.add(tid);
+    }
+  }
+
+  const makeBudgetProbe = (nodes: string[], migBonus: number): SaveData => ({
+    ...fresh,
+    playerLevel,
+    tribulationStage,
+    ascensionCount,
+    ascensionPoints,
+    ascensionBestFloor,
+    towerCleared,
+    herbCleared,
+    swordCleared,
+    huntCleared,
+    migrationTalentBonus: migBonus,
+    talentNodes: nodes,
+  });
+
+  // 梯度星图改版兼容：若迁移前已点总消耗已超出总可用点数，先洗点保留全部点数重配
+  if (
+    getSpentTalentPoints(makeBudgetProbe(Array.from(talentSet), migrationTalentBonus)) >
+    getTotalTalentPoints(makeBudgetProbe(Array.from(talentSet), migrationTalentBonus))
+  ) {
+    talentSet = new Set<string>(['origin']);
+  }
+
+  // v3→v4 旧档槽位星图化一次性迁移：保留旧档已解锁的额外主动神通槽/灵兽位，沿最短路径点亮对应星图基石
+  if (needsSlotStarMigration) {
+    const legacySkillExtra = Math.min(
+      SKILL_SLOT_KEYSTONE_IDS.length,
+      Math.max(
+        (playerLevel >= 300 ? 1 : 0) + (huntCleared >= 6 ? 1 : 0),
+        Math.max(0, dedupValidEqSkills.length - 4)
+      )
+    );
+    const legacyPetExtra = Math.min(
+      PET_SLOT_KEYSTONE_IDS.length,
+      Math.max(playerLevel >= 600 ? 1 : 0, Math.max(0, dedupValidActivePets.length - 1))
+    );
+
+    const curBonus = computeTalentBonuses({ ...fresh, talentNodes: Array.from(talentSet) });
+    let needSkillKeys = Math.max(0, legacySkillExtra - curBonus.maxSkillsBonus);
+    for (const keyId of SKILL_SLOT_KEYSTONE_IDS) {
+      if (needSkillKeys <= 0) break;
+      if (talentSet.has(keyId)) continue;
+      const path = findShortestPathToNode(talentSet, keyId);
+      if (path) {
+        for (const nid of path) talentSet.add(nid);
+        needSkillKeys -= 1;
+      }
+    }
+
+    let needPetKeys = Math.max(0, legacyPetExtra - curBonus.maxPetsBonus);
+    for (const keyId of PET_SLOT_KEYSTONE_IDS) {
+      if (needPetKeys <= 0) break;
+      if (talentSet.has(keyId)) continue;
+      const path = findShortestPathToNode(talentSet, keyId);
+      if (path) {
+        for (const nid of path) talentSet.add(nid);
+        needPetKeys -= 1;
+      }
+    }
+
+    // 优先消耗玩家当前未花掉的道果点；若不够则补足差额，不洗点也不倒扣原有加点
+    const probeAfter = makeBudgetProbe(Array.from(talentSet), migrationTalentBonus);
+    const spentAfter = getSpentTalentPoints(probeAfter);
+    const totalBefore = getTotalTalentPoints(probeAfter);
+    if (spentAfter > totalBefore) {
+      migrationTalentBonus += spentAfter - totalBefore;
+    }
+  }
+
+  const talentNodes = Array.from(talentSet);
+  const talentPreview = computeTalentBonuses({ ...fresh, talentNodes });
+  const maxSkillSlots = getMaxEquippedSkills(talentPreview.maxSkillsBonus);
+  const maxPets = getMaxActivePets(talentPreview.maxPetsBonus);
+
+  const equippedSkills: ActiveSkillId[] = dedupValidEqSkills.slice(0, maxSkillSlots);
+  if (equippedSkills.length === 0 && mergedSkills.sword_slash > 0) {
+    equippedSkills.push('sword_slash');
+  }
+
+  const activePets: PetId[] = dedupValidActivePets.slice(0, maxPets);
+
+  // 清洗妖兽图鉴击杀记录
+  const bestiary: Record<string, number> = {};
+  if (obj.bestiary && typeof obj.bestiary === 'object') {
+    for (const [k, v] of Object.entries(obj.bestiary as Record<string, unknown>)) {
+      const cnt = Math.floor(Number(v) || 0);
+      if (cnt > 0) {
+        bestiary[k] = cnt;
+      }
+    }
+  }
+
+  // 清洗自动炼化多条件配置（兼容旧版 autoSalvageRarity）
+  const rawLegacySal = Number(obj.autoSalvageRarity);
+  const rawSalCfg = obj.autoSalvage as Partial<AutoSalvageConfig> | undefined;
+  let autoSalvage: AutoSalvageConfig;
+  if (rawSalCfg && typeof rawSalCfg === 'object') {
+    const rawR = Math.floor(Number(rawSalCfg.maxRarity));
+    const maxRarity = (
+      Number.isFinite(rawR) ? Math.max(-1, Math.min(11, rawR)) : 2
+    ) as AutoSalvageConfig['maxRarity'];
+    autoSalvage = {
+      enabled: Boolean(rawSalCfg.enabled),
+      maxRarity,
+      salvageLowerPower: Boolean(rawSalCfg.salvageLowerPower),
+      keepSets: rawSalCfg.keepSets !== undefined ? Boolean(rawSalCfg.keepSets) : true,
+      keepHigherPower:
+        rawSalCfg.keepHigherPower !== undefined ? Boolean(rawSalCfg.keepHigherPower) : true,
+    };
+  } else if (Number.isFinite(rawLegacySal) && rawLegacySal >= 0) {
+    autoSalvage = {
+      enabled: true,
+      maxRarity: Math.max(0, Math.min(11, Math.floor(rawLegacySal))) as RarityId,
+      salvageLowerPower: false,
+      keepSets: true,
+      keepHigherPower: true,
+    };
+  } else {
+    autoSalvage = { ...fresh.autoSalvage };
+  }
 
   const merged: SaveData = {
     ...fresh,
     ...(obj as Partial<SaveData>),
-    version: 3,
+    version: 4,
     playerLevel,
     tribulationStage,
     bagCapacity: computedCap,
+    autoSalvage,
+    autoSalvageRarity: autoSalvage.enabled ? autoSalvage.maxRarity : -1,
     equipped: {
       ...fresh.equipped,
       ...((obj.equipped as Partial<SaveData['equipped']>) ?? {}),
@@ -153,14 +370,23 @@ function sanitizeSave(raw: unknown): SaveData {
       ...fresh.roots,
       ...((obj.roots as Partial<SaveData['roots']>) ?? {}),
     },
-    pets: {
-      ...fresh.pets,
-      ...((obj.pets as Partial<SaveData['pets']>) ?? {}),
-    },
+    pets: mergedPets,
+    activePets,
+    activePet: activePets[0] ?? null,
     pills: {
       ...fresh.pills,
       ...((obj.pills as Partial<SaveData['pills']>) ?? {}),
     },
+    bestiary,
+    talentNodes,
+    migrationTalentBonus,
+    ascensionCount,
+    ascensionPoints,
+    ascensionBestFloor,
+    towerCleared,
+    herbCleared,
+    swordCleared,
+    huntCleared,
     bag: migratedBag,
     pityMid: Math.max(0, Math.floor(Number(obj.pityMid ?? obj.pityEpic ?? 0) || 0)),
     pityHigh: Math.max(0, Math.floor(Number(obj.pityHigh ?? obj.pityLegend ?? 0) || 0)),
@@ -169,6 +395,20 @@ function sanitizeSave(raw: unknown): SaveData {
   merged.floor = Math.max(1, Math.floor(Number(merged.floor) || 1));
   merged.maxFloor = Math.max(merged.floor, Math.floor(Number(merged.maxFloor) || 1));
   merged.wave = Math.max(1, Math.min(5, Math.floor(Number(merged.wave) || 1)));
+
+  // 兜底校验：确保已消耗点数绝不超总可用点数
+  if (getSpentTalentPoints(merged) > getTotalTalentPoints(merged)) {
+    merged.talentNodes = ['origin'];
+    const baseMaxPets = getMaxActivePets(0);
+    if (merged.activePets.length > baseMaxPets) {
+      merged.activePets = merged.activePets.slice(0, baseMaxPets);
+      merged.activePet = merged.activePets[0] ?? null;
+    }
+    const baseMaxSkills = getMaxEquippedSkills(0);
+    if (merged.equippedSkills.length > baseMaxSkills) {
+      merged.equippedSkills = merged.equippedSkills.slice(0, baseMaxSkills);
+    }
+  }
   merged.qi = Math.max(0, Number(merged.qi) || 0);
   merged.stones = Math.max(0, Math.floor(Number(merged.stones) || 0));
   merged.herbs = Math.max(0, Math.floor(Number(merged.herbs ?? fresh.herbs) || 0));
@@ -184,7 +424,12 @@ export function loadSave(): SaveData {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (!raw) return createInitialSave();
-    return sanitizeSave(JSON.parse(raw));
+    const parsed = JSON.parse(raw);
+    const sanitized = sanitizeSave(parsed);
+    if (parsed && typeof parsed === 'object' && (Number((parsed as Record<string, unknown>).version) || 1) < 4) {
+      writeSave(sanitized);
+    }
+    return sanitized;
   } catch {
     return createInitialSave();
   }
@@ -214,14 +459,17 @@ export function exportSaveCode(save: SaveData): string {
   for (let i = 0; i < bytes.length; i += 1) {
     binary += String.fromCharCode(bytes[i]);
   }
-  return `MOYU3:${btoa(binary)}`;
+  return `MOYU4:${btoa(binary)}`;
 }
 
 export function importSaveCode(code: string): SaveData | null {
   try {
     const trimmed = code.trim();
     const payload =
-      trimmed.startsWith('MOYU3:') || trimmed.startsWith('MOYU2:') || trimmed.startsWith('MOYU1:')
+      trimmed.startsWith('MOYU4:') ||
+      trimmed.startsWith('MOYU3:') ||
+      trimmed.startsWith('MOYU2:') ||
+      trimmed.startsWith('MOYU1:')
         ? trimmed.slice(6)
         : trimmed;
     const binary = atob(payload);
@@ -234,7 +482,7 @@ export function importSaveCode(code: string): SaveData | null {
     if (
       !parsed ||
       typeof parsed !== 'object' ||
-      (parsed.version !== 1 && parsed.version !== 2 && parsed.version !== 3)
+      (parsed.version !== 1 && parsed.version !== 2 && parsed.version !== 3 && parsed.version !== 4)
     ) {
       return null;
     }

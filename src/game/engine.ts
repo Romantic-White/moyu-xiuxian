@@ -3,8 +3,14 @@ import { SoundSynth } from './audio';
 import {
   addItemToBagOrSalvage,
   computeAndApplyOfflineProgress,
+  shouldAutoSalvageItem,
+  spawnHerbTrialWave,
+  spawnHuntTrialWave,
+  spawnSwordTrialWave,
+  spawnTowerWave,
   spawnWave,
   stepCombat,
+  TOWER_TIME_LIMIT,
   tryCastSkill,
 } from './combat';
 import {
@@ -13,32 +19,52 @@ import {
   BAG_EXPAND_STEP,
   calcBulkPill,
   calcBulkUpgrade,
+  ELEMENT_ROOT_ORDER,
   ELEMENT_ROOTS,
   getBagExpandCost,
   getBreakthroughConfig,
   getForgeCost,
   getPetUpgradeCost,
+  getPillCost,
   getQiRequired,
   getRealmDisplay,
   getRootUpgradeCost,
   getSkillUpgradeCost,
   getSlotEnhanceCost,
+  getTowerStageConfig,
+  HERB_TRIALS,
+  HUNT_TRIALS,
   isAtTribulationCap,
+  isPetUnlocked,
+  isPillUnlocked,
+  isSkillUnlocked,
   MAX_BAG_CAPACITY,
-  MAX_EQUIPPED_SKILLS,
+  PASSIVE_SKILL_ORDER,
   PETS,
+  PILL_ORDER,
   PILLS,
   RARITIES,
+  SKILL_ORDER,
   SKILLS,
   SLOT_ORDER,
   SLOTS,
+  SWORD_TRIALS,
   type BulkMode,
 } from './data';
 import { generateEquipment, getSalvageValue } from './loot';
 import { clearSave, createInitialSave, exportSaveCode, importSaveCode, loadSave, writeSave } from './save';
 import { canEquipItem, computePlayerStats, getEquipPowerDelta } from './stats';
+import {
+  calcAscensionPreview,
+  canRefundTalentNode,
+  findShortestPathToNode,
+  getAvailableTalentPoints,
+  getPathTalentCost,
+} from './talents';
 import type {
   ActiveSkillId,
+  AutoSalvageConfig,
+  ChallengeMode,
   CombatLogEntry,
   ComputedStats,
   ElementRootId,
@@ -88,19 +114,13 @@ export class GameEngine {
       playerShield: 0,
       playerAtkTimer: 0.4,
       petAtkTimer: 1.5,
-      skillCooldowns: {
-        sword_slash: 0,
-        sky_thunder: 0,
-        lotus_guard: 0,
-        flame_ring: 0,
-        myriad_swords: 0,
-        blood_blade: 0,
-        frost_bind: 0,
-        star_fall: 0,
-        spirit_focus: 0,
-        iron_body: 0,
-      },
+      skillCooldowns: Object.fromEntries(SKILL_ORDER.map((id) => [id, 0])) as Record<
+        SkillId,
+        number
+      >,
       enemies: spawnWave(this.save.floor, this.save.wave === 5),
+      activeTowerStage: null,
+      activeChallenge: null,
       recoveringTimer: 0,
       bossTimer: 45,
       dpsWindowDamage: 0,
@@ -109,7 +129,9 @@ export class GameEngine {
       pendingOfflineReport: offlineReport,
     };
 
+    this.unlockEligibleSkills();
     this.processAutoLevelUps(false);
+    this.stats = computePlayerStats(this.save);
     this.runtime.playerHp = this.stats.maxHp;
 
     if (offlineReport) {
@@ -203,14 +225,15 @@ export class GameEngine {
 
     const prev = this.runtime.pendingOfflineReport;
     if (prev) {
+      const maxOfflineSec = (24 + this.stats.extraOfflineHours) * 3600;
       const mergedItems = [...prev.itemsKept, ...report.itemsKept].sort((a, b) =>
         b.rarity !== a.rarity ? b.rarity - a.rarity : b.power - a.power
       );
       this.runtime.pendingOfflineReport = {
         id: report.id,
         rawElapsedSec: prev.rawElapsedSec + report.rawElapsedSec,
-        elapsedSec: Math.min(24 * 3600, prev.elapsedSec + report.elapsedSec),
-        capped: prev.capped || report.capped || prev.elapsedSec + report.elapsedSec > 24 * 3600,
+        elapsedSec: Math.min(maxOfflineSec, prev.elapsedSec + report.elapsedSec),
+        capped: prev.capped || report.capped || prev.elapsedSec + report.elapsedSec > maxOfflineSec,
         floor: report.floor,
         levelBefore: prev.levelBefore,
         levelAfter: report.levelAfter,
@@ -321,12 +344,13 @@ export class GameEngine {
   }
 
   private unlockEligibleSkills(): void {
-    for (const id of Object.keys(SKILLS) as SkillId[]) {
-      if (this.save.skills[id] === 0 && this.save.playerLevel >= SKILLS[id].unlockLevel) {
+    const maxSlots = this.stats.maxEquippedSkills;
+    for (const id of SKILL_ORDER) {
+      if (this.save.skills[id] === 0 && isSkillUnlocked(this.save, id)) {
         this.save.skills[id] = 1;
         if (
           SKILLS[id].kind === 'active' &&
-          this.save.equippedSkills.length < MAX_EQUIPPED_SKILLS &&
+          this.save.equippedSkills.length < maxSlots &&
           !this.save.equippedSkills.includes(id as ActiveSkillId)
         ) {
           this.save.equippedSkills.push(id as ActiveSkillId);
@@ -499,12 +523,13 @@ export class GameEngine {
 
   toggleEquipSkill(skillId: ActiveSkillId): void {
     if ((this.save.skills[skillId] ?? 0) <= 0) return;
+    const maxSlots = this.stats.maxEquippedSkills;
     const idx = this.save.equippedSkills.indexOf(skillId);
     if (idx >= 0) {
       if (this.save.equippedSkills.length <= 1) return;
       this.save.equippedSkills.splice(idx, 1);
     } else {
-      if (this.save.equippedSkills.length >= MAX_EQUIPPED_SKILLS) return;
+      if (this.save.equippedSkills.length >= maxSlots) return;
       this.save.equippedSkills.push(skillId);
     }
     writeSave(this.save);
@@ -642,9 +667,66 @@ export class GameEngine {
   }
 
   setAutoSalvageRarity(rarity: number): void {
-    this.save.autoSalvageRarity = rarity;
+    if (rarity < 0) {
+      this.save.autoSalvage.enabled = false;
+      this.save.autoSalvageRarity = -1;
+    } else {
+      const clamped = Math.max(0, Math.min(11, Math.floor(rarity))) as AutoSalvageConfig['maxRarity'];
+      this.save.autoSalvage.enabled = true;
+      this.save.autoSalvage.maxRarity = clamped;
+      this.save.autoSalvageRarity = clamped;
+    }
     writeSave(this.save);
     this.emitState();
+  }
+
+  updateAutoSalvageConfig(patch: Partial<AutoSalvageConfig>): void {
+    const cur = this.save.autoSalvage;
+    this.save.autoSalvage = {
+      enabled: patch.enabled !== undefined ? patch.enabled : cur.enabled,
+      maxRarity: patch.maxRarity !== undefined ? patch.maxRarity : cur.maxRarity,
+      salvageLowerPower:
+        patch.salvageLowerPower !== undefined ? patch.salvageLowerPower : cur.salvageLowerPower,
+      keepSets: patch.keepSets !== undefined ? patch.keepSets : cur.keepSets,
+      keepHigherPower:
+        patch.keepHigherPower !== undefined ? patch.keepHigherPower : cur.keepHigherPower,
+    };
+    this.save.autoSalvageRarity = this.save.autoSalvage.enabled
+      ? this.save.autoSalvage.maxRarity
+      : -1;
+    writeSave(this.save);
+    this.emitState();
+  }
+
+  countAutoSalvageMatchesInBag(): number {
+    let count = 0;
+    for (const item of this.save.bag) {
+      if (shouldAutoSalvageItem(this.save, item)) count += 1;
+    }
+    return count;
+  }
+
+  applyAutoSalvageToBag(): { count: number; stones: number } {
+    if (!this.save.autoSalvage.enabled) return { count: 0, stones: 0 };
+    let count = 0;
+    let stones = 0;
+    const kept: EquipmentItem[] = [];
+    for (const item of this.save.bag) {
+      if (shouldAutoSalvageItem(this.save, item)) {
+        count += 1;
+        stones += getSalvageValue(item);
+      } else {
+        kept.push(item);
+      }
+    }
+    if (count > 0) {
+      this.save.bag = kept;
+      this.save.stones += stones;
+      this.pushLog(`按自动炼化规则清理 ${count} 件 +${formatNum(stones)}灵石`, 'normal');
+      writeSave(this.save);
+      this.emitState();
+    }
+    return { count, stones };
   }
 
   enhanceSlot(slot: EquipSlot, mode: BulkMode = '1'): boolean {
@@ -688,7 +770,7 @@ export class GameEngine {
   upgradeSkill(skillId: SkillId, mode: BulkMode = '1'): boolean {
     const def = SKILLS[skillId];
     const lv = this.save.skills[skillId] ?? 0;
-    if (this.save.playerLevel < def.unlockLevel) return false;
+    if (!isSkillUnlocked(this.save, skillId)) return false;
     if (lv >= def.maxLevel) return false;
     // 未领悟时先单次领悟，已领悟后按档位批量升级
     const effMode: BulkMode = lv === 0 ? '1' : mode;
@@ -701,7 +783,7 @@ export class GameEngine {
     if (
       lv === 0 &&
       def.kind === 'active' &&
-      this.save.equippedSkills.length < MAX_EQUIPPED_SKILLS &&
+      this.save.equippedSkills.length < this.stats.maxEquippedSkills &&
       ACTIVE_SKILL_ORDER.includes(skillId as ActiveSkillId) &&
       !this.save.equippedSkills.includes(skillId as ActiveSkillId)
     ) {
@@ -728,6 +810,7 @@ export class GameEngine {
   }
 
   upgradeOrUnlockPet(petId: PetId, mode: BulkMode = '1'): boolean {
+    if (!isPetUnlocked(this.save, petId)) return false;
     const lv = this.save.pets[petId] ?? 0;
     const effMode: BulkMode = lv === 0 ? '1' : mode;
     const plan = calcBulkUpgrade(lv, 999, this.save.stones, effMode, (l) =>
@@ -736,8 +819,15 @@ export class GameEngine {
     if (!plan.canAfford || plan.count <= 0) return false;
     this.save.stones -= plan.cost;
     this.save.pets[petId] = lv + plan.count;
-    if (!this.save.activePet) {
+    if (this.save.activePets.length === 0) {
+      this.save.activePets = [petId];
       this.save.activePet = petId;
+    } else if (
+      this.save.activePets.length < this.stats.maxActivePets &&
+      !this.save.activePets.includes(petId)
+    ) {
+      this.save.activePets.push(petId);
+      this.save.activePet = this.save.activePets[0];
     }
     this.recomputeStatsPreserveHp();
     this.pushLog(
@@ -751,15 +841,118 @@ export class GameEngine {
 
   setActivePet(petId: PetId): void {
     if ((this.save.pets[petId] ?? 0) <= 0) return;
-    if (this.save.activePet === petId) return;
-    this.save.activePet = petId;
-    this.runtime.petAtkTimer = 1.0;
+    const maxPets = this.stats.maxActivePets;
+    const idx = this.save.activePets.indexOf(petId);
+    if (idx >= 0) {
+      // 多灵兽时允许点击下阵；仅剩1只时保持出战
+      if (this.save.activePets.length <= 1) return;
+      this.save.activePets.splice(idx, 1);
+    } else if (this.save.activePets.length < maxPets) {
+      this.save.activePets.push(petId);
+    } else {
+      // 槽位满时替换最早的一只
+      this.save.activePets.shift();
+      this.save.activePets.push(petId);
+    }
+    this.save.activePet = this.save.activePets[0] ?? null;
+    this.runtime.petAtkTimer = 0.8;
     this.recomputeStatsPreserveHp();
     writeSave(this.save);
     this.emitState();
   }
 
+  /** 道果星图：沿最小道果消耗路径加点（支持单点或一次连点整条最省路径） */
+  allocateTalentNode(targetId: string): boolean {
+    const allocated = new Set<string>(this.save.talentNodes ?? ['origin']);
+    allocated.add('origin');
+    const path = findShortestPathToNode(allocated, targetId);
+    if (!path || path.length === 0) return false;
+    const avail = getAvailableTalentPoints(this.save);
+    const totalCost = getPathTalentCost(path);
+    if (avail < totalCost) return false;
+    for (const id of path) {
+      allocated.add(id);
+    }
+    this.save.talentNodes = Array.from(allocated);
+    this.recomputeStatsPreserveHp();
+    writeSave(this.save);
+    this.emitState();
+    return true;
+  }
+
+  /** 道果星图：右键退点（保证剩余星图仍连通至原点，并自动对齐灵兽/神通出战槽上限） */
+  refundTalentNode(nodeId: string): boolean {
+    const allocated = new Set<string>(this.save.talentNodes ?? ['origin']);
+    if (!canRefundTalentNode(allocated, nodeId)) return false;
+    allocated.delete(nodeId);
+    this.save.talentNodes = Array.from(allocated);
+    this.recomputeStatsPreserveHp();
+    let trimmed = false;
+    if (this.save.activePets.length > this.stats.maxActivePets) {
+      this.save.activePets = this.save.activePets.slice(0, this.stats.maxActivePets);
+      this.save.activePet = this.save.activePets[0] ?? null;
+      trimmed = true;
+    }
+    if (this.save.equippedSkills.length > this.stats.maxEquippedSkills) {
+      this.save.equippedSkills = this.save.equippedSkills.slice(0, this.stats.maxEquippedSkills);
+      trimmed = true;
+    }
+    if (trimmed) this.recomputeStatsPreserveHp();
+    writeSave(this.save);
+    this.emitState();
+    return true;
+  }
+
+  /** 道果星图：一键洗点重置 */
+  resetTalentTree(): void {
+    if ((this.save.talentNodes?.length ?? 1) <= 1) return;
+    this.save.talentNodes = ['origin'];
+    this.recomputeStatsPreserveHp();
+    let trimmed = false;
+    if (this.save.activePets.length > this.stats.maxActivePets) {
+      this.save.activePets = this.save.activePets.slice(0, this.stats.maxActivePets);
+      this.save.activePet = this.save.activePets[0] ?? null;
+      trimmed = true;
+    }
+    if (this.save.equippedSkills.length > this.stats.maxEquippedSkills) {
+      this.save.equippedSkills = this.save.equippedSkills.slice(0, this.stats.maxEquippedSkills);
+      trimmed = true;
+    }
+    if (trimmed) this.recomputeStatsPreserveHp();
+    this.pushLog('道果星图已重塑，点数全部返还', 'system');
+    writeSave(this.save);
+    this.emitState();
+  }
+
+  /** 兵解飞升：重置爬塔层数，永久保留境界/图鉴/装备/星图，结算轮回道果点与永久乘区 */
+  performAscension(): boolean {
+    const preview = calcAscensionPreview(this.save);
+    if (!preview.canAscend) return false;
+    this.save.ascensionBestFloor = Math.max(this.save.ascensionBestFloor ?? 0, this.save.maxFloor);
+    this.save.ascensionCount = (this.save.ascensionCount ?? 0) + 1;
+    this.save.ascensionPoints = (this.save.ascensionPoints ?? 0) + preview.pointsGain;
+    this.save.floor = 1;
+    this.save.maxFloor = 1;
+    this.save.wave = 1;
+    this.save.autoAdvance = true;
+    this.runtime.activeTowerStage = null;
+    this.runtime.activeChallenge = null;
+    this.runtime.recoveringTimer = 0;
+    this.runtime.enemies = spawnWave(1, false);
+    this.recomputeStatsPreserveHp();
+    this.runtime.playerHp = this.stats.maxHp;
+    this.pushLog(
+      `第 ${this.save.ascensionCount} 次兵解飞升！获 +${preview.pointsGain} 道果，轮回乘区 ×${preview.nextAscensionMult.toFixed(2)}`,
+      'realm'
+    );
+    this.emitVisual({ type: 'breakthrough', label: `兵解飞升 +${preview.pointsGain}道果` });
+    writeSave(this.save);
+    this.emitState();
+    return true;
+  }
+
   brewPill(pillId: PillId, mode: BulkMode = '1'): boolean {
+    if (!isPillUnlocked(this.save, pillId)) return false;
     const meta = PILLS[pillId];
     const eaten = this.save.pills[pillId] ?? 0;
     const plan = calcBulkPill(pillId, eaten, this.save.herbs, this.save.stones, mode);
@@ -774,6 +967,251 @@ export class GameEngine {
     return true;
   }
 
+  // ===== 六大养成模块：一键平均升级（总是优先抬升当前最低等级目标） =====
+
+  private simulateStoneAverage<T extends string>(
+    targets: T[],
+    getLv: (id: T) => number,
+    getMax: (id: T) => number,
+    getCost: (id: T, lv: number) => number,
+    cap = 600
+  ): { totalSteps: number; totalCost: number; nextLevels: Map<T, number> } {
+    const nextLevels = new Map<T, number>();
+    for (const id of targets) nextLevels.set(id, getLv(id));
+    let stonesLeft = this.save.stones;
+    let totalSteps = 0;
+    let totalCost = 0;
+
+    for (let iter = 0; iter < cap; iter += 1) {
+      let bestId: T | null = null;
+      let bestLv = Infinity;
+      let bestCost = Infinity;
+      for (const id of targets) {
+        const curLv = nextLevels.get(id) ?? 0;
+        if (curLv >= getMax(id)) continue;
+        const c = getCost(id, curLv);
+        if (c > stonesLeft) continue;
+        if (curLv < bestLv || (curLv === bestLv && c < bestCost)) {
+          bestLv = curLv;
+          bestCost = c;
+          bestId = id;
+        }
+      }
+      if (!bestId) break;
+      stonesLeft -= bestCost;
+      totalCost += bestCost;
+      totalSteps += 1;
+      nextLevels.set(bestId, (nextLevels.get(bestId) ?? 0) + 1);
+    }
+    return { totalSteps, totalCost, nextLevels };
+  }
+
+  previewAverageEquippedSkills(): number {
+    const targets = this.save.equippedSkills.filter((id) => isSkillUnlocked(this.save, id));
+    return this.simulateStoneAverage(
+      targets,
+      (id) => this.save.skills[id] ?? 0,
+      (id) => SKILLS[id].maxLevel,
+      (id, lv) => getSkillUpgradeCost(id, lv)
+    ).totalSteps;
+  }
+
+  upgradeEquippedSkillsAverage(): number {
+    const targets = this.save.equippedSkills.filter((id) => isSkillUnlocked(this.save, id));
+    const sim = this.simulateStoneAverage(
+      targets,
+      (id) => this.save.skills[id] ?? 0,
+      (id) => SKILLS[id].maxLevel,
+      (id, lv) => getSkillUpgradeCost(id, lv)
+    );
+    if (sim.totalSteps <= 0) return 0;
+    this.save.stones -= sim.totalCost;
+    for (const [id, lv] of sim.nextLevels) {
+      this.save.skills[id] = lv;
+    }
+    this.recomputeStatsPreserveHp();
+    this.pushLog(`装配神通一键均升 +${sim.totalSteps} 级`, 'realm');
+    writeSave(this.save);
+    this.emitState();
+    return sim.totalSteps;
+  }
+
+  previewAveragePassives(): number {
+    const targets = PASSIVE_SKILL_ORDER.filter((id) => isSkillUnlocked(this.save, id));
+    return this.simulateStoneAverage(
+      targets,
+      (id) => this.save.skills[id] ?? 0,
+      (id) => SKILLS[id].maxLevel,
+      (id, lv) => getSkillUpgradeCost(id, lv)
+    ).totalSteps;
+  }
+
+  upgradePassivesAverage(): number {
+    const targets = PASSIVE_SKILL_ORDER.filter((id) => isSkillUnlocked(this.save, id));
+    const sim = this.simulateStoneAverage(
+      targets,
+      (id) => this.save.skills[id] ?? 0,
+      (id) => SKILLS[id].maxLevel,
+      (id, lv) => getSkillUpgradeCost(id, lv)
+    );
+    if (sim.totalSteps <= 0) return 0;
+    this.save.stones -= sim.totalCost;
+    for (const [id, lv] of sim.nextLevels) {
+      this.save.skills[id] = lv;
+    }
+    this.recomputeStatsPreserveHp();
+    this.pushLog(`被动心法一键均升 +${sim.totalSteps} 级`, 'realm');
+    writeSave(this.save);
+    this.emitState();
+    return sim.totalSteps;
+  }
+
+  previewAverageActivePets(): number {
+    const targets = this.save.activePets.filter((id) => (this.save.pets[id] ?? 0) > 0);
+    return this.simulateStoneAverage(
+      targets,
+      (id) => this.save.pets[id] ?? 0,
+      () => 999,
+      (id, lv) => getPetUpgradeCost(id, lv)
+    ).totalSteps;
+  }
+
+  upgradeActivePetsAverage(): number {
+    const targets = this.save.activePets.filter((id) => (this.save.pets[id] ?? 0) > 0);
+    const sim = this.simulateStoneAverage(
+      targets,
+      (id) => this.save.pets[id] ?? 0,
+      () => 999,
+      (id, lv) => getPetUpgradeCost(id, lv)
+    );
+    if (sim.totalSteps <= 0) return 0;
+    this.save.stones -= sim.totalCost;
+    for (const [id, lv] of sim.nextLevels) {
+      this.save.pets[id] = lv;
+    }
+    this.recomputeStatsPreserveHp();
+    this.pushLog(`上阵灵兽一键均升 +${sim.totalSteps} 阶`, 'realm');
+    writeSave(this.save);
+    this.emitState();
+    return sim.totalSteps;
+  }
+
+  previewAverageRoots(): number {
+    return this.simulateStoneAverage(
+      ELEMENT_ROOT_ORDER,
+      (id) => this.save.roots[id] ?? 0,
+      () => 9999,
+      (_id, lv) => getRootUpgradeCost(lv)
+    ).totalSteps;
+  }
+
+  upgradeRootsAverage(): number {
+    const sim = this.simulateStoneAverage(
+      ELEMENT_ROOT_ORDER,
+      (id) => this.save.roots[id] ?? 0,
+      () => 9999,
+      (_id, lv) => getRootUpgradeCost(lv)
+    );
+    if (sim.totalSteps <= 0) return 0;
+    this.save.stones -= sim.totalCost;
+    for (const [id, lv] of sim.nextLevels) {
+      this.save.roots[id] = lv;
+    }
+    this.recomputeStatsPreserveHp();
+    this.pushLog(`五行灵根一键均温养 +${sim.totalSteps} 重`, 'realm');
+    writeSave(this.save);
+    this.emitState();
+    return sim.totalSteps;
+  }
+
+  private simulatePillAverage(cap = 400): {
+    totalSteps: number;
+    totalHerbs: number;
+    totalStones: number;
+    nextCounts: Map<PillId, number>;
+  } {
+    const nextCounts = new Map<PillId, number>();
+    for (const id of PILL_ORDER) nextCounts.set(id, this.save.pills[id] ?? 0);
+    let herbsLeft = this.save.herbs;
+    let stonesLeft = this.save.stones;
+    let totalSteps = 0;
+    let totalHerbs = 0;
+    let totalStones = 0;
+
+    for (let iter = 0; iter < cap; iter += 1) {
+      let bestId: PillId | null = null;
+      let bestCnt = Infinity;
+      let bestCost = { herbs: Infinity, stones: Infinity };
+      for (const id of PILL_ORDER) {
+        if (!isPillUnlocked(this.save, id)) continue;
+        const cur = nextCounts.get(id) ?? 0;
+        if (cur >= PILLS[id].maxCount) continue;
+        const c = getPillCost(id, cur);
+        if (c.herbs > herbsLeft || c.stones > stonesLeft) continue;
+        if (cur < bestCnt || (cur === bestCnt && c.stones < bestCost.stones)) {
+          bestCnt = cur;
+          bestCost = c;
+          bestId = id;
+        }
+      }
+      if (!bestId) break;
+      herbsLeft -= bestCost.herbs;
+      stonesLeft -= bestCost.stones;
+      totalHerbs += bestCost.herbs;
+      totalStones += bestCost.stones;
+      totalSteps += 1;
+      nextCounts.set(bestId, (nextCounts.get(bestId) ?? 0) + 1);
+    }
+    return { totalSteps, totalHerbs, totalStones, nextCounts };
+  }
+
+  previewAveragePills(): number {
+    return this.simulatePillAverage().totalSteps;
+  }
+
+  brewPillsAverage(): number {
+    const sim = this.simulatePillAverage();
+    if (sim.totalSteps <= 0) return 0;
+    this.save.herbs -= sim.totalHerbs;
+    this.save.stones -= sim.totalStones;
+    for (const [id, cnt] of sim.nextCounts) {
+      this.save.pills[id] = cnt;
+    }
+    this.recomputeStatsPreserveHp();
+    this.pushLog(`洞府丹药一键均炼 +${sim.totalSteps} 颗`, 'realm');
+    writeSave(this.save);
+    this.emitState();
+    return sim.totalSteps;
+  }
+
+  previewAverageEnhance(): number {
+    return this.simulateStoneAverage(
+      SLOT_ORDER,
+      (slot) => this.save.slotEnhance[slot] ?? 0,
+      () => 9999,
+      (_slot, lv) => getSlotEnhanceCost(lv)
+    ).totalSteps;
+  }
+
+  enhanceSlotsAverage(): number {
+    const sim = this.simulateStoneAverage(
+      SLOT_ORDER,
+      (slot) => this.save.slotEnhance[slot] ?? 0,
+      () => 9999,
+      (_slot, lv) => getSlotEnhanceCost(lv)
+    );
+    if (sim.totalSteps <= 0) return 0;
+    this.save.stones -= sim.totalCost;
+    for (const [slot, lv] of sim.nextLevels) {
+      this.save.slotEnhance[slot] = lv;
+    }
+    this.recomputeStatsPreserveHp();
+    this.pushLog(`六槽位一键均淬炼 +${sim.totalSteps} 级`, 'realm');
+    writeSave(this.save);
+    this.emitState();
+    return sim.totalSteps;
+  }
+
   toggleAutoAdvance(): void {
     this.save.autoAdvance = !this.save.autoAdvance;
     writeSave(this.save);
@@ -781,7 +1219,14 @@ export class GameEngine {
   }
 
   challengeBossNow(): void {
-    if (this.runtime.enemies.some((e) => e.isBoss && e.hp > 0) || this.runtime.recoveringTimer > 0) return;
+    if (
+      this.runtime.activeChallenge !== null ||
+      this.runtime.activeTowerStage !== null ||
+      this.runtime.enemies.some((e) => e.isBoss && e.hp > 0) ||
+      this.runtime.recoveringTimer > 0
+    ) {
+      return;
+    }
     this.save.wave = 5;
     this.runtime.enemies = spawnWave(this.save.floor, true);
     this.runtime.bossTimer = 45;
@@ -791,9 +1236,100 @@ export class GameEngine {
     this.emitState();
   }
 
+  /** 通用四大历练试炼入口（镇妖塔 / 灵药秘境 / 古剑试炼 / 洪荒猎场） */
+  challengeTrial(mode: ChallengeMode, stage: number): boolean {
+    const s = Math.max(1, Math.floor(stage));
+    if (mode === 'tower') {
+      if (s > (this.save.towerCleared ?? 0) + 1) return false;
+      const cfg = getTowerStageConfig(s);
+      this.runtime.activeTowerStage = s;
+      this.runtime.activeChallenge = { mode: 'tower', stage: s, wave: 1, totalWaves: 1 };
+      this.runtime.recoveringTimer = 0;
+      this.runtime.enemies = spawnTowerWave(s);
+      this.runtime.bossTimer = TOWER_TIME_LIMIT;
+      this.runtime.playerHp = this.stats.maxHp;
+      this.runtime.playerShield = 0;
+      this.pushLog(`开启试炼【${cfg.title} · ${cfg.name}】`, 'boss');
+      this.emitState();
+      return true;
+    }
+    if (mode === 'herb') {
+      if (s > HERB_TRIALS.length || s > (this.save.herbCleared ?? 0) + 1) return false;
+      const cfg = HERB_TRIALS[s - 1];
+      this.runtime.activeTowerStage = null;
+      this.runtime.activeChallenge = { mode: 'herb', stage: s, wave: 1, totalWaves: cfg.waves };
+      this.runtime.recoveringTimer = 0;
+      this.runtime.enemies = spawnHerbTrialWave(s, 1);
+      this.runtime.bossTimer = 75;
+      this.runtime.playerHp = this.stats.maxHp;
+      this.runtime.playerShield = 0;
+      this.pushLog(`踏入【${cfg.title} · ${cfg.name}】（3 波妖潮连战）`, 'boss');
+      this.emitState();
+      return true;
+    }
+    if (mode === 'sword') {
+      if (s > SWORD_TRIALS.length || s > (this.save.swordCleared ?? 0) + 1) return false;
+      const cfg = SWORD_TRIALS[s - 1];
+      this.runtime.activeTowerStage = null;
+      this.runtime.activeChallenge = { mode: 'sword', stage: s, wave: 1, totalWaves: 1 };
+      this.runtime.recoveringTimer = 0;
+      this.runtime.enemies = spawnSwordTrialWave(s);
+      this.runtime.bossTimer = cfg.timeLimitSec;
+      this.runtime.playerHp = this.stats.maxHp;
+      this.runtime.playerShield = 0;
+      this.pushLog(`开启【${cfg.title} · ${cfg.name}】（限时 ${cfg.timeLimitSec}s 极速输出）`, 'boss');
+      this.emitState();
+      return true;
+    }
+    if (mode === 'hunt') {
+      if (s > HUNT_TRIALS.length || s > (this.save.huntCleared ?? 0) + 1) return false;
+      const cfg = HUNT_TRIALS[s - 1];
+      this.runtime.activeTowerStage = null;
+      this.runtime.activeChallenge = { mode: 'hunt', stage: s, wave: 1, totalWaves: 1 };
+      this.runtime.recoveringTimer = 0;
+      this.runtime.enemies = spawnHuntTrialWave(s);
+      this.runtime.bossTimer = 60;
+      this.runtime.playerHp = this.stats.maxHp;
+      this.runtime.playerShield = 0;
+      this.pushLog(`开启【${cfg.title} · ${cfg.name}】（双王夹击）`, 'boss');
+      this.emitState();
+      return true;
+    }
+    return false;
+  }
+
+  challengeTowerStage(stage: number): boolean {
+    return this.challengeTrial('tower', stage);
+  }
+
+  /** 主动退出当前任意历练试炼，无损返回当前挂机层 */
+  exitChallenge(): void {
+    if (this.runtime.activeChallenge === null && this.runtime.activeTowerStage === null) return;
+    this.runtime.activeTowerStage = null;
+    this.runtime.activeChallenge = null;
+    this.runtime.recoveringTimer = 0;
+    this.runtime.enemies = spawnWave(this.save.floor, false);
+    this.runtime.bossTimer = 45;
+    this.runtime.playerHp = this.stats.maxHp;
+    this.pushLog(`退出试炼，返回第 ${this.save.floor} 层`, 'system');
+    this.emitState();
+  }
+
+  exitTowerChallenge(): void {
+    this.exitChallenge();
+  }
+
   changeFloor(delta: number): void {
     const target = Math.max(1, Math.min(this.save.maxFloor, this.save.floor + delta));
-    if (target === this.save.floor) return;
+    if (
+      target === this.save.floor &&
+      this.runtime.activeTowerStage === null &&
+      this.runtime.activeChallenge === null
+    ) {
+      return;
+    }
+    this.runtime.activeTowerStage = null;
+    this.runtime.activeChallenge = null;
     this.save.floor = target;
     this.save.wave = 1;
     this.runtime.enemies = spawnWave(target, false);
@@ -817,6 +1353,8 @@ export class GameEngine {
     this.stats = computePlayerStats(this.save);
     this.runtime.playerHp = this.stats.maxHp;
     this.runtime.playerShield = 0;
+    this.runtime.activeTowerStage = null;
+    this.runtime.activeChallenge = null;
     this.runtime.recoveringTimer = 0;
     this.runtime.enemies = spawnWave(this.save.floor, false);
     this.runtime.pendingOfflineReport = null;
@@ -833,6 +1371,8 @@ export class GameEngine {
     this.stats = computePlayerStats(this.save);
     this.runtime.playerHp = this.stats.maxHp;
     this.runtime.playerShield = 0;
+    this.runtime.activeTowerStage = null;
+    this.runtime.activeChallenge = null;
     this.runtime.recoveringTimer = 0;
     this.runtime.enemies = spawnWave(1, false);
     this.runtime.logs = [];

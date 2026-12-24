@@ -1,0 +1,314 @@
+import { getBestiaryStar } from '../game/bestiary';
+import {
+  getTowerStageConfig,
+  HERB_TRIALS,
+  HUNT_TRIALS,
+  RARITIES,
+  SWORD_TRIALS,
+  TOWER_STAGES,
+} from '../game/data';
+import type { GameEngine } from '../game/engine';
+import { getTowerTotalTalentPoints } from '../game/talents';
+import type { ChallengeMode } from '../game/types';
+import { formatNum } from './format';
+
+export class TowerModal {
+  private activeMode: ChallengeMode = 'tower';
+
+  render(
+    host: HTMLElement,
+    engine: GameEngine,
+    onClose: () => void,
+    onStartTrial: (mode: ChallengeMode, stage: number) => void
+  ): void {
+    const save = engine.save;
+    const activeCh = engine.runtime.activeChallenge;
+    const base = import.meta.env.BASE_URL || './';
+    const record = save.bestiary ?? {};
+
+    const towerCleared = save.towerCleared ?? 0;
+    const herbCleared = save.herbCleared ?? 0;
+    const swordCleared = save.swordCleared ?? 0;
+    const huntCleared = save.huntCleared ?? 0;
+
+    const modeTabs: Array<{ id: ChallengeMode; name: string; prog: string; sub: string }> = [
+      { id: 'tower', name: '镇妖塔', prog: `${towerCleared}/12`, sub: '被动 · 灵兽 · 至尊图鉴' },
+      { id: 'herb', name: '灵药秘境', prog: `${herbCleared}/${HERB_TRIALS.length}`, sub: '妖潮连战 · 解锁古丹方' },
+      { id: 'sword', name: '古剑试炼', prog: `${swordCleared}/${SWORD_TRIALS.length}`, sub: '20s竞速 · 解锁主动神通' },
+      { id: 'hunt', name: '洪荒猎场', prog: `${huntCleared}/${HUNT_TRIALS.length}`, sub: '双王夹击 · 灵兽/被动/终极增幅' },
+    ];
+
+    const tabsHtml = modeTabs
+      .map(
+        (t) => `
+        <button class="trial-mode-tab ${this.activeMode === t.id ? 'active' : ''}" type="button" data-trial-tab="${t.id}">
+          <div class="trial-tab-top">
+            <strong>${t.name}</strong>
+            <span class="mono">${t.prog}</span>
+          </div>
+          <small>${t.sub}</small>
+        </button>
+      `
+      )
+      .join('');
+
+    let ruleBanner = '';
+    let extraBar = '';
+    let cardsHtml = '';
+
+    if (this.activeMode === 'tower') {
+      const towerPts = getTowerTotalTalentPoints(towerCleared);
+      ruleBanner = `单挑镇压镇妖至尊（限时60秒）· 已获道果 +${towerPts} · 首通解锁专属被动心法与传说本命灵兽`;
+      if (towerCleared >= TOWER_STAGES.length) {
+        const nextEndless = towerCleared + 1;
+        const cfg = getTowerStageConfig(nextEndless);
+        const dropMeta = RARITIES[cfg.minDropRarity];
+        extraBar = `
+          <div class="tower-endless-bar">
+            <div class="tower-endless-info">
+              <strong class="serif" style="color:#ffe875">无尽镇妖已开启 · 第 ${nextEndless} 重【${cfg.name}】</strong>
+              <span class="mono">推荐 ${cfg.recommendedFloor}层 · 保底<em style="color:${dropMeta.color};font-style:normal">${dropMeta.name}</em> · 首通 +${cfg.talentReward} 道果</span>
+            </div>
+            <button class="act-btn gold" type="button" data-trial-go="tower:${nextEndless}">挑战第 ${nextEndless} 重</button>
+          </div>
+        `;
+      }
+
+      cardsHtml = TOWER_STAGES.map((cfg) => {
+        const isCleared = cfg.stage <= towerCleared;
+        const isUnlocked = cfg.stage <= towerCleared + 1;
+        const isCurrent = activeCh?.mode === 'tower' && activeCh.stage === cfg.stage;
+        const kills = record[cfg.id] ?? 0;
+        const stars = getBestiaryStar(kills, true);
+        const starStr = '★'.repeat(stars) + '☆'.repeat(5 - stars);
+        const dropMeta = RARITIES[cfg.minDropRarity];
+        const filterStyle =
+          cfg.hue || (cfg.sat && cfg.sat !== 1)
+            ? `filter:hue-rotate(${cfg.hue ?? 0}deg) saturate(${cfg.sat ?? 1})`
+            : '';
+
+        const statusBadge = isCurrent
+          ? `<span class="tower-badge fighting">激战中</span>`
+          : isCleared
+            ? `<span class="tower-badge cleared">已首通</span>`
+            : isUnlocked
+              ? `<span class="tower-badge next">可挑战</span>`
+              : `<span class="tower-badge locked">镇妖${cfg.stage - 1}阶</span>`;
+        const btnLabel = isCurrent ? '激战中' : isCleared ? '再战' : isUnlocked ? '挑战' : '未解锁';
+
+        return `
+          <article class="tower-card ${isCleared ? 'cleared' : ''} ${!isUnlocked ? 'locked' : ''} ${isCurrent ? 'fighting' : ''}">
+            <div class="tower-sprite-box">
+              <img class="tower-sprite" src="${base}sprites/${cfg.spriteId}.png" alt="${cfg.name}" style="${isUnlocked ? filterStyle : ''}" />
+              <span class="tower-stage-num mono">第${cfg.stage}重</span>
+            </div>
+            <div class="tower-card-body">
+              <div class="tower-card-head">
+                <strong style="color:${isUnlocked ? cfg.color : 'var(--ink-muted)'}">${cfg.name}</strong>
+                ${statusBadge}
+              </div>
+              <div class="tower-meta-row mono">
+                <span>推荐 ${cfg.recommendedFloor}层</span>
+                <span class="tower-stars">${starStr}</span>
+              </div>
+              ${
+                cfg.unlockRewardText
+                  ? `<div class="tower-unlock-line ${isCleared ? 'done' : ''}">${isCleared ? '✓ 已解锁' : '★ 首通解锁'} ${cfg.unlockRewardText}</div>`
+                  : ''
+              }
+              <div class="tower-reward-row">
+                <span class="tower-reward-chip" style="color:${dropMeta.color};border-color:${dropMeta.border};background:${dropMeta.bgTint}">保底${dropMeta.name}</span>
+                <span class="tower-reward-chip gold">${isCleared ? `已斩 ${formatNum(kills)} 次` : `首通 +${cfg.talentReward}道果`}</span>
+                <button class="mini-act-btn ${isUnlocked && !isCurrent ? 'gold' : ''}" type="button"
+                        data-trial-go="tower:${cfg.stage}" ${!isUnlocked || isCurrent ? 'disabled' : ''}>${btnLabel}</button>
+              </div>
+            </div>
+          </article>
+        `;
+      }).join('');
+    } else if (this.activeMode === 'herb') {
+      ruleBanner = `3 波密集 1v4 妖潮连战（波间不回满血，限时75秒）· 首通解锁古丹方并赐巨额灵草，可反复刷灵草`;
+      cardsHtml = HERB_TRIALS.map((cfg) => {
+        const isCleared = cfg.stage <= herbCleared;
+        const isUnlocked = cfg.stage <= herbCleared + 1;
+        const isCurrent = activeCh?.mode === 'herb' && activeCh.stage === cfg.stage;
+        const statusBadge = isCurrent
+          ? `<span class="tower-badge fighting">护丹中</span>`
+          : isCleared
+            ? `<span class="tower-badge cleared">可刷灵草</span>`
+            : isUnlocked
+              ? `<span class="tower-badge next">可挑战</span>`
+              : `<span class="tower-badge locked">药境${cfg.stage - 1}阶</span>`;
+        const btnLabel = isCurrent ? '激战中' : isCleared ? '刷灵草' : isUnlocked ? '挑战' : '未解锁';
+
+        return `
+          <article class="tower-card trial-herb-card ${isCleared ? 'cleared' : ''} ${!isUnlocked ? 'locked' : ''} ${isCurrent ? 'fighting' : ''}">
+            <div class="tower-sprite-box">
+              <img class="tower-sprite" src="${base}sprites/${cfg.spriteId}.png" alt="${cfg.name}" />
+              <span class="tower-stage-num mono">${cfg.waves}波潮</span>
+            </div>
+            <div class="tower-card-body">
+              <div class="tower-card-head">
+                <strong style="color:${isUnlocked ? cfg.color : 'var(--ink-muted)'}">${cfg.name}</strong>
+                ${statusBadge}
+              </div>
+              <div class="tower-meta-row mono">
+                <span>推荐 ${cfg.recommendedFloor}层 · 1v4×${cfg.waves}</span>
+                <span class="accent-herb">${isCleared ? `重复 +${formatNum(cfg.repeatHerbReward)}灵草` : `首通 +${formatNum(cfg.herbReward)}灵草`}</span>
+              </div>
+              <div class="tower-unlock-line ${isCleared ? 'done' : ''}">${isCleared ? '✓ 已解锁' : '★ 首通解锁'} ${cfg.unlockRewardText}</div>
+              <div class="tower-reward-row">
+                <span class="tower-reward-chip gold">${isCleared ? '丹方已录' : `首通 +${cfg.talentReward}道果`}</span>
+                <button class="mini-act-btn ${isUnlocked && !isCurrent ? 'primary' : ''}" type="button"
+                        data-trial-go="herb:${cfg.stage}" ${!isUnlocked || isCurrent ? 'disabled' : ''}>${btnLabel}</button>
+              </div>
+            </div>
+          </article>
+        `;
+      }).join('');
+    } else if (this.activeMode === 'sword') {
+      ruleBanner = `20 秒极速输出斩碑（剑碑极低伤害、高护甲，纯考验爆发配置）· 首通领悟高阶主动神通`;
+      cardsHtml = SWORD_TRIALS.map((cfg) => {
+        const isCleared = cfg.stage <= swordCleared;
+        const isUnlocked = cfg.stage <= swordCleared + 1;
+        const isCurrent = activeCh?.mode === 'sword' && activeCh.stage === cfg.stage;
+        const filterStyle =
+          cfg.hue || (cfg.sat && cfg.sat !== 1)
+            ? `filter:hue-rotate(${cfg.hue ?? 0}deg) saturate(${cfg.sat ?? 1})`
+            : '';
+        const statusBadge = isCurrent
+          ? `<span class="tower-badge fighting">斩碑中</span>`
+          : isCleared
+            ? `<span class="tower-badge cleared">已斩破</span>`
+            : isUnlocked
+              ? `<span class="tower-badge next">可试剑</span>`
+              : `<span class="tower-badge locked">剑碑${cfg.stage - 1}碑</span>`;
+        const btnLabel = isCurrent ? '激战中' : isCleared ? '再试剑' : isUnlocked ? '试剑' : '未解锁';
+
+        return `
+          <article class="tower-card trial-sword-card ${isCleared ? 'cleared' : ''} ${!isUnlocked ? 'locked' : ''} ${isCurrent ? 'fighting' : ''}">
+            <div class="tower-sprite-box">
+              <img class="tower-sprite" src="${base}sprites/${cfg.spriteId}.png" alt="${cfg.name}" style="${isUnlocked ? filterStyle : ''}" />
+              <span class="tower-stage-num mono">${cfg.timeLimitSec}s限</span>
+            </div>
+            <div class="tower-card-body">
+              <div class="tower-card-head">
+                <strong style="color:${isUnlocked ? cfg.color : 'var(--ink-muted)'}">${cfg.name}</strong>
+                ${statusBadge}
+              </div>
+              <div class="tower-meta-row mono">
+                <span>推荐 ${cfg.recommendedFloor}层 · 极速爆发</span>
+                <span>限时 ${cfg.timeLimitSec} 秒</span>
+              </div>
+              <div class="tower-unlock-line ${isCleared ? 'done' : ''}">${isCleared ? '✓ 已领悟' : '★ 首通领悟'} ${cfg.unlockRewardText}</div>
+              <div class="tower-reward-row">
+                <span class="tower-reward-chip gold">${isCleared ? '神通已悟' : `首通 +${cfg.talentReward}道果`}</span>
+                <button class="mini-act-btn ${isUnlocked && !isCurrent ? 'gold' : ''}" type="button"
+                        data-trial-go="sword:${cfg.stage}" ${!isUnlocked || isCurrent ? 'disabled' : ''}>${btnLabel}</button>
+              </div>
+            </div>
+          </article>
+        `;
+      }).join('');
+    } else {
+      ruleBanner = `双古神同屏夹击（1v2 硬核决战，限时60秒）· 首通解锁猎场专属灵兽、被动与六阶终极全攻血 +25% 特权`;
+      cardsHtml = HUNT_TRIALS.map((cfg) => {
+        const isCleared = cfg.stage <= huntCleared;
+        const isUnlocked = cfg.stage <= huntCleared + 1;
+        const isCurrent = activeCh?.mode === 'hunt' && activeCh.stage === cfg.stage;
+        const dropMeta = RARITIES[cfg.minDropRarity];
+        const filterA =
+          cfg.bossA.hue || (cfg.bossA.sat && cfg.bossA.sat !== 1)
+            ? `filter:hue-rotate(${cfg.bossA.hue ?? 0}deg) saturate(${cfg.bossA.sat ?? 1})`
+            : '';
+        const filterB =
+          cfg.bossB.hue || (cfg.bossB.sat && cfg.bossB.sat !== 1)
+            ? `filter:hue-rotate(${cfg.bossB.hue ?? 0}deg) saturate(${cfg.bossB.sat ?? 1})`
+            : '';
+        const statusBadge = isCurrent
+          ? `<span class="tower-badge fighting">围猎中</span>`
+          : isCleared
+            ? `<span class="tower-badge cleared">已首通</span>`
+            : isUnlocked
+              ? `<span class="tower-badge next">可围猎</span>`
+              : `<span class="tower-badge locked">猎场${cfg.stage - 1}阶</span>`;
+        const btnLabel = isCurrent ? '激战中' : isCleared ? '再猎' : isUnlocked ? '出猎' : '未解锁';
+
+        return `
+          <article class="tower-card trial-hunt-card ${isCleared ? 'cleared' : ''} ${!isUnlocked ? 'locked' : ''} ${isCurrent ? 'fighting' : ''}">
+            <div class="tower-sprite-box twin-box">
+              <img class="tower-sprite twin-a" src="${base}sprites/${cfg.bossA.spriteId}.png" alt="${cfg.bossA.name}" style="${isUnlocked ? filterA : ''}" />
+              <img class="tower-sprite twin-b" src="${base}sprites/${cfg.bossB.spriteId}.png" alt="${cfg.bossB.name}" style="${isUnlocked ? filterB : ''}" />
+              <span class="tower-stage-num mono">双王</span>
+            </div>
+            <div class="tower-card-body">
+              <div class="tower-card-head">
+                <strong style="color:${isUnlocked ? cfg.bossA.color : 'var(--ink-muted)'}">${cfg.name}</strong>
+                ${statusBadge}
+              </div>
+              <div class="tower-meta-row mono">
+                <span>推荐 ${cfg.recommendedFloor}层 · ${cfg.bossA.name} & ${cfg.bossB.name}</span>
+              </div>
+              <div class="tower-unlock-line ${isCleared ? 'done' : ''}">${isCleared ? '✓ 已解锁' : '★ 首通解锁'} ${cfg.unlockRewardText}</div>
+              <div class="tower-reward-row">
+                <span class="tower-reward-chip" style="color:${dropMeta.color};border-color:${dropMeta.border};background:${dropMeta.bgTint}">保底${dropMeta.name}</span>
+                <span class="tower-reward-chip gold">${isCleared ? '已通关' : `首通 +${cfg.talentReward}道果`}</span>
+                <button class="mini-act-btn ${isUnlocked && !isCurrent ? 'gold' : ''}" type="button"
+                        data-trial-go="hunt:${cfg.stage}" ${!isUnlocked || isCurrent ? 'disabled' : ''}>${btnLabel}</button>
+              </div>
+            </div>
+          </article>
+        `;
+      }).join('');
+    }
+
+    const totalCleared = Math.min(12, towerCleared) + herbCleared + swordCleared + huntCleared;
+    const totalStages = 12 + HERB_TRIALS.length + SWORD_TRIALS.length + HUNT_TRIALS.length;
+
+    host.innerHTML = `
+      <div class="modal-backdrop">
+        <div class="modal-card tower-modal">
+          <div class="modal-head-row">
+            <div class="bestiary-title-wrap">
+              <h2 class="serif">秘境历练 · 四大试炼</h2>
+              <span class="version-tag mono">总进度 ${totalCleared}/${totalStages}</span>
+            </div>
+            <div class="tower-head-actions">
+              ${
+                activeCh !== null
+                  ? `<button class="act-btn danger-btn" type="button" data-tower-exit>退出试炼</button>`
+                  : ''
+              }
+              <button class="act-btn" type="button" data-tower-close>关闭</button>
+            </div>
+          </div>
+
+          <div class="trial-mode-tabs">${tabsHtml}</div>
+          <div class="trial-rule-banner">${ruleBanner}</div>
+          ${extraBar}
+
+          <div class="tower-grid ${this.activeMode !== 'tower' ? 'cols-2' : ''}">${cardsHtml}</div>
+        </div>
+      </div>
+    `;
+
+    host.querySelector('[data-tower-close]')?.addEventListener('click', onClose);
+    host.querySelector('[data-tower-exit]')?.addEventListener('click', () => {
+      engine.exitChallenge();
+      onClose();
+    });
+    host.querySelectorAll<HTMLButtonElement>('[data-trial-tab]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.activeMode = btn.dataset.trialTab as ChallengeMode;
+        this.render(host, engine, onClose, onStartTrial);
+      });
+    });
+    host.querySelectorAll<HTMLButtonElement>('[data-trial-go]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const raw = btn.dataset.trialGo ?? '';
+        const [mode, stStr] = raw.split(':');
+        onStartTrial(mode as ChallengeMode, Number(stStr) || 1);
+      });
+    });
+  }
+}

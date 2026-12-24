@@ -3,11 +3,14 @@ import type {
   ElementRootId,
   EquipSlot,
   GearSetId,
+  MonsterRarity,
   MonsterShape,
   MonsterSpriteId,
+  PassiveSkillId,
   PetId,
   PillId,
   RarityId,
+  SaveData,
   SkillDefinition,
   SkillId,
   StatKey,
@@ -39,6 +42,50 @@ export const CLASSIC_REALM_LEVEL_CAP = MAJOR_REALMS.length * REALM_STAGES.length
 export function levelScale(lv: number): number {
   const n = Math.max(1, lv);
   return Math.pow(n, 1.45) * (1 + n * 0.015);
+}
+
+/**
+ * 妖兽「曲线 → 垂直阶梯跃迁 → 曲线 → 垂直阶梯跃迁」分段成长模型：
+ * - 每 20 层（2 大秘境）为一个完整成长阶梯段：
+ *   - 段内（pos = 0..19）：平滑曲线上升（1.00× → 1.55×）
+ *   - 跨段（20→21, 40→41 ...）：垂直阶梯跃迁（立刻抬升 +15% ~ +52% 形成清晰门槛）
+ *   - 每 100 层（100→101, 200→201 ...）：额外叠加大境断层垂直跃迁（×1.20 ~ ×1.55）
+ * - 1 层 = 1.00×，600 层 ≈ 2.9e8×，万层无浮点 Infinity 溢出
+ */
+export function enemyPowerMult(floor: number): number {
+  const f = Math.max(1, Math.floor(floor)) - 1;
+  const tier = Math.floor(f / 20);
+  const pos = f % 20;
+
+  // 段内平滑曲线：0 -> 1.00×, 10 -> 1.24×, 19 -> 1.55×
+  const intraCurve = 1 + 0.018 * pos + 0.00058 * pos * pos;
+
+  // 跨 20 层阶梯垂直跃迁（随层段平滑递减倍率，防止后期溢出）
+  const t1 = Math.min(tier, 5); // 1..100 层（5 段）
+  const t2 = Math.max(0, Math.min(tier - 5, 15)); // 101..400 层（15 段）
+  const t3 = Math.max(0, Math.min(tier - 20, 40)); // 401..1200 层（40 段）
+  const t4 = Math.max(0, tier - 60); // 1201+ 层
+
+  const tierStepBase =
+    Math.pow(2.35, t1) *
+    Math.pow(1.78, t2) *
+    Math.pow(1.62, t3) *
+    Math.pow(1.38, t4);
+
+  // 每 100 层大境断层垂直阶梯（101, 201, 301 ...）
+  const century = Math.floor(f / 100);
+  const c1 = Math.min(century, 1);
+  const c2 = Math.max(0, Math.min(century - 1, 3));
+  const c3 = Math.max(0, Math.min(century - 4, 8));
+  const c4 = Math.max(0, century - 12);
+
+  const centuryCliff =
+    Math.pow(1.55, c1) *
+    Math.pow(1.32, c2) *
+    Math.pow(1.28, c3) *
+    Math.pow(1.2, c4);
+
+  return tierStepBase * centuryCliff * intraCurve;
 }
 
 /** 根据无限道行等级返回纯境界名：0~2699 每 100 级一小阶、每 300 级一大境，2700+ 统一为鸿蒙 */
@@ -118,7 +165,7 @@ export interface RarityMeta {
   weight: number;
 }
 
-export const RARITY_ORDER: RarityId[] = [0, 1, 2, 3, 4, 5, 6, 7, 8];
+export const RARITY_ORDER: RarityId[] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
 
 /**
  * 9 阶稀有度（全层皆有概率掉落，高稀有度全凭气运与低概率权重）：
@@ -233,6 +280,42 @@ export const RARITIES: Record<RarityId, RarityMeta> = {
     affixCount: 6,
     salvageMult: 280,
     weight: 0.015,
+  },
+  9: {
+    id: 9,
+    name: '混沌',
+    short: '混',
+    color: '#ff5e8e',
+    bgTint: 'rgba(255, 94, 142, 0.16)',
+    border: 'rgba(255, 94, 142, 0.82)',
+    mult: 36.0,
+    affixCount: 7,
+    salvageMult: 620,
+    weight: 0.0055,
+  },
+  10: {
+    id: 10,
+    name: '太初',
+    short: '初',
+    color: '#ffe875',
+    bgTint: 'rgba(255, 232, 117, 0.16)',
+    border: 'rgba(255, 232, 117, 0.86)',
+    mult: 60.0,
+    affixCount: 8,
+    salvageMult: 1400,
+    weight: 0.002,
+  },
+  11: {
+    id: 11,
+    name: '大道',
+    short: '道',
+    color: '#d4fff8',
+    bgTint: 'rgba(212, 255, 248, 0.18)',
+    border: 'rgba(212, 255, 248, 0.92)',
+    mult: 100.0,
+    affixCount: 9,
+    salvageMult: 3200,
+    weight: 0.0007,
   },
 };
 
@@ -420,6 +503,23 @@ export const STAT_LABELS: Record<StatKey, string> = {
 
 export const MAX_EQUIPPED_SKILLS = 4;
 
+/** 主动神通出战槽：基础 4 槽 + 星图 4 颗基石(每颗+1) → 最高 8 槽 */
+export function getMaxEquippedSkills(talentBonus = 0): number {
+  return Math.min(8, 4 + Math.max(0, talentBonus));
+}
+
+/** 本命灵兽同屏出战位：基础 1 只 + 星图 4 颗基石(每颗+1) → 最高 5 只同战 */
+export function getMaxActivePets(talentBonus = 0): number {
+  return Math.min(5, 1 + Math.max(0, talentBonus));
+}
+
+/** 中后期平滑费用增长曲线：前期保持原有节奏，14级后平滑过渡为万层可达的多项式缩放 */
+function softExpScale(level: number, rate: number, pivot = 14): number {
+  const lv = Math.max(0, level);
+  if (lv <= pivot) return Math.pow(rate, lv);
+  return Math.pow(rate, pivot) * Math.pow(1 + (lv - pivot) * 0.28, 2.35);
+}
+
 export const ACTIVE_SKILL_ORDER: ActiveSkillId[] = [
   'sword_slash',
   'sky_thunder',
@@ -429,12 +529,31 @@ export const ACTIVE_SKILL_ORDER: ActiveSkillId[] = [
   'blood_blade',
   'frost_bind',
   'star_fall',
+  'void_cleave',
+  'nether_flames',
+  'dao_aegis',
+  'heaven_tribulation',
+  'beast_roar',
+  'primordial_slash',
+];
+
+export const PASSIVE_SKILL_ORDER: PassiveSkillId[] = [
+  'spirit_focus',
+  'iron_body',
+  'tower_pass_fox',
+  'tower_pass_flame',
+  'tower_pass_sword',
+  'tower_pass_soul',
+  'tower_pass_thunder',
+  'tower_pass_star',
+  'tower_pass_dao',
+  'hunt_pass_slayer',
+  'hunt_pass_devour',
 ];
 
 export const SKILL_ORDER: SkillId[] = [
   ...ACTIVE_SKILL_ORDER,
-  'spirit_focus',
-  'iron_body',
+  ...PASSIVE_SKILL_ORDER,
 ];
 
 export const SKILLS: Record<SkillId, SkillDefinition> = {
@@ -447,7 +566,7 @@ export const SKILLS: Record<SkillId, SkillDefinition> = {
     unlockLevel: 1,
     baseCost: 50,
     costGrowth: 1.62,
-    maxLevel: 50,
+    maxLevel: 200,
     description: (lv) => `主目标 ${Math.round(165 + lv * 18)}% 伤，溅射2体 55%，会心+12%`,
   },
   sky_thunder: {
@@ -459,7 +578,7 @@ export const SKILLS: Record<SkillId, SkillDefinition> = {
     unlockLevel: 4,
     baseCost: 110,
     costGrowth: 1.65,
-    maxLevel: 50,
+    maxLevel: 200,
     description: (lv) => `连锁3体 ${Math.round(180 + lv * 22)}% 伤，附5秒+30%易伤`,
   },
   lotus_guard: {
@@ -471,7 +590,7 @@ export const SKILLS: Record<SkillId, SkillDefinition> = {
     unlockLevel: 8,
     baseCost: 150,
     costGrowth: 1.64,
-    maxLevel: 40,
+    maxLevel: 200,
     description: (lv) => `回血 ${Math.round(15 + lv * 1.4)}% + 护盾 ${Math.round(18 + lv * 1.6)}%`,
   },
   flame_ring: {
@@ -483,7 +602,7 @@ export const SKILLS: Record<SkillId, SkillDefinition> = {
     unlockLevel: 12,
     baseCost: 220,
     costGrowth: 1.65,
-    maxLevel: 50,
+    maxLevel: 200,
     description: (lv) => `全场灼烧 ${Math.round(145 + lv * 18)}% 伤，短冷却群清`,
   },
   myriad_swords: {
@@ -495,7 +614,7 @@ export const SKILLS: Record<SkillId, SkillDefinition> = {
     unlockLevel: 18,
     baseCost: 300,
     costGrowth: 1.68,
-    maxLevel: 50,
+    maxLevel: 200,
     description: (lv) => `全场剑雨 ${Math.round(235 + lv * 28)}% 伤，会心+10%`,
   },
   blood_blade: {
@@ -507,7 +626,7 @@ export const SKILLS: Record<SkillId, SkillDefinition> = {
     unlockLevel: 24,
     baseCost: 380,
     costGrowth: 1.68,
-    maxLevel: 50,
+    maxLevel: 200,
     description: (lv) => `单体 ${Math.round(310 + lv * 36)}% 伤，45% 伤害化为气血`,
   },
   frost_bind: {
@@ -519,7 +638,7 @@ export const SKILLS: Record<SkillId, SkillDefinition> = {
     unlockLevel: 35,
     baseCost: 520,
     costGrowth: 1.7,
-    maxLevel: 50,
+    maxLevel: 200,
     description: (lv) => `全场 ${Math.round(170 + lv * 22)}% 伤，冰封延迟敌攻 1.8s`,
   },
   star_fall: {
@@ -531,8 +650,86 @@ export const SKILLS: Record<SkillId, SkillDefinition> = {
     unlockLevel: 50,
     baseCost: 850,
     costGrowth: 1.72,
-    maxLevel: 50,
+    maxLevel: 200,
     description: (lv) => `无视50%防御，全场星陨 ${Math.round(320 + lv * 38)}% 伤`,
+  },
+  void_cleave: {
+    id: 'void_cleave',
+    name: '裂空斩仙剑',
+    tag: '斩仙',
+    kind: 'active',
+    cooldown: 5.5,
+    unlockLevel: 1,
+    unlockSwordStage: 1,
+    baseCost: 960,
+    costGrowth: 1.66,
+    maxLevel: 200,
+    description: (lv) => `极速单体 ${Math.round(420 + lv * 42)}% 伤，无视35%防御，会心+18%`,
+  },
+  nether_flames: {
+    id: 'nether_flames',
+    name: '九幽冥火阵',
+    tag: '冥火',
+    kind: 'active',
+    cooldown: 9.5,
+    unlockLevel: 1,
+    unlockSwordStage: 2,
+    baseCost: 1450,
+    costGrowth: 1.68,
+    maxLevel: 200,
+    description: (lv) => `全场冥火 ${Math.round(260 + lv * 30)}% 伤，附6s易伤并吸血20%`,
+  },
+  dao_aegis: {
+    id: 'dao_aegis',
+    name: '太清护道剑阵',
+    tag: '护道',
+    kind: 'active',
+    cooldown: 12.0,
+    unlockLevel: 1,
+    unlockSwordStage: 3,
+    baseCost: 2100,
+    costGrowth: 1.68,
+    maxLevel: 200,
+    description: (lv) => `回血20%+护盾26%，反击全场 ${Math.round(220 + lv * 26)}% 伤`,
+  },
+  heaven_tribulation: {
+    id: 'heaven_tribulation',
+    name: '天劫紫霄神雷',
+    tag: '天劫',
+    kind: 'active',
+    cooldown: 11.0,
+    unlockLevel: 1,
+    unlockSwordStage: 4,
+    baseCost: 2900,
+    costGrowth: 1.7,
+    maxLevel: 200,
+    description: (lv) => `全场天劫 ${Math.round(350 + lv * 40)}% 伤，无视60%防御并冰封1.2s`,
+  },
+  beast_roar: {
+    id: 'beast_roar',
+    name: '万兽共鸣天啸',
+    tag: '兽啸',
+    kind: 'active',
+    cooldown: 10.0,
+    unlockLevel: 1,
+    unlockSwordStage: 5,
+    baseCost: 3900,
+    costGrowth: 1.7,
+    maxLevel: 200,
+    description: (lv) => `全场 ${Math.round(300 + lv * 35)}%×灵兽威力伤害，并立即重置灵兽攻冷`,
+  },
+  primordial_slash: {
+    id: 'primordial_slash',
+    name: '鸿蒙开天一剑',
+    tag: '开天',
+    kind: 'active',
+    cooldown: 16.0,
+    unlockLevel: 1,
+    unlockSwordStage: 6,
+    baseCost: 5600,
+    costGrowth: 1.72,
+    maxLevel: 200,
+    description: (lv) => `全场开天 ${Math.round(520 + lv * 55)}% 伤，无视75%防御，会心+25%`,
   },
   spirit_focus: {
     id: 'spirit_focus',
@@ -543,7 +740,7 @@ export const SKILLS: Record<SkillId, SkillDefinition> = {
     unlockLevel: 1,
     baseCost: 85,
     costGrowth: 1.68,
-    maxLevel: 50,
+    maxLevel: 200,
     description: (lv) => `修为+${lv * 8}% 财运+${lv * 7}% 气运+${lv * 5}%`,
   },
   iron_body: {
@@ -555,10 +752,145 @@ export const SKILLS: Record<SkillId, SkillDefinition> = {
     unlockLevel: 15,
     baseCost: 240,
     costGrowth: 1.68,
-    maxLevel: 50,
+    maxLevel: 200,
     description: (lv) => `气血+${lv * 6}% 护体+${lv * 6}% 减伤+${(lv * 0.8).toFixed(1)}%`,
   },
+  tower_pass_fox: {
+    id: 'tower_pass_fox',
+    name: '青丘幻影诀',
+    tag: '身法',
+    kind: 'passive',
+    cooldown: 0,
+    unlockLevel: 1,
+    unlockTowerStage: 1,
+    baseCost: 420,
+    costGrowth: 1.66,
+    maxLevel: 200,
+    description: (lv) => `闪避+${(lv * 1.2).toFixed(1)}% 攻速+${(lv * 2.5).toFixed(1)}% 气运+${lv * 3}%`,
+  },
+  tower_pass_flame: {
+    id: 'tower_pass_flame',
+    name: '焚天烈阳功',
+    tag: '烈阳',
+    kind: 'passive',
+    cooldown: 0,
+    unlockLevel: 1,
+    unlockTowerStage: 3,
+    baseCost: 780,
+    costGrowth: 1.68,
+    maxLevel: 200,
+    description: (lv) => `攻击+${lv * 5}% 神通+${lv * 4}% 会伤+${lv * 5}%`,
+  },
+  tower_pass_sword: {
+    id: 'tower_pass_sword',
+    name: '诛仙剑心经',
+    tag: '剑心',
+    kind: 'passive',
+    cooldown: 0,
+    unlockLevel: 1,
+    unlockTowerStage: 4,
+    baseCost: 1100,
+    costGrowth: 1.68,
+    maxLevel: 200,
+    description: (lv) => `连击+${(lv * 1.2).toFixed(1)}% 破甲+${(lv * 1.6).toFixed(1)}% 会心+${(lv * 0.8).toFixed(1)}%`,
+  },
+  tower_pass_soul: {
+    id: 'tower_pass_soul',
+    name: '九幽噬魂诀',
+    tag: '噬魂',
+    kind: 'passive',
+    cooldown: 0,
+    unlockLevel: 1,
+    unlockTowerStage: 6,
+    baseCost: 1600,
+    costGrowth: 1.7,
+    maxLevel: 200,
+    description: (lv) => `吸血+${(lv * 0.7).toFixed(1)}% 气血+${lv * 6}% 减伤+${(lv * 0.8).toFixed(1)}%`,
+  },
+  tower_pass_thunder: {
+    id: 'tower_pass_thunder',
+    name: '九霄御雷法',
+    tag: '御雷',
+    kind: 'passive',
+    cooldown: 0,
+    unlockLevel: 1,
+    unlockTowerStage: 8,
+    baseCost: 2200,
+    costGrowth: 1.7,
+    maxLevel: 200,
+    description: (lv) => `冷却-${(lv * 0.9).toFixed(1)}% 神通+${lv * 5}% 破甲+${(lv * 1.4).toFixed(1)}%`,
+  },
+  tower_pass_star: {
+    id: 'tower_pass_star',
+    name: '太虚星河录',
+    tag: '星河',
+    kind: 'passive',
+    cooldown: 0,
+    unlockLevel: 1,
+    unlockTowerStage: 10,
+    baseCost: 3000,
+    costGrowth: 1.72,
+    maxLevel: 200,
+    description: (lv) => `灵兽+${lv * 7}% 修为+${lv * 6}% 财运+${lv * 6}%`,
+  },
+  tower_pass_dao: {
+    id: 'tower_pass_dao',
+    name: '鸿蒙大道诀',
+    tag: '大道',
+    kind: 'passive',
+    cooldown: 0,
+    unlockLevel: 1,
+    unlockTowerStage: 12,
+    baseCost: 4500,
+    costGrowth: 1.74,
+    maxLevel: 200,
+    description: (lv) => `独立攻血+${lv * 3}% 全收益+${lv * 3}%`,
+  },
+  hunt_pass_slayer: {
+    id: 'hunt_pass_slayer',
+    name: '猎妖战意诀',
+    tag: '战意',
+    kind: 'passive',
+    cooldown: 0,
+    unlockLevel: 1,
+    unlockHuntStage: 1,
+    baseCost: 920,
+    costGrowth: 1.67,
+    maxLevel: 200,
+    description: (lv) => `攻击+${lv * 6}% 会伤+${lv * 6}% 破甲+${(lv * 1.5).toFixed(1)}%`,
+  },
+  hunt_pass_devour: {
+    id: 'hunt_pass_devour',
+    name: '洪荒吞天功',
+    tag: '吞天',
+    kind: 'passive',
+    cooldown: 0,
+    unlockLevel: 1,
+    unlockHuntStage: 4,
+    baseCost: 2600,
+    costGrowth: 1.71,
+    maxLevel: 200,
+    description: (lv) => `独立攻血+${(lv * 2).toFixed(0)}% 吸血+${(lv * 0.8).toFixed(1)}% 掉宝+${lv * 4}%`,
+  },
 };
+
+export function isSkillUnlocked(save: SaveData, skillId: SkillId): boolean {
+  const def = SKILLS[skillId];
+  if ((save.skills[skillId] ?? 0) > 0) return true;
+  if (save.playerLevel < def.unlockLevel) return false;
+  if (def.unlockTowerStage && (save.towerCleared ?? 0) < def.unlockTowerStage) return false;
+  if (def.unlockSwordStage && (save.swordCleared ?? 0) < def.unlockSwordStage) return false;
+  if (def.unlockHuntStage && (save.huntCleared ?? 0) < def.unlockHuntStage) return false;
+  return true;
+}
+
+export function getSkillUnlockText(skillId: SkillId): string {
+  const def = SKILLS[skillId];
+  if (def.unlockTowerStage) return `镇妖${def.unlockTowerStage}阶`;
+  if (def.unlockSwordStage) return `剑碑${def.unlockSwordStage}关`;
+  if (def.unlockHuntStage) return `猎场${def.unlockHuntStage}阶`;
+  return `Lv.${def.unlockLevel}`;
+}
 
 export interface ElementRootMeta {
   id: ElementRootId;
@@ -609,7 +941,7 @@ export const ELEMENT_ROOTS: Record<ElementRootId, ElementRootMeta> = {
 };
 
 export function getRootUpgradeCost(currentLevel: number): number {
-  return Math.round(75 * Math.pow(1.45, currentLevel));
+  return Math.round(75 * softExpScale(currentLevel, 1.45, 14));
 }
 
 export interface PetMeta {
@@ -617,6 +949,10 @@ export interface PetMeta {
   name: string;
   tag: string;
   color: string;
+  spriteKey: string;
+  flipHorizontal?: boolean;
+  unlockTowerStage?: number; // 需通关镇妖塔第 N 重
+  unlockHuntStage?: number; // 需通关洪荒猎场第 N 阶
   unlockCost: number;
   upgradeBaseCost: number;
   attackInterval: number;
@@ -626,7 +962,18 @@ export interface PetMeta {
   skillLabel: string;
 }
 
-export const PET_ORDER: PetId[] = ['crane', 'fox', 'turtle', 'dragon'];
+export const PET_ORDER: PetId[] = [
+  'crane',
+  'fox',
+  'turtle',
+  'dragon',
+  'ice_phoenix',
+  'white_tiger',
+  'qilin',
+  'phoenix',
+  'chaos_beast',
+  'roc',
+];
 
 export const PETS: Record<PetId, PetMeta> = {
   crane: {
@@ -634,6 +981,7 @@ export const PETS: Record<PetId, PetMeta> = {
     name: '青羽灵鹤',
     tag: '御风',
     color: '#67d9b8',
+    spriteKey: 'pet_crane',
     unlockCost: 180,
     upgradeBaseCost: 130,
     attackInterval: 3.0,
@@ -647,6 +995,7 @@ export const PETS: Record<PetId, PetMeta> = {
     name: '赤炎玄狐',
     tag: '狐火',
     color: '#f08665',
+    spriteKey: 'pet_fox',
     unlockCost: 560,
     upgradeBaseCost: 260,
     attackInterval: 2.7,
@@ -660,6 +1009,7 @@ export const PETS: Record<PetId, PetMeta> = {
     name: '玄甲灵龟',
     tag: '回春',
     color: '#6bb8f0',
+    spriteKey: 'pet_turtle',
     unlockCost: 1200,
     upgradeBaseCost: 420,
     attackInterval: 3.5,
@@ -673,6 +1023,8 @@ export const PETS: Record<PetId, PetMeta> = {
     name: '太虚应龙',
     tag: '龙息',
     color: '#f2c15a',
+    spriteKey: 'pet_dragon',
+    unlockTowerStage: 2,
     unlockCost: 2800,
     upgradeBaseCost: 750,
     attackInterval: 2.9,
@@ -681,71 +1033,398 @@ export const PETS: Record<PetId, PetMeta> = {
     passiveText: (lv) => `破甲+${(lv * 2.0).toFixed(1)}% · 气运+${lv * 5}% · 财运+${lv * 6}%`,
     skillLabel: '星穹龙息',
   },
+  white_tiger: {
+    id: 'white_tiger',
+    name: '庚金白虎',
+    tag: '煞爪',
+    color: '#9ee8ff',
+    spriteKey: 'monster_white_tiger',
+    flipHorizontal: true,
+    unlockTowerStage: 5,
+    unlockCost: 5200,
+    upgradeBaseCost: 1200,
+    attackInterval: 2.5,
+    aoeTargets: 3,
+    attackMult: (lv) => 1.15 + lv * 0.22,
+    passiveText: (lv) => `攻击+${lv * 5}% · 会心+${(lv * 1.6).toFixed(1)}% · 破甲+${(lv * 2.2).toFixed(1)}%`,
+    skillLabel: '庚金煞爪',
+  },
+  qilin: {
+    id: 'qilin',
+    name: '碧玉麒麟',
+    tag: '祥瑞',
+    color: '#6ef2c4',
+    spriteKey: 'monster_qilin',
+    flipHorizontal: true,
+    unlockTowerStage: 7,
+    unlockCost: 8600,
+    upgradeBaseCost: 1800,
+    attackInterval: 2.8,
+    aoeTargets: 4,
+    attackMult: (lv) => 1.05 + lv * 0.21,
+    passiveText: (lv) => `气血+${lv * 6}% · 财运+${lv * 7}% · 气运+${lv * 6}%`,
+    skillLabel: '祥瑞神光',
+  },
+  phoenix: {
+    id: 'phoenix',
+    name: '九阳赤凰',
+    tag: '业火',
+    color: '#ff8a5c',
+    spriteKey: 'monster_phoenix',
+    flipHorizontal: true,
+    unlockTowerStage: 9,
+    unlockCost: 14000,
+    upgradeBaseCost: 2600,
+    attackInterval: 2.6,
+    aoeTargets: 4,
+    attackMult: (lv) => 1.25 + lv * 0.25,
+    passiveText: (lv) => `神通+${lv * 7}% · 会伤+${lv * 7}% · 吸血+${(lv * 0.8).toFixed(1)}%`,
+    skillLabel: '涅槃业火',
+  },
+  roc: {
+    id: 'roc',
+    name: '扶摇金鹏',
+    tag: '斩空',
+    color: '#ffe072',
+    spriteKey: 'monster_golden_roc',
+    flipHorizontal: true,
+    unlockTowerStage: 11,
+    unlockCost: 22000,
+    upgradeBaseCost: 3800,
+    attackInterval: 2.2,
+    aoeTargets: 4,
+    attackMult: (lv) => 1.4 + lv * 0.28,
+    passiveText: (lv) => `攻速+${lv * 4}% · 连击+${(lv * 2.0).toFixed(1)}% · 破甲+${(lv * 2.5).toFixed(1)}%`,
+    skillLabel: '扶摇斩空',
+  },
+  ice_phoenix: {
+    id: 'ice_phoenix',
+    name: '玄冥冰凤',
+    tag: '极冰',
+    color: '#7ceeff',
+    spriteKey: 'monster_ice_phoenix',
+    flipHorizontal: true,
+    unlockHuntStage: 2,
+    unlockCost: 4200,
+    upgradeBaseCost: 980,
+    attackInterval: 2.6,
+    aoeTargets: 4,
+    attackMult: (lv) => 1.08 + lv * 0.2,
+    passiveText: (lv) => `冷却-${(lv * 0.8).toFixed(1)}% · 闪避+${(lv * 1.4).toFixed(1)}% · 神通+${lv * 6}%`,
+    skillLabel: '极冰凤鸣',
+  },
+  chaos_beast: {
+    id: 'chaos_beast',
+    name: '混沌饕餮',
+    tag: '吞天',
+    color: '#ff9668',
+    spriteKey: 'monster_chaos_beast',
+    flipHorizontal: true,
+    unlockHuntStage: 5,
+    unlockCost: 16500,
+    upgradeBaseCost: 2900,
+    attackInterval: 2.4,
+    aoeTargets: 4,
+    attackMult: (lv) => 1.32 + lv * 0.26,
+    passiveText: (lv) => `攻击+${lv * 6}% · 吸血+${(lv * 1.0).toFixed(1)}% · 会伤+${lv * 8}%`,
+    skillLabel: '吞天噬灵',
+  },
 };
+
+export function isPetUnlocked(save: SaveData, petId: PetId): boolean {
+  const meta = PETS[petId];
+  if ((save.pets[petId] ?? 0) > 0) return true;
+  if (meta.unlockTowerStage && (save.towerCleared ?? 0) < meta.unlockTowerStage) return false;
+  if (meta.unlockHuntStage && (save.huntCleared ?? 0) < meta.unlockHuntStage) return false;
+  return true;
+}
+
+export function getPetUnlockText(petId: PetId): string {
+  const meta = PETS[petId];
+  if (meta.unlockTowerStage) return `镇妖${meta.unlockTowerStage}阶`;
+  if (meta.unlockHuntStage) return `猎场${meta.unlockHuntStage}阶`;
+  return '初始可唤';
+}
 
 export function getPetUpgradeCost(petId: PetId, level: number): number {
   const meta = PETS[petId];
   if (level <= 0) return meta.unlockCost;
-  return Math.round(meta.upgradeBaseCost * Math.pow(1.56, level - 1));
+  return Math.round(meta.upgradeBaseCost * softExpScale(level - 1, 1.56, 12));
 }
 
 export interface PillMeta {
   id: PillId;
   name: string;
+  tag: string;
   color: string;
+  unlockLevel?: number;
+  unlockHerbStage?: number; // 需通关灵药秘境第 N 关解锁丹方
   herbBaseCost: number;
   stoneBaseCost: number;
   maxCount: number;
   effectText: (count: number) => string;
 }
 
-export const PILL_ORDER: PillId[] = ['peiyuan', 'juqi', 'xisui', 'wudao'];
+export const PILL_ORDER: PillId[] = [
+  'peiyuan',
+  'juqi',
+  'xisui',
+  'wudao',
+  'jiuzhuan',
+  'hunyuan',
+  'zixiao',
+  'niepan',
+  'taixu_pill',
+  'hongmeng_pill',
+];
 
 export const PILLS: Record<PillId, PillMeta> = {
   peiyuan: {
     id: 'peiyuan',
     name: '培元固本丹',
+    tag: '初始丹方',
     color: '#5ec28f',
     herbBaseCost: 18,
     stoneBaseCost: 220,
-    maxCount: 50,
+    maxCount: 200,
     effectText: (n) => `气血+${n * 60}(+${n * 2}%) · 护体+${n * 7}`,
   },
   juqi: {
     id: 'juqi',
     name: '聚气剑意丹',
+    tag: '初始丹方',
     color: '#e5ae4d',
     herbBaseCost: 22,
     stoneBaseCost: 280,
-    maxCount: 50,
+    maxCount: 200,
     effectText: (n) => `攻击+${n * 9}(+${n * 2}%) · 破甲+${(n * 1.0).toFixed(1)}%`,
   },
   xisui: {
     id: 'xisui',
     name: '易筋洗髓丹',
+    tag: 'Lv.30',
     color: '#b684e8',
+    unlockLevel: 30,
     herbBaseCost: 26,
     stoneBaseCost: 340,
-    maxCount: 50,
+    maxCount: 200,
     effectText: (n) => `会心+${(n * 0.8).toFixed(1)}% · 连击+${(n * 0.9).toFixed(1)}% · 闪避+${(n * 0.7).toFixed(1)}%`,
   },
   wudao: {
     id: 'wudao',
     name: '太清悟道丹',
+    tag: 'Lv.60',
     color: '#5ca9e6',
+    unlockLevel: 60,
     herbBaseCost: 28,
     stoneBaseCost: 360,
-    maxCount: 50,
+    maxCount: 200,
     effectText: (n) => `修为+${n * 4}% · 财运+${n * 4}% · 气运+${(n * 2.5).toFixed(1)}%`,
   },
+  jiuzhuan: {
+    id: 'jiuzhuan',
+    name: '九转神通丹',
+    tag: '药境1关',
+    color: '#ff8a5c',
+    unlockHerbStage: 1,
+    herbBaseCost: 34,
+    stoneBaseCost: 480,
+    maxCount: 200,
+    effectText: (n) => `神通+${n * 5}% · 会伤+${n * 5}% · 破甲+${(n * 0.8).toFixed(1)}%`,
+  },
+  hunyuan: {
+    id: 'hunyuan',
+    name: '混元御兽丹',
+    tag: '药境2关',
+    color: '#68f0cf',
+    unlockHerbStage: 2,
+    herbBaseCost: 38,
+    stoneBaseCost: 540,
+    maxCount: 200,
+    effectText: (n) => `灵兽+${n * 6}% · 攻击+${n * 2}% · 气血+${n * 3}%`,
+  },
+  zixiao: {
+    id: 'zixiao',
+    name: '紫霄天雷丹',
+    tag: '药境3关',
+    color: '#a892ff',
+    unlockHerbStage: 3,
+    herbBaseCost: 46,
+    stoneBaseCost: 720,
+    maxCount: 200,
+    effectText: (n) => `冷却-${(n * 0.5).toFixed(1)}% · 会伤+${n * 6}% · 破甲+${(n * 1.0).toFixed(1)}%`,
+  },
+  niepan: {
+    id: 'niepan',
+    name: '不死涅槃丹',
+    tag: '药境4关',
+    color: '#ff7092',
+    unlockHerbStage: 4,
+    herbBaseCost: 56,
+    stoneBaseCost: 960,
+    maxCount: 200,
+    effectText: (n) => `吸血+${(n * 0.5).toFixed(1)}% · 减伤+${(n * 0.6).toFixed(1)}% · 气血+${n * 4}%`,
+  },
+  taixu_pill: {
+    id: 'taixu_pill',
+    name: '太虚凝神丹',
+    tag: '药境5关',
+    color: '#ffe072',
+    unlockHerbStage: 5,
+    herbBaseCost: 68,
+    stoneBaseCost: 1300,
+    maxCount: 200,
+    effectText: (n) => `攻击+${n * 4}% · 连击+${(n * 0.8).toFixed(1)}% · 攻速+${(n * 1.5).toFixed(1)}%`,
+  },
+  hongmeng_pill: {
+    id: 'hongmeng_pill',
+    name: '鸿蒙造化丹',
+    tag: '药境6关',
+    color: '#8cfff4',
+    unlockHerbStage: 6,
+    herbBaseCost: 85,
+    stoneBaseCost: 1850,
+    maxCount: 200,
+    effectText: (n) => `独立攻血+${(n * 1.5).toFixed(1)}% · 气运+${n * 3}%`,
+  },
 };
+
+export function isPillUnlocked(save: SaveData, pillId: PillId): boolean {
+  const meta = PILLS[pillId];
+  if ((save.pills[pillId] ?? 0) > 0) return true;
+  if (meta.unlockLevel && save.playerLevel < meta.unlockLevel) return false;
+  if (meta.unlockHerbStage && (save.herbCleared ?? 0) < meta.unlockHerbStage) return false;
+  return true;
+}
+
+export function getPillUnlockText(pillId: PillId): string {
+  const meta = PILLS[pillId];
+  if (meta.unlockHerbStage) return `药境${meta.unlockHerbStage}关`;
+  if (meta.unlockLevel) return `Lv.${meta.unlockLevel}`;
+  return '初始丹方';
+}
 
 export function getPillCost(pillId: PillId, eaten: number): { herbs: number; stones: number } {
   const meta = PILLS[pillId];
   return {
-    herbs: Math.round(meta.herbBaseCost * Math.pow(1.58, eaten)),
-    stones: Math.round(meta.stoneBaseCost * Math.pow(1.72, eaten)),
+    herbs: Math.round(meta.herbBaseCost * softExpScale(eaten, 1.42, 10)),
+    stones: Math.round(meta.stoneBaseCost * softExpScale(eaten, 1.54, 12)),
   };
+}
+
+export interface MonsterRarityMeta {
+  id: MonsterRarity;
+  name: string;
+  short: string;
+  color: string;
+  bgTint: string;
+  border: string;
+  hpMult: number;
+  rewardMult: number;
+  starDmg: number;
+  starHp: number;
+  starRes: number;
+}
+
+export const MONSTER_RARITY_ORDER: MonsterRarity[] = [
+  'common',
+  'elite',
+  'boss',
+  'ancient',
+  'sovereign',
+];
+
+export const MONSTER_RARITIES: Record<MonsterRarity, MonsterRarityMeta> = {
+  common: {
+    id: 'common',
+    name: '普通',
+    short: '普',
+    color: '#9fb0b5',
+    bgTint: 'rgba(159, 176, 181, 0.08)',
+    border: 'rgba(159, 176, 181, 0.30)',
+    hpMult: 1.0,
+    rewardMult: 1.0,
+    starDmg: 0.015,
+    starHp: 0.015,
+    starRes: 0.01,
+  },
+  elite: {
+    id: 'elite',
+    name: '精英',
+    short: '精',
+    color: '#5ca9e6',
+    bgTint: 'rgba(92, 169, 230, 0.11)',
+    border: 'rgba(92, 169, 230, 0.45)',
+    hpMult: 1.22,
+    rewardMult: 1.35,
+    starDmg: 0.025,
+    starHp: 0.025,
+    starRes: 0.016,
+  },
+  boss: {
+    id: 'boss',
+    name: '妖王',
+    short: '王',
+    color: '#e5ae4d',
+    bgTint: 'rgba(229, 174, 77, 0.13)',
+    border: 'rgba(229, 174, 77, 0.56)',
+    hpMult: 1.0,
+    rewardMult: 1.0,
+    starDmg: 0.04,
+    starHp: 0.04,
+    starRes: 0.025,
+  },
+  ancient: {
+    id: 'ancient',
+    name: '古神',
+    short: '神',
+    color: '#c084fc',
+    bgTint: 'rgba(192, 132, 252, 0.14)',
+    border: 'rgba(192, 132, 252, 0.62)',
+    hpMult: 1.15,
+    rewardMult: 1.45,
+    starDmg: 0.06,
+    starHp: 0.06,
+    starRes: 0.04,
+  },
+  sovereign: {
+    id: 'sovereign',
+    name: '镇妖至尊',
+    short: '尊',
+    color: '#ff6b9d',
+    bgTint: 'rgba(255, 107, 157, 0.16)',
+    border: 'rgba(255, 107, 157, 0.72)',
+    hpMult: 1.0,
+    rewardMult: 1.0,
+    starDmg: 0.1,
+    starHp: 0.1,
+    starRes: 0.06,
+  },
+};
+
+export type RealmWeather =
+  | 'motes'
+  | 'snow'
+  | 'embers'
+  | 'lightning'
+  | 'petals'
+  | 'blood'
+  | 'bubbles'
+  | 'void';
+
+export interface RealmMobTemplate {
+  id: string;
+  name: string;
+  shape: MonsterShape;
+  spriteId: MonsterSpriteId;
+  color: string;
+  rarity: MonsterRarity;
+  hue?: number;
+  sat?: number;
+}
+
+export interface RealmBossTemplate extends RealmMobTemplate {
+  title: string;
 }
 
 export interface SecretRealmTheme {
@@ -757,14 +1436,10 @@ export interface SecretRealmTheme {
   mountainFar: string;
   mountainNear: string;
   accent: string;
-  mobs: Array<{ name: string; shape: MonsterShape; spriteId: MonsterSpriteId; color: string }>;
-  bosses: Array<{
-    name: string;
-    title: string;
-    shape: MonsterShape;
-    spriteId: MonsterSpriteId;
-    color: string;
-  }>;
+  bgTint?: string;
+  weather: RealmWeather;
+  mobs: RealmMobTemplate[];
+  bosses: RealmBossTemplate[];
 }
 
 export const SECRET_REALMS: SecretRealmTheme[] = [
@@ -777,15 +1452,16 @@ export const SECRET_REALMS: SecretRealmTheme[] = [
     mountainFar: '#162a2e',
     mountainNear: '#102024',
     accent: '#4eb89d',
+    weather: 'motes',
     mobs: [
-      { name: '山魈灵狐', shape: 'fox', spriteId: 'monster_fox', color: '#78d1b4' },
-      { name: '青苔灵魅', shape: 'wisp', spriteId: 'monster_wisp', color: '#8ad4b8' },
-      { name: '竹林妖猿', shape: 'ape', spriteId: 'monster_ape', color: '#a5b887' },
-      { name: '碧丝山蛛', shape: 'spider', spriteId: 'monster_spider', color: '#69b09a' },
+      { id: 'monster_fox', name: '山魈灵狐', shape: 'fox', spriteId: 'monster_fox', color: '#78d1b4', rarity: 'common' },
+      { id: 'monster_wisp', name: '青苔灵魅', shape: 'wisp', spriteId: 'monster_wisp', color: '#8ad4b8', rarity: 'common' },
+      { id: 'monster_ape', name: '竹林妖猿', shape: 'ape', spriteId: 'monster_ape', color: '#a5b887', rarity: 'common' },
+      { id: 'monster_spider', name: '碧丝山蛛', shape: 'spider', spriteId: 'monster_spider', color: '#69b09a', rarity: 'elite' },
     ],
     bosses: [
-      { name: '九尾青狐王', title: '外山镇守', shape: 'fox', spriteId: 'monster_fox_king', color: '#58d4a7' },
-      { name: '巨臂古猿王', title: '百年古妖', shape: 'ape', spriteId: 'monster_ape_king', color: '#9bc97b' },
+      { id: 'monster_fox_king', name: '九尾青狐王', title: '外山镇守', shape: 'fox', spriteId: 'monster_fox_king', color: '#58d4a7', rarity: 'boss' },
+      { id: 'monster_ape_king', name: '巨臂古猿王', title: '百年古妖', shape: 'ape', spriteId: 'monster_ape_king', color: '#9bc97b', rarity: 'boss' },
     ],
   },
   {
@@ -797,15 +1473,16 @@ export const SECRET_REALMS: SecretRealmTheme[] = [
     mountainFar: '#172638',
     mountainNear: '#111d2b',
     accent: '#5ca9e6',
+    weather: 'motes',
     mobs: [
-      { name: '寒潭水蛟', shape: 'serpent', spriteId: 'monster_serpent', color: '#61c2f5' },
-      { name: '玄甲石傀', shape: 'golem', spriteId: 'monster_golem', color: '#8299b0' },
-      { name: '幽谷影蝠', shape: 'bat', spriteId: 'monster_bat', color: '#7ea2d9' },
-      { name: '玄潭毒蛛', shape: 'spider', spriteId: 'monster_poison_spider', color: '#5c8ec4' },
+      { id: 'monster_serpent', name: '寒潭水蛟', shape: 'serpent', spriteId: 'monster_serpent', color: '#61c2f5', rarity: 'common' },
+      { id: 'monster_golem', name: '玄甲石傀', shape: 'golem', spriteId: 'monster_golem', color: '#8299b0', rarity: 'common' },
+      { id: 'monster_bat', name: '幽谷影蝠', shape: 'bat', spriteId: 'monster_bat', color: '#7ea2d9', rarity: 'common' },
+      { id: 'monster_poison_spider', name: '玄潭毒蛛', shape: 'spider', spriteId: 'monster_poison_spider', color: '#5c8ec4', rarity: 'elite' },
     ],
     bosses: [
-      { name: '玄冰苍蛟', title: '寒潭霸主', shape: 'serpent', spriteId: 'monster_ice_serpent', color: '#69d2ff' },
-      { name: '冥翼蝠魔尊', title: '谷底妖王', shape: 'bat', spriteId: 'monster_bat_king', color: '#86a6f5' },
+      { id: 'monster_ice_serpent', name: '玄冰苍蛟', title: '寒潭霸主', shape: 'serpent', spriteId: 'monster_ice_serpent', color: '#69d2ff', rarity: 'boss' },
+      { id: 'monster_bat_king', name: '冥翼蝠魔尊', title: '谷底妖王', shape: 'bat', spriteId: 'monster_bat_king', color: '#86a6f5', rarity: 'boss' },
     ],
   },
   {
@@ -817,15 +1494,16 @@ export const SECRET_REALMS: SecretRealmTheme[] = [
     mountainFar: '#2e1a1a',
     mountainNear: '#211314',
     accent: '#e07a52',
+    weather: 'embers',
     mobs: [
-      { name: '赤羽火鸦', shape: 'bird', spriteId: 'monster_bird', color: '#f08959' },
-      { name: '熔岩赤傀', shape: 'golem', spriteId: 'monster_lava_golem', color: '#d4664a' },
-      { name: '炎尾妖蝎', shape: 'scorpion', spriteId: 'monster_scorpion', color: '#e6a055' },
-      { name: '地火妖狐', shape: 'fox', spriteId: 'monster_fire_fox', color: '#eb6e5b' },
+      { id: 'monster_bird', name: '赤羽火鸦', shape: 'bird', spriteId: 'monster_bird', color: '#f08959', rarity: 'common' },
+      { id: 'monster_lava_golem', name: '熔岩赤傀', shape: 'golem', spriteId: 'monster_lava_golem', color: '#d4664a', rarity: 'common' },
+      { id: 'monster_scorpion', name: '炎尾妖蝎', shape: 'scorpion', spriteId: 'monster_scorpion', color: '#e6a055', rarity: 'common' },
+      { id: 'monster_fire_fox', name: '地火妖狐', shape: 'fox', spriteId: 'monster_fire_fox', color: '#eb6e5b', rarity: 'elite' },
     ],
     bosses: [
-      { name: '焚天赤凰', title: '丹窟守护', shape: 'bird', spriteId: 'monster_phoenix', color: '#ff7b52' },
-      { name: '赤甲毒蝎王', title: '赤焰大妖', shape: 'scorpion', spriteId: 'monster_scorpion_king', color: '#f09c48' },
+      { id: 'monster_phoenix', name: '焚天赤凰', title: '丹窟守护', shape: 'bird', spriteId: 'monster_phoenix', color: '#ff7b52', rarity: 'boss' },
+      { id: 'monster_scorpion_king', name: '赤甲毒蝎王', title: '赤焰大妖', shape: 'scorpion', spriteId: 'monster_scorpion_king', color: '#f09c48', rarity: 'boss' },
     ],
   },
   {
@@ -837,15 +1515,16 @@ export const SECRET_REALMS: SecretRealmTheme[] = [
     mountainFar: '#231c34',
     mountainNear: '#191426',
     accent: '#b684e8',
+    weather: 'lightning',
     mobs: [
-      { name: '古剑残魄', shape: 'swordspirit', spriteId: 'monster_swordspirit', color: '#c49bf0' },
-      { name: '煞气魔影', shape: 'demon', spriteId: 'monster_demon', color: '#d47eb8' },
-      { name: '冥雷夜蝠', shape: 'bat', spriteId: 'monster_thunder_bat', color: '#9c8ec4' },
-      { name: '剑冢石将', shape: 'golem', spriteId: 'monster_sword_golem', color: '#b09ee0' },
+      { id: 'monster_swordspirit', name: '古剑残魄', shape: 'swordspirit', spriteId: 'monster_swordspirit', color: '#c49bf0', rarity: 'common' },
+      { id: 'monster_demon', name: '煞气魔影', shape: 'demon', spriteId: 'monster_demon', color: '#d47eb8', rarity: 'common' },
+      { id: 'monster_thunder_bat', name: '冥雷夜蝠', shape: 'bat', spriteId: 'monster_thunder_bat', color: '#9c8ec4', rarity: 'common' },
+      { id: 'monster_sword_golem', name: '剑冢石将', shape: 'golem', spriteId: 'monster_sword_golem', color: '#b09ee0', rarity: 'elite' },
     ],
     bosses: [
-      { name: '太古剑灵尊', title: '剑冢主宰', shape: 'swordspirit', spriteId: 'monster_sword_lord', color: '#d699ff' },
-      { name: '紫霄雷龙魂', title: '镇冢神龙', shape: 'dragon', spriteId: 'monster_dragon', color: '#a892ff' },
+      { id: 'monster_sword_lord', name: '太古剑灵尊', title: '剑冢主宰', shape: 'swordspirit', spriteId: 'monster_sword_lord', color: '#d699ff', rarity: 'boss' },
+      { id: 'monster_dragon', name: '紫霄雷龙魂', title: '镇冢神龙', shape: 'dragon', spriteId: 'monster_dragon', color: '#a892ff', rarity: 'ancient' },
     ],
   },
   {
@@ -857,15 +1536,16 @@ export const SECRET_REALMS: SecretRealmTheme[] = [
     mountainFar: '#162b3d',
     mountainNear: '#102030',
     accent: '#7cd8ff',
+    weather: 'snow',
     mobs: [
-      { name: '冰魄雪狼', shape: 'fox', spriteId: 'monster_frost_wolf', color: '#8ee0ff' },
-      { name: '寒霜雪女', shape: 'wisp', spriteId: 'monster_snow_spirit', color: '#c4f0ff' },
-      { name: '极冰巨熊', shape: 'ape', spriteId: 'monster_ice_bear', color: '#78b8e6' },
-      { name: '寒潭冰蛟', shape: 'serpent', spriteId: 'monster_serpent', color: '#61c2f5' },
+      { id: 'monster_frost_wolf', name: '冰魄雪狼', shape: 'fox', spriteId: 'monster_frost_wolf', color: '#8ee0ff', rarity: 'common' },
+      { id: 'monster_snow_spirit', name: '寒霜雪女', shape: 'wisp', spriteId: 'monster_snow_spirit', color: '#c4f0ff', rarity: 'common' },
+      { id: 'monster_ice_bear', name: '极冰巨熊', shape: 'ape', spriteId: 'monster_ice_bear', color: '#78b8e6', rarity: 'elite' },
+      { id: 'frost_crystal_spider', name: '冰晶雪蛛', shape: 'spider', spriteId: 'monster_spider', color: '#8de4ff', rarity: 'common', hue: 36, sat: 1.2 },
     ],
     bosses: [
-      { name: '玄冥冰凤', title: '极寒神禽', shape: 'bird', spriteId: 'monster_ice_phoenix', color: '#8ae8ff' },
-      { name: '玄冰苍蛟', title: '冰岭霸主', shape: 'serpent', spriteId: 'monster_ice_serpent', color: '#69d2ff' },
+      { id: 'monster_ice_phoenix', name: '玄冥冰凤', title: '极寒神禽', shape: 'bird', spriteId: 'monster_ice_phoenix', color: '#8ae8ff', rarity: 'boss' },
+      { id: 'monster_white_tiger', name: '玄霜白虎王', title: '雪岭圣兽', shape: 'fox', spriteId: 'monster_white_tiger', color: '#9ee8ff', rarity: 'ancient' },
     ],
   },
   {
@@ -877,15 +1557,16 @@ export const SECRET_REALMS: SecretRealmTheme[] = [
     mountainFar: '#211521',
     mountainNear: '#170f18',
     accent: '#e86f7c',
+    weather: 'embers',
     mobs: [
-      { name: '白骨剑卒', shape: 'golem', spriteId: 'monster_bone_knight', color: '#c2d4c8' },
-      { name: '幽冥鬼灯', shape: 'wisp', spriteId: 'monster_soul_lantern', color: '#70e0a8' },
-      { name: '冥渊毒蛛', shape: 'spider', spriteId: 'monster_poison_spider', color: '#9c78e0' },
-      { name: '幽冥影蝠', shape: 'bat', spriteId: 'monster_bat', color: '#9288c4' },
+      { id: 'monster_bone_knight', name: '白骨剑卒', shape: 'golem', spriteId: 'monster_bone_knight', color: '#c2d4c8', rarity: 'common' },
+      { id: 'monster_soul_lantern', name: '幽冥鬼灯', shape: 'wisp', spriteId: 'monster_soul_lantern', color: '#70e0a8', rarity: 'common' },
+      { id: 'nether_ghost_fox', name: '阴魂骨狐', shape: 'fox', spriteId: 'monster_fox', color: '#b494e8', rarity: 'common', hue: 118, sat: 1.15 },
+      { id: 'nether_soul_scorpion', name: '噬魂骨蝎', shape: 'scorpion', spriteId: 'monster_scorpion', color: '#88e8b8', rarity: 'elite', hue: 145, sat: 1.15 },
     ],
     bosses: [
-      { name: '九幽冥王', title: '黄泉帝君', shape: 'demon', spriteId: 'monster_nether_king', color: '#f06b7e' },
-      { name: '冥翼蝠魔尊', title: '幽冥魔主', shape: 'bat', spriteId: 'monster_bat_king', color: '#c47cf0' },
+      { id: 'monster_nether_king', name: '九幽冥王', title: '黄泉帝君', shape: 'demon', spriteId: 'monster_nether_king', color: '#f06b7e', rarity: 'ancient' },
+      { id: 'nether_bone_general', name: '白骨镇狱将', title: '幽冥鬼将', shape: 'golem', spriteId: 'monster_bone_knight', color: '#a8f0c8', rarity: 'boss', hue: 95, sat: 1.2 },
     ],
   },
   {
@@ -897,15 +1578,16 @@ export const SECRET_REALMS: SecretRealmTheme[] = [
     mountainFar: '#1b3136',
     mountainNear: '#132428',
     accent: '#f0c76e',
+    weather: 'petals',
     mobs: [
-      { name: '护山铜傀', shape: 'golem', spriteId: 'monster_bronze_guard', color: '#78d4b2' },
-      { name: '蓬莱灵狐', shape: 'fox', spriteId: 'monster_fox_king', color: '#6ce0b8' },
-      { name: '云崖灵猿', shape: 'ape', spriteId: 'monster_ape_king', color: '#c8c488' },
-      { name: '霞羽火鸦', shape: 'bird', spriteId: 'monster_bird', color: '#f09459' },
+      { id: 'monster_bronze_guard', name: '护山铜傀', shape: 'golem', spriteId: 'monster_bronze_guard', color: '#78d4b2', rarity: 'common' },
+      { id: 'penglai_jade_fox', name: '蓬莱仙狐', shape: 'fox', spriteId: 'monster_fox_king', color: '#ffd985', rarity: 'common', hue: -125, sat: 1.15 },
+      { id: 'penglai_cloud_ape', name: '云崖通臂猿', shape: 'ape', spriteId: 'monster_ape_king', color: '#f2cc7e', rarity: 'elite', hue: -52, sat: 1.15 },
+      { id: 'penglai_mist_bird', name: '霞羽仙鹤妖', shape: 'bird', spriteId: 'monster_bird', color: '#88f0d4', rarity: 'common', hue: 165, sat: 1.1 },
     ],
     bosses: [
-      { name: '金翅大鹏', title: '仙岛护法', shape: 'bird', spriteId: 'monster_golden_roc', color: '#ffd266' },
-      { name: '太虚应龙', title: '东海神龙', shape: 'dragon', spriteId: 'monster_astral_dragon', color: '#f2c15a' },
+      { id: 'monster_golden_roc', name: '金翅大鹏', title: '仙岛护法', shape: 'bird', spriteId: 'monster_golden_roc', color: '#ffd266', rarity: 'ancient' },
+      { id: 'monster_qilin', name: '碧玉麒麟王', title: '蓬莱瑞兽', shape: 'dragon', spriteId: 'monster_qilin', color: '#6ef2c4', rarity: 'ancient' },
     ],
   },
   {
@@ -917,15 +1599,16 @@ export const SECRET_REALMS: SecretRealmTheme[] = [
     mountainFar: '#1d1936',
     mountainNear: '#141126',
     accent: '#9cb8ff',
+    weather: 'lightning',
     mobs: [
-      { name: '雷纹蛮牛', shape: 'ape', spriteId: 'monster_thunder_bull', color: '#88b4ff' },
-      { name: '冥雷夜蝠', shape: 'bat', spriteId: 'monster_thunder_bat', color: '#a892ff' },
-      { name: '雷域石将', shape: 'golem', spriteId: 'monster_sword_golem', color: '#b4a8e8' },
-      { name: '雷陨剑灵', shape: 'swordspirit', spriteId: 'monster_star_sword', color: '#7ec8ff' },
+      { id: 'monster_thunder_bull', name: '雷纹蛮牛', shape: 'ape', spriteId: 'monster_thunder_bull', color: '#88b4ff', rarity: 'common' },
+      { id: 'thunder_arc_bat', name: '紫电夜蝠', shape: 'bat', spriteId: 'monster_thunder_bat', color: '#78d2ff', rarity: 'common', hue: -58, sat: 1.2 },
+      { id: 'thunder_golem', name: '雷域铁傀', shape: 'golem', spriteId: 'monster_sword_golem', color: '#7ec8ff', rarity: 'elite', hue: -45, sat: 1.25 },
+      { id: 'thunder_serpent', name: '奔雷电蛟', shape: 'serpent', spriteId: 'monster_serpent', color: '#b49cff', rarity: 'common', hue: 68, sat: 1.2 },
     ],
     bosses: [
-      { name: '九天雷尊', title: '司雷古神', shape: 'demon', spriteId: 'monster_thunder_lord', color: '#9ed2ff' },
-      { name: '紫霄雷龙魂', title: '天劫神龙', shape: 'dragon', spriteId: 'monster_dragon', color: '#b49cff' },
+      { id: 'monster_thunder_lord', name: '九天雷尊', title: '司雷古神', shape: 'demon', spriteId: 'monster_thunder_lord', color: '#9ed2ff', rarity: 'ancient' },
+      { id: 'thunder_bull_king', name: '撼天雷牛王', title: '雷域妖尊', shape: 'ape', spriteId: 'monster_thunder_bull', color: '#c49eff', rarity: 'boss', hue: 55, sat: 1.25 },
     ],
   },
   {
@@ -937,15 +1620,16 @@ export const SECRET_REALMS: SecretRealmTheme[] = [
     mountainFar: '#182035',
     mountainNear: '#101626',
     accent: '#e5ae4d',
+    weather: 'void',
     mobs: [
-      { name: '星穹灵影', shape: 'wisp', spriteId: 'monster_star_wisp', color: '#f0c76e' },
-      { name: '天魔化身', shape: 'demon', spriteId: 'monster_sky_demon', color: '#e87e74' },
-      { name: '星陨剑灵', shape: 'swordspirit', spriteId: 'monster_star_sword', color: '#8ab4e8' },
-      { name: '虚空玄蛟', shape: 'serpent', spriteId: 'monster_void_serpent', color: '#78d9d2' },
+      { id: 'monster_star_wisp', name: '星穹灵影', shape: 'wisp', spriteId: 'monster_star_wisp', color: '#f0c76e', rarity: 'common' },
+      { id: 'monster_sky_demon', name: '天魔化身', shape: 'demon', spriteId: 'monster_sky_demon', color: '#e87e74', rarity: 'common' },
+      { id: 'monster_star_sword', name: '星陨剑灵', shape: 'swordspirit', spriteId: 'monster_star_sword', color: '#8ab4e8', rarity: 'elite' },
+      { id: 'monster_void_serpent', name: '虚空玄蛟', shape: 'serpent', spriteId: 'monster_void_serpent', color: '#78d9d2', rarity: 'elite' },
     ],
     bosses: [
-      { name: '太虚应龙', title: '星海古神', shape: 'dragon', spriteId: 'monster_astral_dragon', color: '#f2c15a' },
-      { name: '混沌无相尊', title: '域外天魔', shape: 'demon', spriteId: 'monster_chaos_lord', color: '#f27266' },
+      { id: 'monster_astral_dragon', name: '太虚应龙', title: '星海古神', shape: 'dragon', spriteId: 'monster_astral_dragon', color: '#f2c15a', rarity: 'ancient' },
+      { id: 'monster_chaos_lord', name: '混沌无相尊', title: '域外天魔', shape: 'demon', spriteId: 'monster_chaos_lord', color: '#f27266', rarity: 'ancient' },
     ],
   },
   {
@@ -957,31 +1641,927 @@ export const SECRET_REALMS: SecretRealmTheme[] = [
     mountainFar: '#1a1120',
     mountainNear: '#110b16',
     accent: '#ffd26b',
+    weather: 'void',
     mobs: [
-      { name: '混沌吞兽', shape: 'ape', spriteId: 'monster_chaos_beast', color: '#f0a858' },
-      { name: '天魔化身', shape: 'demon', spriteId: 'monster_sky_demon', color: '#eb786e' },
-      { name: '星穹灵影', shape: 'wisp', spriteId: 'monster_star_wisp', color: '#f2d278' },
-      { name: '虚空玄蛟', shape: 'serpent', spriteId: 'monster_void_serpent', color: '#7ae8d8' },
+      { id: 'monster_chaos_beast', name: '混沌吞兽', shape: 'ape', spriteId: 'monster_chaos_beast', color: '#f0a858', rarity: 'elite' },
+      { id: 'chaos_sword_spirit', name: '鸿蒙残剑', shape: 'swordspirit', spriteId: 'monster_swordspirit', color: '#ffe082', rarity: 'common', hue: 148, sat: 1.25 },
+      { id: 'chaos_void_demon', name: '太虚孽魔', shape: 'demon', spriteId: 'monster_demon', color: '#ff8a75', rarity: 'elite', hue: 52, sat: 1.2 },
+      { id: 'chaos_star_lantern', name: '混沌玄灯', shape: 'wisp', spriteId: 'monster_soul_lantern', color: '#ffd26b', rarity: 'common', hue: -110, sat: 1.2 },
     ],
     bosses: [
-      { name: '鸿蒙始祖', title: '太初道尊', shape: 'demon', spriteId: 'monster_primordial_god', color: '#ffe082' },
-      { name: '混沌无相尊', title: '鸿蒙魔祖', shape: 'demon', spriteId: 'monster_chaos_lord', color: '#ff7d6e' },
+      { id: 'monster_primordial_god', name: '鸿蒙始祖', title: '太初道尊', shape: 'demon', spriteId: 'monster_primordial_god', color: '#ffe082', rarity: 'ancient' },
+      { id: 'chaos_beast_lord', name: '吞天饕餮尊', title: '混沌凶兽', shape: 'ape', spriteId: 'monster_chaos_beast', color: '#ff708c', rarity: 'ancient', hue: -42, sat: 1.25 },
+    ],
+  },
+  // ===== 新增 10 大进阶秘境（101~200 层） =====
+  {
+    realmIndex: 10,
+    name: '幽冥血海',
+    skyTop: '#1a080c',
+    skyBottom: '#381018',
+    mist: 'rgba(240, 76, 98, 0.16)',
+    mountainFar: '#2c0c14',
+    mountainNear: '#1d080d',
+    accent: '#ff5e78',
+    weather: 'blood',
+    mobs: [
+      { id: 'blood_bat', name: '嗜血冥蝠', shape: 'bat', spriteId: 'monster_bat', color: '#ff6b82', rarity: 'common', hue: 120, sat: 1.35 },
+      { id: 'blood_bone_guard', name: '血海修罗卒', shape: 'golem', spriteId: 'monster_bone_knight', color: '#ff7a7a', rarity: 'common', hue: -135, sat: 1.35 },
+      { id: 'blood_serpent', name: '赤煞血蛟', shape: 'serpent', spriteId: 'monster_ice_serpent', color: '#ff5270', rarity: 'elite', hue: 162, sat: 1.3 },
+      { id: 'blood_lantern', name: '血煞鬼灯', shape: 'wisp', spriteId: 'monster_soul_lantern', color: '#ff6e7f', rarity: 'common', hue: 195, sat: 1.35 },
+    ],
+    bosses: [
+      { id: 'blood_bat_emperor', name: '血翼修罗王', title: '血海魔君', shape: 'bat', spriteId: 'monster_bat_king', color: '#ff5274', rarity: 'boss', hue: 128, sat: 1.35 },
+      { id: 'blood_nether_emperor', name: '冥河血祖', title: '血海古神', shape: 'demon', spriteId: 'monster_nether_king', color: '#ff3d68', rarity: 'ancient', hue: -15, sat: 1.4 },
+    ],
+  },
+  {
+    realmIndex: 11,
+    name: '百花妖谷',
+    skyTop: '#160d20',
+    skyBottom: '#2d1a38',
+    mist: 'rgba(245, 138, 198, 0.15)',
+    mountainFar: '#261430',
+    mountainNear: '#190e22',
+    accent: '#ff96cc',
+    weather: 'petals',
+    mobs: [
+      { id: 'blossom_fox', name: '桃花魅狐', shape: 'fox', spriteId: 'monster_fire_fox', color: '#ff94c8', rarity: 'common', hue: -42, sat: 1.15 },
+      { id: 'blossom_spirit', name: '曼陀花灵', shape: 'wisp', spriteId: 'monster_snow_spirit', color: '#ffb0de', rarity: 'common', hue: 132, sat: 1.2 },
+      { id: 'blossom_spider', name: '彩鳞花蛛', shape: 'spider', spriteId: 'monster_poison_spider', color: '#f08ce0', rarity: 'elite', hue: 98, sat: 1.25 },
+      { id: 'blossom_bird', name: '绯羽灵鸾', shape: 'bird', spriteId: 'monster_bird', color: '#ff8cc6', rarity: 'common', hue: -48, sat: 1.2 },
+    ],
+    bosses: [
+      { id: 'blossom_fox_queen', name: '百花九尾圣母', title: '妖谷之主', shape: 'fox', spriteId: 'monster_fox_king', color: '#ff85c8', rarity: 'boss', hue: 170, sat: 1.2 },
+      { id: 'blossom_treant', name: '千年桃木树妖', title: '妖谷古树', shape: 'golem', spriteId: 'monster_treant', color: '#ff96d0', rarity: 'ancient', hue: 165, sat: 1.2 },
+    ],
+  },
+  {
+    realmIndex: 12,
+    name: '万毒沼泽',
+    skyTop: '#0a1912',
+    skyBottom: '#163022',
+    mist: 'rgba(116, 224, 96, 0.16)',
+    mountainFar: '#12261b',
+    mountainNear: '#0b1a12',
+    accent: '#82eb6a',
+    bgTint: 'rgba(32, 118, 42, 0.24)',
+    weather: 'bubbles',
+    mobs: [
+      { id: 'venom_spider', name: '千眼毒蛛', shape: 'spider', spriteId: 'monster_spider', color: '#8ef068', rarity: 'common', hue: -52, sat: 1.3 },
+      { id: 'venom_scorpion', name: '碧磷毒蝎', shape: 'scorpion', spriteId: 'monster_scorpion', color: '#78e66e', rarity: 'common', hue: 96, sat: 1.25 },
+      { id: 'monster_treant', name: '腐沼千年树妖', shape: 'golem', spriteId: 'monster_treant', color: '#82f078', rarity: 'elite' },
+      { id: 'venom_serpent', name: '腐沼毒蛟', shape: 'serpent', spriteId: 'monster_void_serpent', color: '#7be87a', rarity: 'elite', hue: -56, sat: 1.3 },
+    ],
+    bosses: [
+      { id: 'venom_scorpion_king', name: '万毒天蝎王', title: '毒泽霸主', shape: 'scorpion', spriteId: 'monster_scorpion_king', color: '#8af065', rarity: 'boss', hue: 92, sat: 1.3 },
+      { id: 'venom_hydra_serpent', name: '九幽毒龙蛟', title: '太古毒祖', shape: 'serpent', spriteId: 'monster_ice_serpent', color: '#6df088', rarity: 'ancient', hue: -68, sat: 1.3 },
+    ],
+  },
+  {
+    realmIndex: 13,
+    name: '焚天熔渊',
+    skyTop: '#1f0b08',
+    skyBottom: '#42170e',
+    mist: 'rgba(255, 112, 54, 0.16)',
+    mountainFar: '#32110b',
+    mountainNear: '#210b07',
+    accent: '#ff743d',
+    bgTint: 'rgba(150, 38, 12, 0.22)',
+    weather: 'embers',
+    mobs: [
+      { id: 'magma_golem', name: '黑曜熔岩傀', shape: 'golem', spriteId: 'monster_lava_golem', color: '#ff7242', rarity: 'common', hue: -18, sat: 1.3 },
+      { id: 'magma_wolf', name: '赤焰火狼', shape: 'fox', spriteId: 'monster_frost_wolf', color: '#ff8a52', rarity: 'common', hue: 175, sat: 1.35 },
+      { id: 'magma_bull', name: '烈焰蛮牛', shape: 'ape', spriteId: 'monster_thunder_bull', color: '#ff6e48', rarity: 'elite', hue: 155, sat: 1.35 },
+      { id: 'magma_ape', name: '炎魔巨猿', shape: 'ape', spriteId: 'monster_ape', color: '#ff824d', rarity: 'common', hue: -86, sat: 1.35 },
+    ],
+    bosses: [
+      { id: 'magma_dragon', name: '焚天赤龙尊', title: '熔渊龙祖', shape: 'dragon', spriteId: 'monster_dragon', color: '#ff6e42', rarity: 'ancient', hue: 120, sat: 1.35 },
+      { id: 'magma_fire_qilin', name: '赤焰火麒麟', title: '极炎瑞兽', shape: 'dragon', spriteId: 'monster_qilin', color: '#ff7c48', rarity: 'ancient', hue: -115, sat: 1.3 },
+    ],
+  },
+  {
+    realmIndex: 14,
+    name: '碧海龙宫',
+    skyTop: '#071824',
+    skyBottom: '#10344a',
+    mist: 'rgba(66, 212, 232, 0.15)',
+    mountainFar: '#0d293b',
+    mountainNear: '#081b28',
+    accent: '#4ae0f5',
+    bgTint: 'rgba(12, 92, 122, 0.26)',
+    weather: 'bubbles',
+    mobs: [
+      { id: 'ocean_golem', name: '珊瑚海傀', shape: 'golem', spriteId: 'monster_golem', color: '#4ee6f5', rarity: 'common', hue: -24, sat: 1.3 },
+      { id: 'ocean_serpent', name: '沧溟海蛟', shape: 'serpent', spriteId: 'monster_serpent', color: '#42f0d8', rarity: 'common', hue: -32, sat: 1.2 },
+      { id: 'ocean_spirit', name: '鲛人水魅', shape: 'wisp', spriteId: 'monster_snow_spirit', color: '#5ef2e6', rarity: 'elite', hue: -20, sat: 1.25 },
+      { id: 'ocean_bronze', name: '龙宫虾兵傀', shape: 'golem', spriteId: 'monster_bronze_guard', color: '#42c8f5', rarity: 'common', hue: 35, sat: 1.2 },
+    ],
+    bosses: [
+      { id: 'ocean_azure_dragon', name: '东海碧渊龙王', title: '四海龙君', shape: 'dragon', spriteId: 'monster_astral_dragon', color: '#48f2e6', rarity: 'ancient', hue: 145, sat: 1.25 },
+      { id: 'ocean_roc_lord', name: '扶摇鲲鹏王', title: '沧海巨禽', shape: 'bird', spriteId: 'monster_golden_roc', color: '#58d8ff', rarity: 'ancient', hue: 158, sat: 1.2 },
+    ],
+  },
+  {
+    realmIndex: 15,
+    name: '荒漠古刹',
+    skyTop: '#1c150c',
+    skyBottom: '#382a16',
+    mist: 'rgba(235, 188, 104, 0.15)',
+    mountainFar: '#2b2011',
+    mountainNear: '#1d150b',
+    accent: '#f0c46c',
+    bgTint: 'rgba(138, 92, 24, 0.24)',
+    weather: 'embers',
+    mobs: [
+      { id: 'desert_scorpion', name: '流沙金蝎', shape: 'scorpion', spriteId: 'monster_scorpion', color: '#f5cb66', rarity: 'common', hue: 22, sat: 1.25 },
+      { id: 'desert_golem', name: '金砂佛傀', shape: 'golem', spriteId: 'monster_golem', color: '#e8bc6e', rarity: 'common', hue: -165, sat: 1.3 },
+      { id: 'desert_wolf', name: '大漠沙狼', shape: 'fox', spriteId: 'monster_frost_wolf', color: '#f0c472', rarity: 'common', hue: -155, sat: 1.25 },
+      { id: 'desert_roc', name: '炽沙秃鹫', shape: 'bird', spriteId: 'monster_golden_roc', color: '#e6a856', rarity: 'elite', hue: -22, sat: 1.15 },
+    ],
+    bosses: [
+      { id: 'desert_scorpion_emperor', name: '黄金沙蝎帝', title: '大漠古妖', shape: 'scorpion', spriteId: 'monster_scorpion_king', color: '#ffd86b', rarity: 'boss', hue: 24, sat: 1.25 },
+      { id: 'desert_ape_buddha', name: '古刹金刚猿', title: '镇刹妖佛', shape: 'ape', spriteId: 'monster_ape_king', color: '#f5cc66', rarity: 'ancient', hue: -46, sat: 1.3 },
+    ],
+  },
+  {
+    realmIndex: 16,
+    name: '青铜仙殿',
+    skyTop: '#0b1718',
+    skyBottom: '#1a3234',
+    mist: 'rgba(92, 212, 188, 0.15)',
+    mountainFar: '#142728',
+    mountainNear: '#0d1b1c',
+    accent: '#5ce0c4',
+    bgTint: 'rgba(22, 98, 86, 0.24)',
+    weather: 'motes',
+    mobs: [
+      { id: 'bronze_sword', name: '古殿青铜剑', shape: 'swordspirit', spriteId: 'monster_swordspirit', color: '#68e8c8', rarity: 'common', hue: -115, sat: 1.2 },
+      { id: 'bronze_knight', name: '玄铜禁卫', shape: 'golem', spriteId: 'monster_sword_golem', color: '#5ed8ba', rarity: 'elite', hue: -102, sat: 1.2 },
+      { id: 'bronze_wisp', name: '青灯器灵', shape: 'wisp', spriteId: 'monster_star_wisp', color: '#78f0d4', rarity: 'common', hue: 122, sat: 1.15 },
+      { id: 'bronze_bear', name: '镇殿石熊', shape: 'ape', spriteId: 'monster_ice_bear', color: '#68cfa8', rarity: 'common', hue: -54, sat: 1.15 },
+    ],
+    bosses: [
+      { id: 'bronze_sword_sovereign', name: '仙殿古剑帝', title: '守殿剑祖', shape: 'swordspirit', spriteId: 'monster_sword_lord', color: '#68f2d2', rarity: 'ancient', hue: -110, sat: 1.2 },
+      { id: 'bronze_thunder_god', name: '青铜雷神像', title: '上古器神', shape: 'demon', spriteId: 'monster_thunder_lord', color: '#5ef2c8', rarity: 'ancient', hue: -68, sat: 1.2 },
+    ],
+  },
+  {
+    realmIndex: 17,
+    name: '苍穹云海',
+    skyTop: '#101828',
+    skyBottom: '#263854',
+    mist: 'rgba(245, 224, 168, 0.16)',
+    mountainFar: '#1e2c44',
+    mountainNear: '#141e30',
+    accent: '#fae08c',
+    bgTint: 'rgba(130, 112, 54, 0.18)',
+    weather: 'petals',
+    mobs: [
+      { id: 'cloud_fox', name: '乘云天狐', shape: 'fox', spriteId: 'monster_fire_fox', color: '#ffe694', rarity: 'common', hue: 46, sat: 1.1 },
+      { id: 'cloud_wisp', name: '罡风灵魅', shape: 'wisp', spriteId: 'monster_wisp', color: '#c2f0ff', rarity: 'common', hue: 42, sat: 1.15 },
+      { id: 'cloud_sword', name: '天阙飞剑', shape: 'swordspirit', spriteId: 'monster_star_sword', color: '#ffe48f', rarity: 'elite', hue: -165, sat: 1.2 },
+      { id: 'cloud_demon', name: '云巅天将', shape: 'demon', spriteId: 'monster_sky_demon', color: '#ffd478', rarity: 'elite', hue: 42, sat: 1.15 },
+    ],
+    bosses: [
+      { id: 'cloud_phoenix_emperor', name: '九天金凰尊', title: '苍穹神禽', shape: 'bird', spriteId: 'monster_phoenix', color: '#ffe878', rarity: 'ancient', hue: 36, sat: 1.2 },
+      { id: 'cloud_white_tiger', name: '监兵金虎尊', title: '云海神兽', shape: 'fox', spriteId: 'monster_white_tiger', color: '#ffe888', rarity: 'ancient', hue: 175, sat: 1.15 },
+    ],
+  },
+  {
+    realmIndex: 18,
+    name: '虚空裂隙',
+    skyTop: '#0b0818',
+    skyBottom: '#1c1238',
+    mist: 'rgba(164, 108, 255, 0.17)',
+    mountainFar: '#150d2b',
+    mountainNear: '#0e081d',
+    accent: '#b478ff',
+    bgTint: 'rgba(72, 24, 138, 0.25)',
+    weather: 'lightning',
+    mobs: [
+      { id: 'void_bat', name: '裂隙噬影蝠', shape: 'bat', spriteId: 'monster_thunder_bat', color: '#d480ff', rarity: 'common', hue: 32, sat: 1.3 },
+      { id: 'void_spider', name: '星界织网蛛', shape: 'spider', spriteId: 'monster_poison_spider', color: '#be7aff', rarity: 'elite', hue: 62, sat: 1.3 },
+      { id: 'void_demon', name: '域外裂空魔', shape: 'demon', spriteId: 'monster_demon', color: '#a878ff', rarity: 'elite', hue: -35, sat: 1.3 },
+      { id: 'void_serpent_elite', name: '噬星虚空蛟', shape: 'serpent', spriteId: 'monster_void_serpent', color: '#c880ff', rarity: 'elite', hue: 98, sat: 1.3 },
+    ],
+    bosses: [
+      { id: 'void_chaos_emperor', name: '虚空裂界祖', title: '界外魔神', shape: 'demon', spriteId: 'monster_chaos_lord', color: '#c87aff', rarity: 'ancient', hue: -82, sat: 1.3 },
+      { id: 'void_dragon_emperor', name: '裂空太虚龙', title: '虚界龙神', shape: 'dragon', spriteId: 'monster_dragon', color: '#e07aff', rarity: 'ancient', hue: 36, sat: 1.35 },
+    ],
+  },
+  {
+    realmIndex: 19,
+    name: '太初道源',
+    skyTop: '#09121a',
+    skyBottom: '#1a2c38',
+    mist: 'rgba(120, 248, 232, 0.16)',
+    mountainFar: '#12222c',
+    mountainNear: '#0c161e',
+    accent: '#78fff0',
+    bgTint: 'rgba(26, 118, 128, 0.22)',
+    weather: 'void',
+    mobs: [
+      { id: 'origin_wisp', name: '太初道灵', shape: 'wisp', spriteId: 'monster_star_wisp', color: '#84fff0', rarity: 'elite', hue: 138, sat: 1.25 },
+      { id: 'origin_sword', name: '大道剑意', shape: 'swordspirit', spriteId: 'monster_star_sword', color: '#94fff5', rarity: 'elite', hue: -42, sat: 1.25 },
+      { id: 'origin_golem', name: '道源玄傀', shape: 'golem', spriteId: 'monster_lava_golem', color: '#78f5e8', rarity: 'elite', hue: 175, sat: 1.25 },
+      { id: 'origin_beast', name: '太初原兽', shape: 'ape', spriteId: 'monster_chaos_beast', color: '#82fff0', rarity: 'elite', hue: 145, sat: 1.25 },
+    ],
+    bosses: [
+      { id: 'origin_primordial', name: '太初大道尊', title: '万道之始', shape: 'demon', spriteId: 'monster_primordial_god', color: '#94fff6', rarity: 'ancient', hue: 135, sat: 1.25 },
+      { id: 'origin_astral_dragon', name: '大道祖龙', title: '创世神龙', shape: 'dragon', spriteId: 'monster_astral_dragon', color: '#8cfff4', rarity: 'ancient', hue: 135, sat: 1.25 },
+    ],
+  },
+  // ===== 新增 4 大太古绝地秘境（201~240 层，总计 24 秘境 / 156 种妖兽） =====
+  {
+    realmIndex: 20,
+    name: '昆仑瑶池',
+    skyTop: '#0d1b28',
+    skyBottom: '#1d3c4e',
+    mist: 'rgba(130, 238, 224, 0.16)',
+    mountainFar: '#162d3d',
+    mountainNear: '#0f202c',
+    accent: '#7ef7e6',
+    bgTint: 'rgba(20, 120, 128, 0.20)',
+    weather: 'petals',
+    mobs: [
+      { id: 'kunlun_fox', name: '瑶池雪灵狐', shape: 'fox', spriteId: 'monster_fox', color: '#a8f8ff', rarity: 'common', hue: 46, sat: 1.15 },
+      { id: 'kunlun_bird', name: '青鸾仙禽', shape: 'bird', spriteId: 'monster_bird', color: '#70f0d8', rarity: 'elite', hue: 145, sat: 1.2 },
+      { id: 'kunlun_treant', name: '蟠桃古树灵', shape: 'golem', spriteId: 'monster_treant', color: '#ffaad4', rarity: 'elite', hue: 195, sat: 1.15 },
+      { id: 'kunlun_guard', name: '瑶池玉傀', shape: 'golem', spriteId: 'monster_bronze_guard', color: '#9cf5ff', rarity: 'common', hue: 48, sat: 1.2 },
+    ],
+    bosses: [
+      { id: 'kunlun_qilin', name: '昆仑玉麒麟', title: '瑶池圣兽', shape: 'dragon', spriteId: 'monster_qilin', color: '#8cf8ff', rarity: 'ancient', hue: 36, sat: 1.2 },
+      { id: 'kunlun_phoenix', name: '西王青鸾尊', title: '昆仑仙主', shape: 'bird', spriteId: 'monster_ice_phoenix', color: '#78ffe8', rarity: 'ancient', hue: -42, sat: 1.2 },
+    ],
+  },
+  {
+    realmIndex: 21,
+    name: '归墟神渊',
+    skyTop: '#060c18',
+    skyBottom: '#0e1d36',
+    mist: 'rgba(72, 138, 255, 0.17)',
+    mountainFar: '#0b1629',
+    mountainNear: '#070f1c',
+    accent: '#5c9eff',
+    bgTint: 'rgba(12, 42, 118, 0.28)',
+    weather: 'bubbles',
+    mobs: [
+      { id: 'abyss_serpent', name: '归墟溟蛟', shape: 'serpent', spriteId: 'monster_serpent', color: '#6898ff', rarity: 'elite', hue: 38, sat: 1.3 },
+      { id: 'abyss_lantern', name: '沉渊幽灯', shape: 'wisp', spriteId: 'monster_soul_lantern', color: '#6cb8ff', rarity: 'common', hue: 72, sat: 1.25 },
+      { id: 'abyss_bone', name: '溺海古骨卒', shape: 'golem', spriteId: 'monster_bone_knight', color: '#7ca8e8', rarity: 'elite', hue: 68, sat: 1.2 },
+      { id: 'abyss_spider', name: '深渊巨螯蛛', shape: 'spider', spriteId: 'monster_spider', color: '#648cff', rarity: 'common', hue: 82, sat: 1.3 },
+    ],
+    bosses: [
+      { id: 'abyss_nether', name: '归墟海渊神', title: '万水之终', shape: 'demon', spriteId: 'monster_nether_king', color: '#70a2ff', rarity: 'ancient', hue: -125, sat: 1.3 },
+      { id: 'abyss_dragon', name: '沧渊古应龙', title: '归墟龙皇', shape: 'dragon', spriteId: 'monster_dragon', color: '#68b2ff', rarity: 'ancient', hue: -68, sat: 1.3 },
+    ],
+  },
+  {
+    realmIndex: 22,
+    name: '不周残山',
+    skyTop: '#1a110d',
+    skyBottom: '#332018',
+    mist: 'rgba(235, 148, 86, 0.16)',
+    mountainFar: '#281912',
+    mountainNear: '#1a100c',
+    accent: '#f09e5c',
+    bgTint: 'rgba(122, 58, 22, 0.24)',
+    weather: 'embers',
+    mobs: [
+      { id: 'buzhou_bull', name: '撼山古蛮牛', shape: 'ape', spriteId: 'monster_thunder_bull', color: '#f2a462', rarity: 'elite', hue: -148, sat: 1.25 },
+      { id: 'buzhou_golem', name: '天柱碎石傀', shape: 'golem', spriteId: 'monster_golem', color: '#e6a66c', rarity: 'common', hue: -158, sat: 1.25 },
+      { id: 'buzhou_bear', name: '断岳巨力熊', shape: 'ape', spriteId: 'monster_ice_bear', color: '#e89c60', rarity: 'elite', hue: 162, sat: 1.25 },
+      { id: 'buzhou_tiger', name: '镇岳赤虎', shape: 'fox', spriteId: 'monster_white_tiger', color: '#ffad72', rarity: 'elite', hue: 168, sat: 1.2 },
+    ],
+    bosses: [
+      { id: 'buzhou_ape', name: '不周通天猿', title: '擎天古神', shape: 'ape', spriteId: 'monster_ape_king', color: '#ffb468', rarity: 'ancient', hue: -65, sat: 1.3 },
+      { id: 'buzhou_chaos', name: '共工遗煞兽', title: '残山魔祖', shape: 'ape', spriteId: 'monster_chaos_beast', color: '#ff8a5c', rarity: 'ancient', hue: 22, sat: 1.3 },
+    ],
+  },
+  {
+    realmIndex: 23,
+    name: '紫霄仙宫',
+    skyTop: '#130b24',
+    skyBottom: '#2a1848',
+    mist: 'rgba(210, 148, 255, 0.16)',
+    mountainFar: '#211338',
+    mountainNear: '#150c24',
+    accent: '#d99cff',
+    bgTint: 'rgba(92, 34, 138, 0.22)',
+    weather: 'lightning',
+    mobs: [
+      { id: 'zixiao_sword', name: '紫霄护宫剑', shape: 'swordspirit', spriteId: 'monster_swordspirit', color: '#e0a4ff', rarity: 'elite', hue: 28, sat: 1.25 },
+      { id: 'zixiao_wisp', name: '仙宫紫霞灵', shape: 'wisp', spriteId: 'monster_star_wisp', color: '#e6a8ff', rarity: 'elite', hue: -86, sat: 1.25 },
+      { id: 'zixiao_demon', name: '紫微执律将', shape: 'demon', spriteId: 'monster_sky_demon', color: '#d89eff', rarity: 'elite', hue: -76, sat: 1.25 },
+      { id: 'zixiao_roc', name: '紫电天鹏', shape: 'bird', spriteId: 'monster_golden_roc', color: '#e2a6ff', rarity: 'elite', hue: -110, sat: 1.25 },
+    ],
+    bosses: [
+      { id: 'zixiao_thunder', name: '紫霄玉清帝', title: '仙宫主宰', shape: 'demon', spriteId: 'monster_thunder_lord', color: '#e8a8ff', rarity: 'ancient', hue: 56, sat: 1.3 },
+      { id: 'zixiao_sword_lord', name: '诛仙紫霄剑尊', title: '护道剑祖', shape: 'swordspirit', spriteId: 'monster_sword_lord', color: '#f0b2ff', rarity: 'ancient', hue: 24, sat: 1.3 },
     ],
   },
 ];
+
+export interface HerbTrialConfig {
+  stage: number;
+  name: string;
+  title: string;
+  recommendedFloor: number;
+  realmIndex: number;
+  waves: number;
+  herbReward: number;
+  repeatHerbReward: number;
+  talentReward: number;
+  unlockPillId: PillId;
+  unlockRewardText: string;
+  powerScaleFloor: number;
+  spriteId: MonsterSpriteId;
+  color: string;
+}
+
+/** 灵药秘境 · 丹王试炼（3 波密集 1v4 妖潮连战不回满血，首通解锁 6 味古丹方并赐大量灵草） */
+export const HERB_TRIALS: HerbTrialConfig[] = [
+  {
+    stage: 1,
+    name: '青藤药园妖潮',
+    title: '灵药秘境 · 一阶',
+    recommendedFloor: 35,
+    realmIndex: 11,
+    waves: 3,
+    herbReward: 150,
+    repeatHerbReward: 35,
+    talentReward: 2,
+    unlockPillId: 'jiuzhuan',
+    unlockRewardText: '丹方：九转神通丹',
+    powerScaleFloor: 35,
+    spriteId: 'monster_treant',
+    color: '#ff96cc',
+  },
+  {
+    stage: 2,
+    name: '万毒瘴泽虫潮',
+    title: '灵药秘境 · 二阶',
+    recommendedFloor: 85,
+    realmIndex: 12,
+    waves: 3,
+    herbReward: 320,
+    repeatHerbReward: 70,
+    talentReward: 2,
+    unlockPillId: 'hunyuan',
+    unlockRewardText: '丹方：混元御兽丹',
+    powerScaleFloor: 85,
+    spriteId: 'monster_scorpion_king',
+    color: '#82eb6a',
+  },
+  {
+    stage: 3,
+    name: '雷池仙草劫',
+    title: '灵药秘境 · 三阶',
+    recommendedFloor: 170,
+    realmIndex: 7,
+    waves: 3,
+    herbReward: 650,
+    repeatHerbReward: 130,
+    talentReward: 3,
+    unlockPillId: 'zixiao',
+    unlockRewardText: '丹方：紫霄天雷丹',
+    powerScaleFloor: 170,
+    spriteId: 'monster_thunder_bull',
+    color: '#a892ff',
+  },
+  {
+    stage: 4,
+    name: '丹渊赤炎潮',
+    title: '灵药秘境 · 四阶',
+    recommendedFloor: 320,
+    realmIndex: 13,
+    waves: 3,
+    herbReward: 1200,
+    repeatHerbReward: 240,
+    talentReward: 4,
+    unlockPillId: 'niepan',
+    unlockRewardText: '丹方：不死涅槃丹',
+    powerScaleFloor: 320,
+    spriteId: 'monster_lava_golem',
+    color: '#ff7092',
+  },
+  {
+    stage: 5,
+    name: '昆仑蟠桃劫',
+    title: '灵药秘境 · 五阶',
+    recommendedFloor: 600,
+    realmIndex: 20,
+    waves: 3,
+    herbReward: 2400,
+    repeatHerbReward: 450,
+    talentReward: 5,
+    unlockPillId: 'taixu_pill',
+    unlockRewardText: '丹方：太虚凝神丹',
+    powerScaleFloor: 600,
+    spriteId: 'monster_qilin',
+    color: '#ffe072',
+  },
+  {
+    stage: 6,
+    name: '太初道果潮',
+    title: '灵药秘境 · 六阶',
+    recommendedFloor: 1050,
+    realmIndex: 19,
+    waves: 3,
+    herbReward: 4500,
+    repeatHerbReward: 850,
+    talentReward: 6,
+    unlockPillId: 'hongmeng_pill',
+    unlockRewardText: '至尊丹方：鸿蒙造化丹',
+    powerScaleFloor: 1050,
+    spriteId: 'monster_primordial_god',
+    color: '#8cfff4',
+  },
+];
+
+export interface SwordTrialConfig {
+  stage: number;
+  name: string;
+  title: string;
+  recommendedFloor: number;
+  realmIndex: number;
+  timeLimitSec: number;
+  talentReward: number;
+  unlockSkillId: ActiveSkillId;
+  unlockRewardText: string;
+  powerScaleFloor: number;
+  spriteId: MonsterSpriteId;
+  color: string;
+  hue?: number;
+  sat?: number;
+}
+
+/** 古剑试炼 · 剑碑争锋（20 秒极速输出竞速，首通解锁 6 门高阶主动神通） */
+export const SWORD_TRIALS: SwordTrialConfig[] = [
+  {
+    stage: 1,
+    name: '裂空古剑碑',
+    title: '古剑试炼 · 一碑',
+    recommendedFloor: 55,
+    realmIndex: 3,
+    timeLimitSec: 20,
+    talentReward: 2,
+    unlockSkillId: 'void_cleave',
+    unlockRewardText: '主动神通：裂空斩仙剑',
+    powerScaleFloor: 55,
+    spriteId: 'monster_swordspirit',
+    color: '#6df2cb',
+    hue: -115,
+    sat: 1.2,
+  },
+  {
+    stage: 2,
+    name: '九幽冥火碑',
+    title: '古剑试炼 · 二碑',
+    recommendedFloor: 130,
+    realmIndex: 10,
+    timeLimitSec: 20,
+    talentReward: 3,
+    unlockSkillId: 'nether_flames',
+    unlockRewardText: '主动神通：九幽冥火阵',
+    powerScaleFloor: 130,
+    spriteId: 'monster_sword_golem',
+    color: '#ff6e8a',
+    hue: 85,
+    sat: 1.35,
+  },
+  {
+    stage: 3,
+    name: '太清护道碑',
+    title: '古剑试炼 · 三碑',
+    recommendedFloor: 260,
+    realmIndex: 16,
+    timeLimitSec: 20,
+    talentReward: 3,
+    unlockSkillId: 'dao_aegis',
+    unlockRewardText: '主动神通：太清护道剑阵',
+    powerScaleFloor: 260,
+    spriteId: 'monster_star_sword',
+    color: '#68f0cf',
+    hue: -45,
+    sat: 1.25,
+  },
+  {
+    stage: 4,
+    name: '紫霄天劫碑',
+    title: '古剑试炼 · 四碑',
+    recommendedFloor: 480,
+    realmIndex: 23,
+    timeLimitSec: 20,
+    talentReward: 4,
+    unlockSkillId: 'heaven_tribulation',
+    unlockRewardText: '主动神通：天劫紫霄神雷',
+    powerScaleFloor: 480,
+    spriteId: 'monster_sword_lord',
+    color: '#b684e8',
+    hue: 22,
+    sat: 1.3,
+  },
+  {
+    stage: 5,
+    name: '万兽共鸣碑',
+    title: '古剑试炼 · 五碑',
+    recommendedFloor: 850,
+    realmIndex: 17,
+    timeLimitSec: 20,
+    talentReward: 5,
+    unlockSkillId: 'beast_roar',
+    unlockRewardText: '主动神通：万兽共鸣天啸',
+    powerScaleFloor: 850,
+    spriteId: 'monster_white_tiger',
+    color: '#ffe072',
+    hue: 175,
+    sat: 1.2,
+  },
+  {
+    stage: 6,
+    name: '鸿蒙开天碑',
+    title: '古剑试炼 · 六碑',
+    recommendedFloor: 1450,
+    realmIndex: 19,
+    timeLimitSec: 20,
+    talentReward: 6,
+    unlockSkillId: 'primordial_slash',
+    unlockRewardText: '至尊神通：鸿蒙开天一剑',
+    powerScaleFloor: 1450,
+    spriteId: 'monster_sword_lord',
+    color: '#94fff6',
+    hue: -110,
+    sat: 1.3,
+  },
+];
+
+export interface HuntTrialConfig {
+  stage: number;
+  name: string;
+  title: string;
+  recommendedFloor: number;
+  realmIndex: number;
+  minDropRarity: RarityId;
+  talentReward: number;
+  unlockRewardText: string;
+  unlockPassiveId?: PassiveSkillId;
+  unlockPetId?: PetId;
+  powerScaleFloor: number;
+  bossA: { name: string; spriteId: MonsterSpriteId; shape: MonsterShape; color: string; hue?: number; sat?: number };
+  bossB: { name: string; spriteId: MonsterSpriteId; shape: MonsterShape; color: string; hue?: number; sat?: number };
+}
+
+/** 洪荒猎场 · 双王绝境（双古神同屏夹击，解锁猎场专属被动、本命灵兽与第 7 神通槽） */
+export const HUNT_TRIALS: HuntTrialConfig[] = [
+  {
+    stage: 1,
+    name: '冰火双煞围猎',
+    title: '洪荒猎场 · 一阶',
+    recommendedFloor: 75,
+    realmIndex: 2,
+    minDropRarity: 4,
+    talentReward: 3,
+    unlockPassiveId: 'hunt_pass_slayer',
+    unlockRewardText: '被动：猎妖战意诀',
+    powerScaleFloor: 75,
+    bossA: { name: '赤焰天狐王', spriteId: 'monster_fire_fox', shape: 'fox', color: '#ff7b52' },
+    bossB: { name: '极冰玄蛟王', spriteId: 'monster_ice_serpent', shape: 'serpent', color: '#69d2ff' },
+  },
+  {
+    stage: 2,
+    name: '雪岭双凤争鸣',
+    title: '洪荒猎场 · 二阶',
+    recommendedFloor: 165,
+    realmIndex: 5,
+    minDropRarity: 5,
+    talentReward: 4,
+    unlockPetId: 'ice_phoenix',
+    unlockRewardText: '灵兽：玄冥冰凤',
+    powerScaleFloor: 165,
+    bossA: { name: '玄冥冰凤尊', spriteId: 'monster_ice_phoenix', shape: 'bird', color: '#8ae8ff' },
+    bossB: { name: '焚天赤凰尊', spriteId: 'monster_phoenix', shape: 'bird', color: '#ff8a5c' },
+  },
+  {
+    stage: 3,
+    name: '归墟龙鹏双霸',
+    title: '洪荒猎场 · 三阶',
+    recommendedFloor: 340,
+    realmIndex: 21,
+    minDropRarity: 6,
+    talentReward: 5,
+    unlockRewardText: '道果 +5 · 保底圣品法宝',
+    powerScaleFloor: 340,
+    bossA: { name: '归墟沧渊龙', spriteId: 'monster_dragon', shape: 'dragon', color: '#68b2ff', hue: -68, sat: 1.3 },
+    bossB: { name: '扶摇金翅鹏', spriteId: 'monster_golden_roc', shape: 'bird', color: '#ffd266' },
+  },
+  {
+    stage: 4,
+    name: '不周虎猿合击',
+    title: '洪荒猎场 · 四阶',
+    recommendedFloor: 620,
+    realmIndex: 22,
+    minDropRarity: 7,
+    talentReward: 5,
+    unlockPassiveId: 'hunt_pass_devour',
+    unlockRewardText: '被动：洪荒吞天功',
+    powerScaleFloor: 620,
+    bossA: { name: '监兵白虎尊', spriteId: 'monster_white_tiger', shape: 'fox', color: '#ffad72', hue: 168, sat: 1.2 },
+    bossB: { name: '不周通天猿', spriteId: 'monster_ape_king', shape: 'ape', color: '#ffb468', hue: -65, sat: 1.3 },
+  },
+  {
+    stage: 5,
+    name: '混沌雷煞双魔',
+    title: '洪荒猎场 · 五阶',
+    recommendedFloor: 1050,
+    realmIndex: 18,
+    minDropRarity: 9,
+    talentReward: 6,
+    unlockPetId: 'chaos_beast',
+    unlockRewardText: '灵兽：混沌饕餮',
+    powerScaleFloor: 1050,
+    bossA: { name: '混沌饕餮祖', spriteId: 'monster_chaos_beast', shape: 'ape', color: '#ff9668' },
+    bossB: { name: '紫霄雷帝尊', spriteId: 'monster_thunder_lord', shape: 'demon', color: '#c49eff', hue: 42, sat: 1.3 },
+  },
+  {
+    stage: 6,
+    name: '太初双帝终猎',
+    title: '洪荒猎场 · 六阶',
+    recommendedFloor: 1750,
+    realmIndex: 23,
+    minDropRarity: 11,
+    talentReward: 8,
+    unlockRewardText: '永久特权：全攻血独立 +25%',
+    powerScaleFloor: 1750,
+    bossA: { name: '太初大道尊', spriteId: 'monster_primordial_god', shape: 'demon', color: '#94fff6', hue: 135, sat: 1.25 },
+    bossB: { name: '混沌无相祖', spriteId: 'monster_chaos_lord', shape: 'demon', color: '#ff7098', hue: -35, sat: 1.35 },
+  },
+];
+
+export interface TowerStageConfig {
+  stage: number;
+  id: string;
+  name: string;
+  title: string;
+  recommendedFloor: number;
+  realmIndex: number;
+  minDropRarity: RarityId;
+  shape: MonsterShape;
+  spriteId: MonsterSpriteId;
+  color: string;
+  hue?: number;
+  sat?: number;
+  powerScaleFloor: number;
+  talentReward: number;
+  unlockRewardText?: string;
+}
+
+/** 镇妖塔 12 关专属试炼至尊 Boss（每重首通解锁专属被动功法或传说本命灵兽，并赠递进道果与保底高品法宝） */
+export const TOWER_STAGES: TowerStageConfig[] = [
+  {
+    stage: 1,
+    id: 'tower_1',
+    name: '青丘天狐圣祖',
+    title: '镇妖塔 · 第一重',
+    recommendedFloor: 25,
+    realmIndex: 0,
+    minDropRarity: 3,
+    shape: 'fox',
+    spriteId: 'monster_fox_king',
+    color: '#6effd8',
+    hue: 24,
+    sat: 1.25,
+    powerScaleFloor: 25,
+    talentReward: 2,
+    unlockRewardText: '被动：青丘幻影诀',
+  },
+  {
+    stage: 2,
+    id: 'tower_2',
+    name: '玄冥覆海蛟皇',
+    title: '镇妖塔 · 第二重',
+    recommendedFloor: 50,
+    realmIndex: 1,
+    minDropRarity: 4,
+    shape: 'serpent',
+    spriteId: 'monster_ice_serpent',
+    color: '#6ec8ff',
+    hue: 22,
+    sat: 1.3,
+    powerScaleFloor: 50,
+    talentReward: 2,
+    unlockRewardText: '灵兽：太虚应龙',
+  },
+  {
+    stage: 3,
+    id: 'tower_3',
+    name: '九阳焚天凤祖',
+    title: '镇妖塔 · 第三重',
+    recommendedFloor: 85,
+    realmIndex: 2,
+    minDropRarity: 4,
+    shape: 'bird',
+    spriteId: 'monster_phoenix',
+    color: '#ff9652',
+    hue: 16,
+    sat: 1.3,
+    powerScaleFloor: 85,
+    talentReward: 3,
+    unlockRewardText: '被动：焚天烈阳功',
+  },
+  {
+    stage: 4,
+    id: 'tower_4',
+    name: '太阿诛仙剑尊',
+    title: '镇妖塔 · 第四重',
+    recommendedFloor: 130,
+    realmIndex: 3,
+    minDropRarity: 5,
+    shape: 'swordspirit',
+    spriteId: 'monster_sword_lord',
+    color: '#e08cff',
+    hue: 28,
+    sat: 1.3,
+    powerScaleFloor: 130,
+    talentReward: 3,
+    unlockRewardText: '被动：诛仙剑心经',
+  },
+  {
+    stage: 5,
+    id: 'tower_5',
+    name: '庚金白虎圣祖',
+    title: '镇妖塔 · 第五重',
+    recommendedFloor: 190,
+    realmIndex: 5,
+    minDropRarity: 5,
+    shape: 'fox',
+    spriteId: 'monster_white_tiger',
+    color: '#9cf4ff',
+    hue: -18,
+    sat: 1.25,
+    powerScaleFloor: 190,
+    talentReward: 4,
+    unlockRewardText: '灵兽：庚金白虎',
+  },
+  {
+    stage: 6,
+    id: 'tower_6',
+    name: '幽冥轮回鬼帝',
+    title: '镇妖塔 · 第六重',
+    recommendedFloor: 270,
+    realmIndex: 6,
+    minDropRarity: 6,
+    shape: 'demon',
+    spriteId: 'monster_nether_king',
+    color: '#ff668e',
+    hue: -26,
+    sat: 1.35,
+    powerScaleFloor: 270,
+    talentReward: 4,
+    unlockRewardText: '被动：九幽噬魂诀',
+  },
+  {
+    stage: 7,
+    id: 'tower_7',
+    name: '太初墨玉麒麟',
+    title: '镇妖塔 · 第七重',
+    recommendedFloor: 380,
+    realmIndex: 9,
+    minDropRarity: 7,
+    shape: 'dragon',
+    spriteId: 'monster_qilin',
+    color: '#6effdc',
+    hue: 42,
+    sat: 1.25,
+    powerScaleFloor: 380,
+    talentReward: 5,
+    unlockRewardText: '灵兽：碧玉麒麟',
+  },
+  {
+    stage: 8,
+    id: 'tower_8',
+    name: '九霄紫电雷帝',
+    title: '镇妖塔 · 第八重',
+    recommendedFloor: 520,
+    realmIndex: 7,
+    minDropRarity: 7,
+    shape: 'demon',
+    spriteId: 'monster_thunder_lord',
+    color: '#9ec2ff',
+    hue: 38,
+    sat: 1.35,
+    powerScaleFloor: 520,
+    talentReward: 5,
+    unlockRewardText: '被动：九霄御雷法',
+  },
+  {
+    stage: 9,
+    id: 'tower_9',
+    name: '阿修罗血海魔皇',
+    title: '镇妖塔 · 第九重',
+    recommendedFloor: 720,
+    realmIndex: 10,
+    minDropRarity: 8,
+    shape: 'bat',
+    spriteId: 'monster_bat_king',
+    color: '#ff4874',
+    hue: 145,
+    sat: 1.4,
+    powerScaleFloor: 720,
+    talentReward: 6,
+    unlockRewardText: '灵兽：九阳赤凰',
+  },
+  {
+    stage: 10,
+    id: 'tower_10',
+    name: '太虚星穹祖龙',
+    title: '镇妖塔 · 第十重',
+    recommendedFloor: 1000,
+    realmIndex: 4,
+    minDropRarity: 9,
+    shape: 'dragon',
+    spriteId: 'monster_astral_dragon',
+    color: '#ffd86e',
+    hue: -28,
+    sat: 1.3,
+    powerScaleFloor: 1000,
+    talentReward: 7,
+    unlockRewardText: '被动：太虚星河录',
+  },
+  {
+    stage: 11,
+    id: 'tower_11',
+    name: '混元无极魔祖',
+    title: '镇妖塔 · 第十一重',
+    recommendedFloor: 1400,
+    realmIndex: 8,
+    minDropRarity: 10,
+    shape: 'demon',
+    spriteId: 'monster_chaos_lord',
+    color: '#ff7098',
+    hue: -35,
+    sat: 1.35,
+    powerScaleFloor: 1400,
+    talentReward: 8,
+    unlockRewardText: '灵兽：扶摇金鹏',
+  },
+  {
+    stage: 12,
+    id: 'tower_12',
+    name: '大道鸿蒙天尊',
+    title: '镇妖塔 · 第十二重',
+    recommendedFloor: 2000,
+    realmIndex: 19,
+    minDropRarity: 11,
+    shape: 'demon',
+    spriteId: 'monster_primordial_god',
+    color: '#a8fff6',
+    hue: 162,
+    sat: 1.3,
+    powerScaleFloor: 2000,
+    talentReward: 10,
+    unlockRewardText: '至尊被动：鸿蒙大道诀',
+  },
+];
+
+/** 获取镇妖塔第 stage 关配置（1~12 为固定 12 尊试炼 Boss，13+ 自动进入无尽镇妖轮回） */
+export function getTowerStageConfig(stage: number): TowerStageConfig {
+  const s = Math.max(1, Math.floor(stage));
+  if (s <= TOWER_STAGES.length) {
+    return TOWER_STAGES[s - 1];
+  }
+  const base = TOWER_STAGES[(s - 1) % TOWER_STAGES.length];
+  const extra = s - TOWER_STAGES.length;
+  const powerScaleFloor = Math.round(2000 + extra * 500 + extra * extra * 60);
+  return {
+    ...base,
+    stage: s,
+    title: `无尽镇妖 · 第${s}重`,
+    recommendedFloor: powerScaleFloor,
+    minDropRarity: (Math.min(11, 8 + Math.floor((extra + 1) / 2)) as RarityId),
+    powerScaleFloor,
+    talentReward: 4,
+    unlockRewardText: undefined,
+  };
+}
 
 export function getSecretRealmTheme(floor: number): SecretRealmTheme {
   const index = Math.floor((Math.max(1, floor) - 1) / 10) % SECRET_REALMS.length;
   return SECRET_REALMS[index];
 }
 
+export function getSecretRealmByIndex(realmIndex: number): SecretRealmTheme {
+  return SECRET_REALMS.find((r) => r.realmIndex === realmIndex) ?? SECRET_REALMS[0];
+}
+
 export function getSkillUpgradeCost(skillId: SkillId, currentLevel: number): number {
   const def = SKILLS[skillId];
-  return Math.round(def.baseCost * Math.pow(def.costGrowth, currentLevel));
+  return Math.round(def.baseCost * softExpScale(currentLevel, def.costGrowth, 12));
 }
 
 export function getSlotEnhanceCost(enhanceLevel: number): number {
-  return Math.round(50 * Math.pow(1.48, enhanceLevel));
+  return Math.round(50 * softExpScale(enhanceLevel, 1.48, 14));
 }
 
 /** 万层安全的丹炉炼宝费用（多项式增长，不会溢出） */

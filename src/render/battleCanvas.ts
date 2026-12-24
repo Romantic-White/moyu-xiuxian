@@ -1,5 +1,16 @@
 import { getPrimaryEnemy } from '../game/combat';
-import { getRealmMajorIndexByLevel, getSecretRealmTheme, PETS, RARITIES } from '../game/data';
+import {
+  getRealmMajorIndexByLevel,
+  getSecretRealmByIndex,
+  getSecretRealmTheme,
+  getTowerStageConfig,
+  HERB_TRIALS,
+  HUNT_TRIALS,
+  MONSTER_RARITIES,
+  PETS,
+  RARITIES,
+  SWORD_TRIALS,
+} from '../game/data';
 import type { GameEngine } from '../game/engine';
 import type { EnemyState, VisualEvent } from '../game/types';
 import { formatNum } from '../ui/format';
@@ -586,8 +597,10 @@ export class BattleCanvas {
       case 'enemy_hit': {
         this.enemyLunge[slot] = 1;
         this.playerFlash = 1;
-        this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.14);
-        if (ev.value !== undefined) {
+        this.shakeTrauma = Math.min(1, this.shakeTrauma + (ev.label ? 0.28 : 0.14));
+        if (ev.label) {
+          this.addText(p.x, p.y - 58, ev.label, '#ff5c77', 16);
+        } else if (ev.value !== undefined) {
           this.addText(p.x, p.y - 54, `-${formatNum(ev.value)}`, '#eb7365', 14);
         }
         break;
@@ -749,7 +762,18 @@ export class BattleCanvas {
     const ctx = this.ctx;
     const w = this.width;
     const h = this.height;
-    const theme = getSecretRealmTheme(this.engine.save.floor);
+    const ch = this.engine.runtime.activeChallenge;
+    const theme = ch
+      ? getSecretRealmByIndex(
+          ch.mode === 'tower'
+            ? getTowerStageConfig(ch.stage).realmIndex
+            : ch.mode === 'herb'
+              ? HERB_TRIALS[Math.max(0, Math.min(HERB_TRIALS.length - 1, ch.stage - 1))].realmIndex
+              : ch.mode === 'sword'
+                ? SWORD_TRIALS[Math.max(0, Math.min(SWORD_TRIALS.length - 1, ch.stage - 1))].realmIndex
+                : HUNT_TRIALS[Math.max(0, Math.min(HUNT_TRIALS.length - 1, ch.stage - 1))].realmIndex
+        )
+      : getSecretRealmTheme(this.engine.save.floor);
 
     ctx.save();
     if (this.shakeTrauma > 0.01) {
@@ -759,17 +783,42 @@ export class BattleCanvas {
 
     this.drawPixelBackground(theme, w, h);
 
-    // 像素灵气微粒与星芒（严格对齐角色美术像素 u）
+    // 秘境专属像素天气与灵气微粒（严格对齐角色美术像素 u）
     const u = this.getArtPx();
     for (const m of this.motes) {
-      const mx = snapU((m.x * w + Math.sin(this.elapsed * m.drift + m.phase) * 14 + w) % w, u);
-      const my = snapU(m.y * h, u);
-      const alpha = 0.25 + 0.35 * Math.sin(this.elapsed * 2 + m.phase);
-      ctx.fillStyle = theme.accent;
-      ctx.globalAlpha = Math.max(0.1, alpha);
-      if (m.size > 2.8 && Math.sin(this.elapsed * 3.5 + m.phase) > 0.4) {
+      const isFalling =
+        theme.weather === 'snow' || theme.weather === 'petals' || theme.weather === 'blood';
+      const yFrac = isFalling ? 1 - m.y : m.y;
+      const driftAmp = theme.weather === 'petals' ? 24 : theme.weather === 'snow' ? 18 : 14;
+      const mx = snapU((m.x * w + Math.sin(this.elapsed * m.drift + m.phase) * driftAmp + w) % w, u);
+      const my = snapU(yFrac * h, u);
+      const alpha = 0.28 + 0.36 * Math.sin(this.elapsed * 2 + m.phase);
+      ctx.globalAlpha = Math.max(0.12, alpha);
+
+      if (theme.weather === 'snow') {
+        ctx.fillStyle = '#e8f8ff';
+        ctx.fillRect(mx, my, u, u);
+        if (m.size > 2.4) ctx.fillRect(mx + u, my, u, u);
+      } else if (theme.weather === 'petals') {
+        ctx.fillStyle = theme.accent;
+        ctx.fillRect(mx, my, u * 2, u);
+        ctx.fillStyle = '#fff0f7';
+        ctx.fillRect(mx + u, my + u, u, u);
+      } else if (theme.weather === 'blood') {
+        ctx.fillStyle = '#ff4868';
+        ctx.fillRect(mx, my, u, u * 2);
+      } else if (theme.weather === 'bubbles') {
+        ctx.fillStyle = theme.accent;
+        ctx.fillRect(mx, my, u * 2, u * 2);
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(mx, my, u, u);
+      } else if (theme.weather === 'embers') {
+        ctx.fillStyle = m.size > 2.3 ? '#ffe082' : theme.accent;
+        ctx.fillRect(mx, my, u, u);
+      } else if (m.size > 2.7 && Math.sin(this.elapsed * 3.5 + m.phase) > 0.35) {
         drawPixelSparkU(ctx, mx, my, 1, u, theme.accent, '#ffffff');
       } else {
+        ctx.fillStyle = theme.accent;
         ctx.fillRect(mx, my, u, u);
       }
     }
@@ -845,6 +894,12 @@ export class BattleCanvas {
       ctx.imageSmoothingEnabled = false;
       ctx.drawImage(bgImg, dx, dy, dw, dh);
       ctx.restore();
+
+      // 若未存在该秘境专属贴图，叠加秘境氛围色罩与压边，保证 20 大秘境视觉各异
+      if (theme.bgTint && !spriteBank.hasDirectBackground(theme.realmIndex)) {
+        ctx.fillStyle = theme.bgTint;
+        ctx.fillRect(0, 0, w, h);
+      }
 
       // 轻微暗角压边，提升前景角色、血条与伤害飘字对比度
       ctx.fillStyle = 'rgba(8, 13, 16, 0.24)';
@@ -1063,96 +1118,83 @@ export class BattleCanvas {
   }
 
   private drawActivePet(): void {
-    const petId = this.engine.save.activePet;
-    if (!petId || (this.engine.save.pets[petId] ?? 0) <= 0) return;
+    const activeList =
+      this.engine.save.activePets && this.engine.save.activePets.length > 0
+        ? this.engine.save.activePets.filter((id) => (this.engine.save.pets[id] ?? 0) > 0)
+        : this.engine.save.activePet && (this.engine.save.pets[this.engine.save.activePet] ?? 0) > 0
+          ? [this.engine.save.activePet]
+          : [];
+    if (activeList.length === 0) return;
 
-    const meta = PETS[petId];
+    const offsets: Array<[number, number]> = [
+      [58, -74],
+      [-52, -78],
+      [14, -108],
+      [-26, -112],
+      [62, -118],
+    ];
     const s = this.getStageScale();
     const p = this.getPlayerAnchor();
     const ctx = this.ctx;
-    const x = this.px(p.x + 58 * s + this.petLunge * 26 * s);
-    const y = this.px(p.y - 74 * s + Math.sin(this.elapsed * 3.8 + 0.7) * 5 * s);
+    const u = this.getArtPx();
 
-    ctx.save();
-    ctx.translate(x, y);
+    activeList.forEach((petId, idx) => {
+      const meta = PETS[petId];
+      const [ox, oy] = offsets[idx % offsets.length];
+      const x = this.px(p.x + ox * s + this.petLunge * 26 * s);
+      const y = this.px(p.y + oy * s + Math.sin(this.elapsed * 3.8 + 0.7 + idx * 1.9) * 5 * s);
 
-    const petKey = `pet_${petId}` as const;
-    const petImg = spriteBank.get(petKey);
-    if (petImg) {
-      const petSize = Math.round((petId === 'dragon' ? 62 : 56) * s);
       ctx.save();
-      ctx.imageSmoothingEnabled = false;
-      ctx.drawImage(
-        petImg,
-        this.px(-petSize / 2),
-        this.px(-petSize / 2),
-        petSize,
-        petSize
-      );
-      ctx.restore();
+      ctx.translate(x, y);
 
-      // 灵宠环绕 1u 精致像素星芒
-      const u = this.getArtPx();
-      const sparkCount = petId === 'dragon' ? 4 : 2;
-      for (let i = 0; i < sparkCount; i += 1) {
-        const ang = this.elapsed * 2.4 + i * ((Math.PI * 2) / sparkCount);
-        const sx = snapU(Math.cos(ang) * 28 * s, u);
-        const sy = snapU(Math.sin(ang) * 18 * s, u);
-        const col = i % 2 === 0 ? '#ffd778' : meta.color;
-        if (petId === 'dragon' && i % 2 === 0) {
-          drawPixelSparkU(ctx, sx, sy, 1, u, col, '#ffffff');
-        } else {
-          ctx.fillStyle = col;
-          ctx.fillRect(sx, sy, u, u);
+      const petImg = spriteBank.get(meta.spriteKey);
+      if (petImg) {
+        const isLarge =
+          petId === 'dragon' ||
+          petId === 'white_tiger' ||
+          petId === 'qilin' ||
+          petId === 'phoenix' ||
+          petId === 'roc' ||
+          petId === 'ice_phoenix' ||
+          petId === 'chaos_beast';
+        const petSize = Math.round((isLarge ? 62 : 54) * s);
+        ctx.save();
+        ctx.imageSmoothingEnabled = false;
+        if (meta.flipHorizontal) {
+          ctx.scale(-1, 1);
         }
+        ctx.drawImage(
+          petImg,
+          this.px(-petSize / 2),
+          this.px(-petSize / 2),
+          petSize,
+          petSize
+        );
+        ctx.restore();
+
+        const sparkCount = isLarge ? 4 : 2;
+        for (let i = 0; i < sparkCount; i += 1) {
+          const ang = this.elapsed * 2.4 + idx + i * ((Math.PI * 2) / sparkCount);
+          const sx = snapU(Math.cos(ang) * 28 * s, u);
+          const sy = snapU(Math.sin(ang) * 18 * s, u);
+          const col = i % 2 === 0 ? '#ffd778' : meta.color;
+          if (isLarge && i % 2 === 0) {
+            drawPixelSparkU(ctx, sx, sy, 1, u, col, '#ffffff');
+          } else {
+            ctx.fillStyle = col;
+            ctx.fillRect(sx, sy, u, u);
+          }
+        }
+        ctx.restore();
+        return;
       }
+
+      ctx.fillStyle = meta.color;
+      ctx.beginPath();
+      ctx.arc(0, 0, 9, 0, Math.PI * 2);
+      ctx.fill();
       ctx.restore();
-      return;
-    }
-
-    ctx.fillStyle = meta.color;
-
-    if (petId === 'crane') {
-      ctx.beginPath();
-      ctx.moveTo(12, 0);
-      ctx.quadraticCurveTo(0, -12, -12, -4);
-      ctx.quadraticCurveTo(-4, 2, -10, 9);
-      ctx.quadraticCurveTo(2, 6, 12, 0);
-      ctx.fill();
-    } else if (petId === 'fox') {
-      ctx.beginPath();
-      ctx.arc(0, 2, 9, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.beginPath();
-      ctx.moveTo(-7, -3);
-      ctx.lineTo(-9, -13);
-      ctx.lineTo(-1, -6);
-      ctx.moveTo(2, -6);
-      ctx.lineTo(8, -13);
-      ctx.lineTo(7, -2);
-      ctx.fill();
-    } else if (petId === 'turtle') {
-      ctx.beginPath();
-      ctx.ellipse(0, 2, 12, 8, 0, Math.PI, Math.PI * 2);
-      ctx.lineTo(12, 6);
-      ctx.lineTo(-12, 6);
-      ctx.closePath();
-      ctx.fill();
-    } else {
-      ctx.beginPath();
-      ctx.moveTo(14, -2);
-      ctx.quadraticCurveTo(4, -12, -8, -4);
-      ctx.quadraticCurveTo(-15, 2, -10, 10);
-      ctx.quadraticCurveTo(2, 8, 14, -2);
-      ctx.fill();
-    }
-
-    ctx.shadowBlur = 0;
-    ctx.fillStyle = '#0e1619';
-    ctx.beginPath();
-    ctx.arc(4, -1, 1.6, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
+    });
   }
 
   private drawEnemy(enemy: EnemyState, isPrimary: boolean): void {
@@ -1192,11 +1234,22 @@ export class BattleCanvas {
     ctx.fillRect(-24, 28, 48, 6);
     ctx.fillRect(-18, 26, 36, 10);
 
-    if (enemy.isBoss) {
+    if (enemy.monsterRarity === 'sovereign') {
+      drawPixelCircleU(ctx, 0, -4, 44, 1.5, '#ff6b9d', true);
+      drawPixelCircleU(ctx, 0, -4, 38, 1.5, '#ffe875', false);
+    } else if (enemy.monsterRarity === 'ancient') {
+      drawPixelCircleU(ctx, 0, -4, 42, 1.5, '#c084fc', true);
+    } else if (enemy.isBoss) {
       drawPixelCircleU(ctx, 0, -4, 40, 1.5, 'rgba(240, 107, 96, 0.72)', true);
+    } else if (enemy.isMutant) {
+      drawPixelCircleU(ctx, 0, -4, 34, 1.5, '#68fff0', true);
     }
 
-    const monsterImg = spriteBank.get(enemy.spriteId);
+    const monsterImg = spriteBank.getVariant(
+      enemy.spriteId,
+      enemy.paletteHue ?? 0,
+      enemy.paletteSat ?? 1
+    );
 
     if (monsterImg) {
       const baseSize = 84;
@@ -1244,16 +1297,29 @@ export class BattleCanvas {
     ctx.fillStyle = enemy.isBoss ? '#ffa69e' : '#f29a8a';
     ctx.fillRect(bx, by, fillW, 2);
 
-    // 妖王或主锁定目标显示对应像素名称
-    if (enemy.isBoss || isPrimary) {
-      const label = enemy.isBoss ? `【妖王】${enemy.name}` : enemy.name;
+    // 妖王 / 镇妖至尊 / 异变精英 / 主锁定目标显示像素名称与稀有度头衔
+    if (enemy.isBoss || enemy.isMutant || isPrimary) {
+      const rMeta = MONSTER_RARITIES[enemy.monsterRarity];
+      const prefix =
+        enemy.monsterRarity === 'sovereign'
+          ? '【镇妖至尊】'
+          : enemy.monsterRarity === 'ancient'
+            ? '【古神】'
+            : enemy.isBoss
+              ? '【妖王】'
+              : enemy.isMutant
+                ? '【异变】'
+                : enemy.monsterRarity === 'elite'
+                  ? '【精英】'
+                  : '';
+      const label = `${prefix}${enemy.name}`;
       const nameSize = Math.round((enemy.isBoss ? 12 : 11) * Math.min(1.3, 0.85 + st * 0.28));
       ctx.font = `700 ${nameSize}px "PingFang SC", "Microsoft YaHei", sans-serif`;
       ctx.textAlign = 'center';
       ctx.fillStyle = '#080d10';
       ctx.fillText(label, 1, by - 5);
       ctx.fillText(label, -1, by - 6);
-      ctx.fillStyle = enemy.isBoss ? '#ffd778' : '#d8ece6';
+      ctx.fillStyle = enemy.isMutant ? '#74fff0' : enemy.isBoss ? rMeta.color : '#d8ece6';
       ctx.fillText(label, 0, by - 6);
     }
 

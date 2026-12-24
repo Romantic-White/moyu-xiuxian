@@ -229,15 +229,21 @@ export function generateEquipment(
   }
 
   const rarityPrefix =
-    rarity >= 8
-      ? '鸿蒙·'
-      : rarity >= 7
-        ? '帝蕴·'
-        : rarity >= 6
-          ? '圣器·'
-          : setId
-            ? `${GEAR_SETS[setId].tag}·`
-            : '';
+    rarity >= 11
+      ? '大道·'
+      : rarity >= 10
+        ? '太初·'
+        : rarity >= 9
+          ? '混沌·'
+          : rarity >= 8
+            ? '鸿蒙·'
+            : rarity >= 7
+              ? '帝蕴·'
+              : rarity >= 6
+                ? '圣器·'
+                : setId
+                  ? `${GEAR_SETS[setId].tag}·`
+                  : '';
 
   const name = `${rarityPrefix}${pick(meta.prefixes)}${pick(meta.nouns)}`;
   const power = evaluateItemScore({ baseMod, affixes, setId });

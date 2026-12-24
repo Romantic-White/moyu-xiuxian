@@ -1,4 +1,6 @@
-export type RarityId = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8;
+export type RarityId = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11;
+
+export type MonsterRarity = 'common' | 'elite' | 'boss' | 'ancient' | 'sovereign';
 
 export type EquipSlot =
   | 'weapon'
@@ -30,9 +32,38 @@ export type GearSetId = 'qinglian' | 'jiuxiao' | 'xuanwu' | 'taixu';
 
 export type ElementRootId = 'metal' | 'wood' | 'water' | 'fire' | 'earth';
 
-export type PetId = 'crane' | 'fox' | 'turtle' | 'dragon';
+export type PetId =
+  | 'crane'
+  | 'fox'
+  | 'turtle'
+  | 'dragon'
+  | 'white_tiger'
+  | 'qilin'
+  | 'phoenix'
+  | 'roc'
+  | 'ice_phoenix'
+  | 'chaos_beast';
 
-export type PillId = 'peiyuan' | 'juqi' | 'xisui' | 'wudao';
+export type PillId =
+  | 'peiyuan'
+  | 'juqi'
+  | 'xisui'
+  | 'wudao'
+  | 'jiuzhuan'
+  | 'hunyuan'
+  | 'zixiao'
+  | 'niepan'
+  | 'taixu_pill'
+  | 'hongmeng_pill';
+
+export type ChallengeMode = 'tower' | 'herb' | 'sword' | 'hunt';
+
+export interface ActiveChallengeState {
+  mode: ChallengeMode;
+  stage: number;
+  wave: number;
+  totalWaves: number;
+}
 
 export type NumberFormatMode = 'zh' | 'en' | 'sci';
 
@@ -50,51 +81,8 @@ export type MonsterShape =
   | 'demon'
   | 'dragon';
 
-/** 全 5 大秘境 30 种命名妖兽 1 对 1 专属像素精灵标识 */
-export type MonsterSpriteId =
-  | 'monster_fox'
-  | 'monster_wisp'
-  | 'monster_ape'
-  | 'monster_spider'
-  | 'monster_fox_king'
-  | 'monster_ape_king'
-  | 'monster_serpent'
-  | 'monster_golem'
-  | 'monster_bat'
-  | 'monster_poison_spider'
-  | 'monster_ice_serpent'
-  | 'monster_bat_king'
-  | 'monster_bird'
-  | 'monster_lava_golem'
-  | 'monster_scorpion'
-  | 'monster_fire_fox'
-  | 'monster_phoenix'
-  | 'monster_scorpion_king'
-  | 'monster_swordspirit'
-  | 'monster_demon'
-  | 'monster_thunder_bat'
-  | 'monster_sword_golem'
-  | 'monster_sword_lord'
-  | 'monster_dragon'
-  | 'monster_star_wisp'
-  | 'monster_sky_demon'
-  | 'monster_star_sword'
-  | 'monster_void_serpent'
-  | 'monster_astral_dragon'
-  | 'monster_chaos_lord'
-  | 'monster_frost_wolf'
-  | 'monster_snow_spirit'
-  | 'monster_ice_bear'
-  | 'monster_ice_phoenix'
-  | 'monster_bone_knight'
-  | 'monster_soul_lantern'
-  | 'monster_nether_king'
-  | 'monster_bronze_guard'
-  | 'monster_golden_roc'
-  | 'monster_thunder_bull'
-  | 'monster_thunder_lord'
-  | 'monster_chaos_beast'
-  | 'monster_primordial_god';
+/** 全秘境与镇妖塔像素精灵标识（含基础物种与新增物种） */
+export type MonsterSpriteId = string;
 
 export interface StatModifier {
   stat: StatKey;
@@ -124,9 +112,26 @@ export type ActiveSkillId =
   | 'myriad_swords'
   | 'blood_blade'
   | 'frost_bind'
-  | 'star_fall';
+  | 'star_fall'
+  | 'void_cleave'
+  | 'nether_flames'
+  | 'dao_aegis'
+  | 'heaven_tribulation'
+  | 'beast_roar'
+  | 'primordial_slash';
 
-export type PassiveSkillId = 'spirit_focus' | 'iron_body';
+export type PassiveSkillId =
+  | 'spirit_focus'
+  | 'iron_body'
+  | 'tower_pass_fox'
+  | 'tower_pass_flame'
+  | 'tower_pass_sword'
+  | 'tower_pass_soul'
+  | 'tower_pass_thunder'
+  | 'tower_pass_star'
+  | 'tower_pass_dao'
+  | 'hunt_pass_slayer'
+  | 'hunt_pass_devour';
 
 export type SkillId = ActiveSkillId | PassiveSkillId;
 
@@ -137,6 +142,9 @@ export interface SkillDefinition {
   kind: 'active' | 'passive';
   cooldown: number;
   unlockLevel: number; // 解锁所需道行等级
+  unlockTowerStage?: number; // 需通关镇妖塔第 N 重方可解锁
+  unlockSwordStage?: number; // 需通关古剑试炼第 N 关方可解锁
+  unlockHuntStage?: number; // 需通关洪荒猎场第 N 阶方可解锁
   description: (level: number) => string;
   baseCost: number;
   costGrowth: number;
@@ -173,10 +181,36 @@ export interface ComputedStats {
   cdReduce: number;
   activeSets: ActiveSetStatus[];
   combatPower: number;
+  // 独立乘区与特权明细
+  realmBreakMult: number;
+  rootMult: number;
+  pillMult: number;
+  petAuraMult: number;
+  bestiaryDmgMult: number;
+  talentDmgMult: number;
+  ascensionMult: number;
+  overflowDmgMult: number;
+  overflowHpMult: number;
+  overflowCritBonus: number;
+  maxEquippedSkills: number;
+  maxActivePets: number;
+  extraSlashChance: number;
+  skillCdRefundChance: number;
+  petSpeedBoost: number;
+  offlineMult: number;
+  extraOfflineHours: number;
+}
+
+export interface AutoSalvageConfig {
+  enabled: boolean;
+  maxRarity: RarityId | -1; // 自动炼化 <= 此品质的装备（-1 表示不按品质过滤）
+  salvageLowerPower: boolean; // 无论品质高低或是否套装，战力 <= 当前穿戴同槽位装备即自动炼化
+  keepSets: boolean; // 品质炼化时保留套装装备
+  keepHigherPower: boolean; // 保留战力高于当前穿戴的装备
 }
 
 export interface SaveData {
-  version: 3;
+  version: 4;
   daoName: string;
   playerLevel: number; // 道行等级 Lv.1 ~ 无限（每 10 级一次大劫突破）
   tribulationStage: number; // 已完成的渡劫次数（0, 1, 2...）
@@ -192,6 +226,7 @@ export interface SaveData {
   autoAdvance: boolean;
   autoBreakthrough: boolean;
   autoSalvageRarity: number;
+  autoSalvage: AutoSalvageConfig;
   equipped: Record<EquipSlot, EquipmentItem | null>;
   slotEnhance: Record<EquipSlot, number>;
   bag: EquipmentItem[];
@@ -200,7 +235,18 @@ export interface SaveData {
   roots: Record<ElementRootId, number>;
   pets: Record<PetId, number>;
   activePet: PetId | null;
+  activePets: PetId[];
   pills: Record<PillId, number>;
+  bestiary: Record<string, number>;
+  talentNodes: string[];
+  migrationTalentBonus?: number; // 旧档迁移补足的道果点差额（不倒扣玩家原有加点）
+  ascensionCount: number;
+  ascensionPoints: number;
+  ascensionBestFloor: number;
+  towerCleared: number; // 已通关镇妖塔最高关数
+  herbCleared: number; // 已通关灵药秘境（妖潮护丹）最高关数
+  swordCleared: number; // 已通关古剑试炼（20秒极速斩碑）最高关数
+  huntCleared: number; // 已通关洪荒猎场（双王夹击）最高关数
   pityMid: number;
   pityHigh: number;
   soundEnabled: boolean;
@@ -212,9 +258,15 @@ export interface SaveData {
 export interface EnemyState {
   id: number;
   slotIndex: number;
+  bestiaryId: string; // 图鉴唯一条目 ID（含同皮肤配色变体与镇妖塔专属 Boss）
   name: string;
   title: string;
   isBoss: boolean;
+  monsterRarity: MonsterRarity;
+  isMutant?: boolean; // 野外随机异变精英
+  towerStage?: number; // 非空代表当前正在挑战镇妖塔第 N 关
+  challengeMode?: ChallengeMode; // 所属历练挑战模式
+  challengeStage?: number; // 所属历练关卡编号
   level: number;
   maxHp: number;
   hp: number;
@@ -228,6 +280,8 @@ export interface EnemyState {
   color: string;
   shape: MonsterShape;
   spriteId: MonsterSpriteId;
+  paletteHue?: number; // 可选克制色相偏移（每物种最多 2~3 套配色）
+  paletteSat?: number;
   debuffVulnTimer: number;
   freezeTimer: number;
 }
@@ -293,6 +347,8 @@ export interface RuntimeState {
   petAtkTimer: number;
   skillCooldowns: Record<SkillId, number>;
   enemies: EnemyState[];
+  activeTowerStage: number | null;
+  activeChallenge: ActiveChallengeState | null;
   recoveringTimer: number;
   bossTimer: number;
   dpsWindowDamage: number;
