@@ -55,7 +55,7 @@ import {
 } from './data';
 import { createStarterWeapon, generateEquipment, getSalvageValue } from './loot';
 import { clearSave, createInitialSave, exportSaveCode, importSaveCode, loadSave, writeSave } from './save';
-import { canEquipItem, computePlayerStats, getEquipPowerDelta } from './stats';
+import { canEquipItem, computePlayerStats, createPowerDeltaEvaluator } from './stats';
 import {
   calcAscensionPreview,
   canRefundTalentNode,
@@ -96,6 +96,8 @@ export class GameEngine {
   private visualListeners = new Set<VisualListener>();
   private logId = 1;
   private saveTimer = 0;
+  private saveDirty = false;
+  private saveDebounceId: number | null = null;
   private dpsTimer = 0;
   private uiNotifyTimer = 0;
   private autoBreakTimer = 0;
@@ -145,7 +147,29 @@ export class GameEngine {
         `离线 ${formatDuration(offlineReport.rawElapsedSec)}：斩妖 ${formatNum(offlineReport.kills)} +${formatNum(offlineReport.qiGained)}修为`,
         'realm'
       );
+      this.scheduleSave(true);
+    }
+  }
+
+  private scheduleSave(immediate = false): void {
+    if (immediate) {
+      if (this.saveDebounceId !== null) {
+        window.clearTimeout(this.saveDebounceId);
+        this.saveDebounceId = null;
+      }
+      this.saveDirty = false;
       writeSave(this.save);
+      return;
+    }
+    this.saveDirty = true;
+    if (this.saveDebounceId === null) {
+      this.saveDebounceId = window.setTimeout(() => {
+        this.saveDebounceId = null;
+        if (this.saveDirty) {
+          this.saveDirty = false;
+          writeSave(this.save);
+        }
+      }, 800);
     }
   }
 
@@ -186,17 +210,17 @@ export class GameEngine {
     }
     window.removeEventListener('beforeunload', this.handleBeforeUnload);
     document.removeEventListener('visibilitychange', this.handleVisibilityChange);
-    writeSave(this.save);
+    this.scheduleSave(true);
   }
 
   private handleBeforeUnload = (): void => {
-    writeSave(this.save);
+    this.scheduleSave(true);
   };
 
   private handleVisibilityChange = (): void => {
     if (document.visibilityState === 'hidden') {
       this.hiddenAt = Date.now();
-      writeSave(this.save);
+      this.scheduleSave(true);
       return;
     }
     // 从后台标签页切回前台
@@ -258,7 +282,7 @@ export class GameEngine {
       `离线 ${formatDuration(report.rawElapsedSec)}：斩妖 ${formatNum(report.kills)} +${formatNum(report.qiGained)}修为`,
       'realm'
     );
-    writeSave(this.save);
+    this.scheduleSave(true);
     this.emitState();
   }
 
@@ -319,7 +343,7 @@ export class GameEngine {
   toggleSound(): void {
     this.save.soundEnabled = !this.save.soundEnabled;
     this.sound.setEnabled(this.save.soundEnabled);
-    writeSave(this.save);
+    this.scheduleSave();
     this.emitState();
   }
 
@@ -327,7 +351,7 @@ export class GameEngine {
     if (this.save.numberFormat === mode) return;
     this.save.numberFormat = mode;
     setNumberFormatMode(mode);
-    writeSave(this.save);
+    this.scheduleSave();
     this.emitState();
   }
 
@@ -438,7 +462,9 @@ export class GameEngine {
 
     this.saveTimer += dt;
     if (this.saveTimer >= 5.0) {
-      writeSave(this.save);
+      if (this.saveDirty || this.saveTimer >= 5.0) {
+        this.scheduleSave(true);
+      }
       this.saveTimer = 0;
     }
 
@@ -470,7 +496,7 @@ export class GameEngine {
     if (this.save.playerLevel < AUTO_BREAKTHROUGH_UNLOCK_LEVEL && (this.save.ascensionCount ?? 0) <= 0) return;
     this.save.autoBreakthrough = !this.save.autoBreakthrough;
     this.autoBreakTimer = 0;
-    writeSave(this.save);
+    this.scheduleSave();
     this.emitState();
   }
 
@@ -489,7 +515,7 @@ export class GameEngine {
       const pct = Math.round(cfg.failLossRatio * 100);
       this.pushLog(`渡劫失败，损耗 ${pct}% 修为`, 'system');
       this.emitVisual({ type: 'breakthrough_fail', label: `渡劫失败 -${pct}%` });
-      writeSave(this.save);
+      this.scheduleSave();
       this.emitState();
       return false;
     }
@@ -512,7 +538,7 @@ export class GameEngine {
     const realmDisplay = getRealmDisplay(this.save.playerLevel);
     this.pushLog(`渡劫 → ${realmDisplay}`, 'realm');
     this.emitVisual({ type: 'breakthrough', label: `渡劫 · ${realmDisplay}` });
-    writeSave(this.save);
+    this.scheduleSave();
     this.emitState();
     return true;
   }
@@ -544,7 +570,7 @@ export class GameEngine {
       if (this.save.equippedSkills.length >= maxSlots) return;
       this.save.equippedSkills.push(skillId);
     }
-    writeSave(this.save);
+    this.scheduleSave();
     this.emitState();
   }
 
@@ -560,7 +586,7 @@ export class GameEngine {
       this.save.bag.unshift(previous);
     }
     this.recomputeStatsPreserveHp();
-    writeSave(this.save);
+    this.scheduleSave();
     this.emitState();
   }
 
@@ -570,12 +596,13 @@ export class GameEngine {
     this.save.equipped[slot] = null;
     this.save.bag.unshift(current);
     this.recomputeStatsPreserveHp();
-    writeSave(this.save);
+    this.scheduleSave();
     this.emitState();
   }
 
   equipBestAll(): number {
     let swapped = 0;
+    let evalDelta = createPowerDeltaEvaluator(this.save);
     for (let pass = 0; pass < 6; pass += 1) {
       let passSwapped = 0;
       for (const slot of SLOT_ORDER) {
@@ -584,7 +611,7 @@ export class GameEngine {
         for (let i = 0; i < this.save.bag.length; i += 1) {
           const it = this.save.bag[i];
           if (it.slot !== slot || !canEquipItem(this.save, it)) continue;
-          const delta = getEquipPowerDelta(this.save, it);
+          const delta = evalDelta(it);
           if (delta > bestDelta) {
             bestDelta = delta;
             bestIdx = i;
@@ -599,6 +626,7 @@ export class GameEngine {
           }
           swapped += 1;
           passSwapped += 1;
+          evalDelta = createPowerDeltaEvaluator(this.save);
         }
       }
       if (passSwapped === 0) break;
@@ -609,9 +637,10 @@ export class GameEngine {
       let autoSalvaged = 0;
       let salvagedStones = 0;
       if (this.save.autoSalvage.salvageReplacedOnEquip !== false) {
+        const cleanupEvalDelta = createPowerDeltaEvaluator(this.save);
         const kept: EquipmentItem[] = [];
         for (const it of this.save.bag) {
-          if (!it.locked && getEquipPowerDelta(this.save, it) <= 0) {
+          if (!it.locked && cleanupEvalDelta(it) <= 0) {
             const val = getSalvageValue(it);
             this.save.stones += val;
             salvagedStones += val;
@@ -628,7 +657,7 @@ export class GameEngine {
           : `换装 ${swapped} 件`,
         'loot'
       );
-      writeSave(this.save);
+      this.scheduleSave();
       this.emitState();
     }
     return swapped;
@@ -638,7 +667,7 @@ export class GameEngine {
     const item = this.save.bag.find((it) => it.id === itemId);
     if (!item) return;
     item.locked = !item.locked;
-    writeSave(this.save);
+    this.scheduleSave();
     this.emitState();
   }
 
@@ -651,7 +680,7 @@ export class GameEngine {
       }
     }
     if (unlocked > 0) {
-      writeSave(this.save);
+      this.scheduleSave();
       this.emitState();
     }
     return unlocked;
@@ -664,7 +693,7 @@ export class GameEngine {
     this.save.stones -= cost;
     this.save.bagCapacity = Math.min(MAX_BAG_CAPACITY, this.save.bagCapacity + BAG_EXPAND_STEP);
     this.pushLog(`行囊扩至 ${this.save.bagCapacity} 格`, 'realm');
-    writeSave(this.save);
+    this.scheduleSave();
     this.emitState();
     return true;
   }
@@ -676,20 +705,21 @@ export class GameEngine {
     const item = this.save.bag.splice(idx, 1)[0];
     const stones = getSalvageValue(item);
     this.save.stones += stones;
-    writeSave(this.save);
+    this.scheduleSave();
     this.emitState();
   }
 
   salvageWeakerAll(): { count: number; stones: number } {
     let count = 0;
     let stones = 0;
+    const evalDelta = createPowerDeltaEvaluator(this.save);
     const kept: EquipmentItem[] = [];
     for (const item of this.save.bag) {
       if (item.locked) {
         kept.push(item);
         continue;
       }
-      const delta = getEquipPowerDelta(this.save, item);
+      const delta = evalDelta(item);
       if (delta <= 0) {
         count += 1;
         stones += getSalvageValue(item);
@@ -701,7 +731,7 @@ export class GameEngine {
       this.save.bag = kept;
       this.save.stones += stones;
       this.pushLog(`炼化 ${count} 件 +${formatNum(stones)}灵石`, 'normal');
-      writeSave(this.save);
+      this.scheduleSave();
       this.emitState();
     }
     return { count, stones };
@@ -717,7 +747,7 @@ export class GameEngine {
       this.save.autoSalvage.maxRarity = clamped;
       this.save.autoSalvageRarity = clamped;
     }
-    writeSave(this.save);
+    this.scheduleSave();
     this.emitState();
   }
 
@@ -739,25 +769,35 @@ export class GameEngine {
     this.save.autoSalvageRarity = this.save.autoSalvage.enabled
       ? this.save.autoSalvage.maxRarity
       : -1;
-    writeSave(this.save);
+    this.scheduleSave();
     this.emitState();
   }
 
   countAutoSalvageMatchesInBag(): number {
+    const cfg = this.save.autoSalvage;
+    if (!cfg || !cfg.enabled) return 0;
+    const needDelta = cfg.keepHigherPower || cfg.salvageLowerPower;
+    const evalDelta = needDelta ? createPowerDeltaEvaluator(this.save) : null;
     let count = 0;
     for (const item of this.save.bag) {
-      if (shouldAutoSalvageItem(this.save, item)) count += 1;
+      if (item.locked) continue;
+      const delta = evalDelta ? evalDelta(item) : undefined;
+      if (shouldAutoSalvageItem(this.save, item, delta)) count += 1;
     }
     return count;
   }
 
   applyAutoSalvageToBag(): { count: number; stones: number } {
-    if (!this.save.autoSalvage.enabled) return { count: 0, stones: 0 };
+    const cfg = this.save.autoSalvage;
+    if (!cfg || !cfg.enabled) return { count: 0, stones: 0 };
+    const needDelta = cfg.keepHigherPower || cfg.salvageLowerPower;
+    const evalDelta = needDelta ? createPowerDeltaEvaluator(this.save) : null;
     let count = 0;
     let stones = 0;
     const kept: EquipmentItem[] = [];
     for (const item of this.save.bag) {
-      if (shouldAutoSalvageItem(this.save, item)) {
+      const delta = !item.locked && evalDelta ? evalDelta(item) : undefined;
+      if (shouldAutoSalvageItem(this.save, item, delta)) {
         count += 1;
         stones += getSalvageValue(item);
       } else {
@@ -768,7 +808,7 @@ export class GameEngine {
       this.save.bag = kept;
       this.save.stones += stones;
       this.pushLog(`按自动炼化规则清理 ${count} 件 +${formatNum(stones)}灵石`, 'normal');
-      writeSave(this.save);
+      this.scheduleSave();
       this.emitState();
     }
     return { count, stones };
@@ -782,7 +822,7 @@ export class GameEngine {
     this.save.slotEnhance[slot] = lv + plan.count;
     this.recomputeStatsPreserveHp();
     this.pushLog(`${SLOTS[slot].name}淬炼 +${lv + plan.count}`, 'realm');
-    writeSave(this.save);
+    this.scheduleSave();
     this.emitState();
     return true;
   }
@@ -807,7 +847,7 @@ export class GameEngine {
     } else {
       this.pushLog(`炼出 ${RARITIES[item.rarity].name} Lv.${item.itemLevel}【${item.name}】`, 'loot');
     }
-    writeSave(this.save);
+    this.scheduleSave();
     this.emitState();
     return item;
   }
@@ -836,7 +876,7 @@ export class GameEngine {
     }
     this.recomputeStatsPreserveHp();
     this.pushLog(`【${def.name}】→ Lv.${lv + plan.count}`, 'realm');
-    writeSave(this.save);
+    this.scheduleSave();
     this.emitState();
     return true;
   }
@@ -849,7 +889,7 @@ export class GameEngine {
     this.save.roots[rootId] = lv + plan.count;
     this.recomputeStatsPreserveHp();
     this.pushLog(`${ELEMENT_ROOTS[rootId].name} → ${lv + plan.count}重`, 'realm');
-    writeSave(this.save);
+    this.scheduleSave();
     this.emitState();
     return true;
   }
@@ -879,7 +919,7 @@ export class GameEngine {
       lv === 0 ? `唤灵【${PETS[petId].name}】` : `【${PETS[petId].name}】→ ${lv + plan.count}阶`,
       'realm'
     );
-    writeSave(this.save);
+    this.scheduleSave();
     this.emitState();
     return true;
   }
@@ -902,7 +942,7 @@ export class GameEngine {
     this.save.activePet = this.save.activePets[0] ?? null;
     this.runtime.petAtkTimer = 0.8;
     this.recomputeStatsPreserveHp();
-    writeSave(this.save);
+    this.scheduleSave();
     this.emitState();
   }
 
@@ -920,7 +960,7 @@ export class GameEngine {
     }
     this.save.talentNodes = Array.from(allocated);
     this.recomputeStatsPreserveHp();
-    writeSave(this.save);
+    this.scheduleSave();
     this.emitState();
     return true;
   }
@@ -932,37 +972,44 @@ export class GameEngine {
     let avail = getAvailableTalentPoints(this.save);
     const added: string[] = [];
     let totalCost = 0;
+    if (avail <= 0) return { added, cost: totalCost };
 
-    while (avail > 0) {
+    const frontier = new Set<string>();
+    for (const id of allocated) {
+      for (const nb of TALENT_TREE.adj.get(id) ?? []) {
+        if (!allocated.has(nb)) frontier.add(nb);
+      }
+    }
+
+    while (avail > 0 && frontier.size > 0) {
       let bestId: string | null = null;
       let bestRing = Infinity;
       let bestDist = Infinity;
       let bestNum = Infinity;
 
-      const visitedCand = new Set<string>();
-      for (const id of allocated) {
-        for (const nb of TALENT_TREE.adj.get(id) ?? []) {
-          if (allocated.has(nb) || visitedCand.has(nb)) continue;
-          visitedCand.add(nb);
-          const node = TALENT_TREE.byId.get(nb);
-          if (!node || node.cost > avail) continue;
-          const dist = Math.hypot(node.x, node.y);
-          if (
-            node.ringTier < bestRing ||
-            (node.ringTier === bestRing && dist < bestDist - 0.5) ||
-            (node.ringTier === bestRing && Math.abs(dist - bestDist) <= 0.5 && node.num < bestNum)
-          ) {
-            bestId = nb;
-            bestRing = node.ringTier;
-            bestDist = dist;
-            bestNum = node.num;
-          }
+      for (const nb of frontier) {
+        const node = TALENT_TREE.byId.get(nb);
+        if (!node || node.cost > avail) continue;
+        const dist = Math.hypot(node.x, node.y);
+        if (
+          node.ringTier < bestRing ||
+          (node.ringTier === bestRing && dist < bestDist - 0.5) ||
+          (node.ringTier === bestRing && Math.abs(dist - bestDist) <= 0.5 && node.num < bestNum)
+        ) {
+          bestId = nb;
+          bestRing = node.ringTier;
+          bestDist = dist;
+          bestNum = node.num;
         }
       }
 
       if (!bestId) break;
       const picked = TALENT_TREE.byId.get(bestId)!;
       allocated.add(bestId);
+      frontier.delete(bestId);
+      for (const nb of TALENT_TREE.adj.get(bestId) ?? []) {
+        if (!allocated.has(nb)) frontier.add(nb);
+      }
       added.push(bestId);
       avail -= picked.cost;
       totalCost += picked.cost;
@@ -991,7 +1038,7 @@ export class GameEngine {
       `星图一键加点：从内到外点亮 ${plan.added.length} 颗星辰（消耗 ${plan.cost} 道果）`,
       'realm'
     );
-    writeSave(this.save);
+    this.scheduleSave();
     this.emitState();
     return { count: plan.added.length, cost: plan.cost };
   }
@@ -1014,7 +1061,7 @@ export class GameEngine {
       trimmed = true;
     }
     if (trimmed) this.recomputeStatsPreserveHp();
-    writeSave(this.save);
+    this.scheduleSave();
     this.emitState();
     return true;
   }
@@ -1036,7 +1083,7 @@ export class GameEngine {
     }
     if (trimmed) this.recomputeStatsPreserveHp();
     this.pushLog('道果星图已重塑，点数全部返还', 'system');
-    writeSave(this.save);
+    this.scheduleSave();
     this.emitState();
   }
 
@@ -1077,7 +1124,7 @@ export class GameEngine {
       'realm'
     );
     this.emitVisual({ type: 'breakthrough', label: `兵解飞升 +${preview.pointsGain}道果` });
-    writeSave(this.save);
+    this.scheduleSave(true);
     this.emitState();
     return true;
   }
@@ -1093,7 +1140,7 @@ export class GameEngine {
     this.save.pills[pillId] = eaten + plan.count;
     this.recomputeStatsPreserveHp();
     this.pushLog(`炼服【${meta.name}】×${plan.count} (${eaten + plan.count})`, 'realm');
-    writeSave(this.save);
+    this.scheduleSave();
     this.emitState();
     return true;
   }
@@ -1162,7 +1209,7 @@ export class GameEngine {
     }
     this.recomputeStatsPreserveHp();
     this.pushLog(`装配神通一键均升 +${sim.totalSteps} 级`, 'realm');
-    writeSave(this.save);
+    this.scheduleSave();
     this.emitState();
     return sim.totalSteps;
   }
@@ -1192,7 +1239,7 @@ export class GameEngine {
     }
     this.recomputeStatsPreserveHp();
     this.pushLog(`被动心法一键均升 +${sim.totalSteps} 级`, 'realm');
-    writeSave(this.save);
+    this.scheduleSave();
     this.emitState();
     return sim.totalSteps;
   }
@@ -1222,7 +1269,7 @@ export class GameEngine {
     }
     this.recomputeStatsPreserveHp();
     this.pushLog(`上阵灵兽一键均升 +${sim.totalSteps} 阶`, 'realm');
-    writeSave(this.save);
+    this.scheduleSave();
     this.emitState();
     return sim.totalSteps;
   }
@@ -1250,7 +1297,7 @@ export class GameEngine {
     }
     this.recomputeStatsPreserveHp();
     this.pushLog(`五行灵根一键均温养 +${sim.totalSteps} 重`, 'realm');
-    writeSave(this.save);
+    this.scheduleSave();
     this.emitState();
     return sim.totalSteps;
   }
@@ -1310,7 +1357,7 @@ export class GameEngine {
     }
     this.recomputeStatsPreserveHp();
     this.pushLog(`洞府丹药一键均炼 +${sim.totalSteps} 颗`, 'realm');
-    writeSave(this.save);
+    this.scheduleSave();
     this.emitState();
     return sim.totalSteps;
   }
@@ -1338,14 +1385,14 @@ export class GameEngine {
     }
     this.recomputeStatsPreserveHp();
     this.pushLog(`六槽位一键均淬炼 +${sim.totalSteps} 级`, 'realm');
-    writeSave(this.save);
+    this.scheduleSave();
     this.emitState();
     return sim.totalSteps;
   }
 
   toggleAutoAdvance(): void {
     this.save.autoAdvance = !this.save.autoAdvance;
-    writeSave(this.save);
+    this.scheduleSave();
     this.emitState();
   }
 
@@ -1398,7 +1445,7 @@ export class GameEngine {
       ch.autoNext = next === 'auto_next';
       ch.autoRepeat = next === 'auto_repeat' && isCleared;
     }
-    writeSave(this.save);
+    this.scheduleSave();
     this.emitState();
     return next;
   }
@@ -1583,12 +1630,12 @@ export class GameEngine {
     this.runtime.enemies = spawnWave(target, false);
     this.runtime.recoveringTimer = 0;
     this.runtime.playerHp = this.stats.maxHp;
-    writeSave(this.save);
+    this.scheduleSave();
     this.emitState();
   }
 
   exportSave(): string {
-    writeSave(this.save);
+    this.scheduleSave(true);
     return exportSaveCode(this.save);
   }
 
@@ -1607,7 +1654,7 @@ export class GameEngine {
     this.runtime.floorTransitionTimer = 0;
     this.runtime.enemies = spawnWave(this.save.floor, false);
     this.runtime.pendingOfflineReport = null;
-    writeSave(this.save);
+    this.scheduleSave(true);
     this.emitState();
     return true;
   }
@@ -1627,7 +1674,7 @@ export class GameEngine {
     this.runtime.enemies = spawnWave(1, false);
     this.runtime.logs = [];
     this.runtime.pendingOfflineReport = null;
-    writeSave(this.save);
+    this.scheduleSave(true);
     this.emitState();
   }
 }

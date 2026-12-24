@@ -58,7 +58,7 @@ function getActiveCombatFloor(save: SaveData, runtime: RuntimeState): number {
 
 function getEarlyHpRamp(floor: number): number {
   const f = Math.max(1, floor);
-  return f < 80 ? 0.12 + 0.88 * Math.pow((f - 1) / 79, 1.1) : 1.0;
+  return f < 60 ? 0.065 + 0.935 * Math.pow((f - 1) / 59, 1.15) : 1.0;
 }
 
 function createSingleEnemy(
@@ -77,7 +77,7 @@ function createSingleEnemy(
   if (isBoss) {
     const tpl = theme.bosses[(floor - 1) % theme.bosses.length];
     const rMeta = MONSTER_RARITIES[tpl.rarity];
-    const maxHp = Math.min(1e300, Math.round(12000 * hpRamp * scale * powerMult * rMeta.hpMult));
+    const maxHp = Math.min(1e300, Math.round(18000 * hpRamp * scale * powerMult * rMeta.hpMult));
     return {
       id: enemyUid++,
       slotIndex,
@@ -91,9 +91,9 @@ function createSingleEnemy(
       hp: maxHp,
       atk: Math.min(
         1e300,
-        Math.round(85 * hpRamp * scale * powerMult * (tpl.rarity === 'ancient' ? 1.12 : 1))
+        Math.round(360 * hpRamp * scale * powerMult * (tpl.rarity === 'ancient' ? 1.12 : 1))
       ),
-      def: Math.min(1e300, Math.round(115 * scale * powerMult)),
+      def: Math.min(1e300, Math.round(105 * scale * powerMult)),
       atkInterval: 1.65,
       atkTimer: 1.1,
       qiReward: Math.min(1e280, Math.round(24 * econScale * rMeta.rewardMult)),
@@ -118,7 +118,7 @@ function createSingleEnemy(
   const maxHp = Math.min(
     1e300,
     Math.round(
-      1800 *
+      2600 *
         hpRamp *
         scale *
         powerMult *
@@ -140,7 +140,7 @@ function createSingleEnemy(
     level: floor + (isMutant ? 2 : 0),
     maxHp,
     hp: maxHp,
-    atk: Math.min(1e300, Math.round(28 * hpRamp * scale * powerMult * escortMult * (isMutant ? 1.18 : 1))),
+    atk: Math.min(1e300, Math.round(105 * hpRamp * scale * powerMult * escortMult * (isMutant ? 1.18 : 1))),
     def: Math.min(1e300, Math.round(80 * scale * powerMult * escortMult * (isMutant ? 1.15 : 1))),
     atkInterval: 1.85 + slotIndex * 0.2,
     atkTimer: 0.9 + slotIndex * 0.5,
@@ -172,7 +172,7 @@ export function spawnTowerWave(stage: number): EnemyState[] {
   const powerMult = enemyPowerMult(floor);
   const econScale = floorEconScale(cfg.recommendedFloor);
   const theme = getSecretRealmByIndex(cfg.realmIndex);
-  const maxHp = Math.min(1e300, Math.round(14500 * hpRamp * scale * powerMult));
+  const maxHp = Math.min(1e300, Math.round(21000 * hpRamp * scale * powerMult));
 
   const boss: EnemyState = {
     id: enemyUid++,
@@ -186,8 +186,8 @@ export function spawnTowerWave(stage: number): EnemyState[] {
     level: cfg.recommendedFloor + 5,
     maxHp,
     hp: maxHp,
-    atk: Math.min(1e300, Math.round(95 * hpRamp * scale * powerMult)),
-    def: Math.min(1e300, Math.round(120 * scale * powerMult)),
+    atk: Math.min(1e300, Math.round(390 * hpRamp * scale * powerMult)),
+    def: Math.min(1e300, Math.round(115 * scale * powerMult)),
     atkInterval: 1.6,
     atkTimer: 1.05,
     qiReward: Math.min(1e280, Math.round(65 * econScale)),
@@ -247,7 +247,7 @@ export function spawnSwordTrialWave(stage: number): EnemyState[] {
   const scale = levelScale(floor);
   const powerMult = enemyPowerMult(floor);
   const econScale = floorEconScale(cfg.recommendedFloor);
-  const maxHp = Math.min(1e300, Math.round(13000 * hpRamp * scale * powerMult));
+  const maxHp = Math.min(1e300, Math.round(19500 * hpRamp * scale * powerMult));
   return [
     {
       id: enemyUid++,
@@ -262,8 +262,8 @@ export function spawnSwordTrialWave(stage: number): EnemyState[] {
       level: floor + 3,
       maxHp,
       hp: maxHp,
-      atk: Math.min(1e300, Math.max(2, Math.round(12 * hpRamp * scale * powerMult))),
-      def: Math.min(1e300, Math.round(140 * scale * powerMult)),
+      atk: Math.min(1e300, Math.max(2, Math.round(28 * hpRamp * scale * powerMult))),
+      def: Math.min(1e300, Math.round(130 * scale * powerMult)),
       atkInterval: 2.6,
       atkTimer: 2.0,
       qiReward: Math.min(1e280, Math.round(55 * econScale)),
@@ -293,7 +293,7 @@ export function spawnHuntTrialWave(stage: number): EnemyState[] {
     slotIndex: number,
     suffix: string
   ): EnemyState => {
-    const maxHp = Math.min(1e300, Math.round(7800 * hpRamp * scale * powerMult));
+    const maxHp = Math.min(1e300, Math.round(11500 * hpRamp * scale * powerMult));
     return {
       id: enemyUid++,
       slotIndex,
@@ -307,8 +307,8 @@ export function spawnHuntTrialWave(stage: number): EnemyState[] {
       level: floor + 4,
       maxHp,
       hp: maxHp,
-      atk: Math.min(1e300, Math.round(72 * hpRamp * scale * powerMult)),
-      def: Math.min(1e300, Math.round(110 * scale * powerMult)),
+      atk: Math.min(1e300, Math.round(300 * hpRamp * scale * powerMult)),
+      def: Math.min(1e300, Math.round(100 * scale * powerMult)),
       atkInterval: 1.8 + slotIndex * 0.12,
       atkTimer: 1.0 + slotIndex * 0.45,
       qiReward: Math.min(1e280, Math.round(45 * econScale)),
@@ -368,7 +368,7 @@ export function calculateDamage(
   penetration = 0,
   kPowerMult = 1
 ): { damage: number; isCrit: boolean } {
-  const k = Math.min(1e300, 120 * levelScale(Math.max(1, attackerLevel)) * Math.max(1, kPowerMult));
+  const k = Math.min(1e300, 120 * levelScale(Math.max(1, attackerLevel)) * Math.max(0.01, kPowerMult));
   const effectiveDef = Math.max(0, targetDef * (1 - Math.max(0, Math.min(0.92, penetration))));
   const mitigation = k / (k + effectiveDef);
   const variance = 0.92 + Math.random() * 0.16;
@@ -393,14 +393,20 @@ export interface TickCallbacks {
  * 4. 开启「保留套装装备」且装备带套装词条 → 防止被品质上限误炼；
  * 5. 品质 <= 设定品质上限（maxRarity >= 0）→ 自动炼化。
  */
-export function shouldAutoSalvageItem(save: SaveData, item: EquipmentItem): boolean {
+export function shouldAutoSalvageItem(
+  save: SaveData,
+  item: EquipmentItem,
+  precomputedDelta?: number
+): boolean {
   if (item.locked) return false;
   const cfg = save.autoSalvage;
   if (!cfg || !cfg.enabled) return false;
 
-  const delta = getEquipPowerDelta(save, item);
-  if (cfg.keepHigherPower && delta > 0) return false;
-  if (cfg.salvageLowerPower && delta <= 0) return true;
+  if (cfg.keepHigherPower || cfg.salvageLowerPower) {
+    const delta = precomputedDelta !== undefined ? precomputedDelta : getEquipPowerDelta(save, item);
+    if (cfg.keepHigherPower && delta > 0) return false;
+    if (cfg.salvageLowerPower && delta <= 0) return true;
+  }
   if (cfg.keepSets && Boolean(item.setId)) return false;
   return cfg.maxRarity >= 0 && item.rarity <= cfg.maxRarity;
 }
@@ -563,8 +569,8 @@ function estimateFloorReadiness(floor: number, save: SaveData, stats: ComputedSt
   const scale = levelScale(f);
   const pMult = enemyPowerMult(f);
 
-  const mobHp = 1800 * hpRamp * scale * pMult;
-  const mobAtk = 28 * hpRamp * scale * pMult;
+  const mobHp = 2600 * hpRamp * scale * pMult;
+  const mobAtk = 105 * hpRamp * scale * pMult;
   const mobDef = 80 * scale * pMult;
 
   // 估算玩家综合秒伤（普攻 + 连击 + 神通 + 灵兽）
@@ -579,7 +585,7 @@ function estimateFloorReadiness(floor: number, save: SaveData, stats: ComputedSt
   );
 
   // 估算 3 只同层小怪的秒伤（含玩家护甲、减伤、闪避）
-  const kEnemy = Math.min(1e300, 120 * levelScale(f) * getArmorKMult(f) * 1.1);
+  const kEnemy = Math.min(1e300, 120 * levelScale(f) * getArmorKMult(f) * 0.55);
   const effPlayerDef = Math.max(0, stats.def * 0.92);
   const eMit = kEnemy / (kEnemy + effPlayerDef);
   const singleMobHit = Math.max(1, mobAtk * eMit * (1 - stats.dmgReduce));
@@ -956,7 +962,7 @@ function hitEnemy(
   let finalDamage = damage;
   if (stats.pctHpDmg > 0) {
     const bossFactor = target.isBoss ? 0.28 : 0.75;
-    const pctCap = Math.round(stats.atk * (target.isBoss ? 14 : 18));
+    const pctCap = Math.round(stats.atk * (target.isBoss ? 2.5 : 3.5));
     const pctBonus = Math.min(pctCap, Math.round(target.maxHp * stats.pctHpDmg * bossFactor));
     if (pctBonus > 0) {
       finalDamage += pctBonus;
@@ -1690,7 +1696,7 @@ export function stepCombat(
   }
 
   // 1vN 多怪轮番进攻
-  const enemyArmorKMult = getArmorKMult(combatFloor) * 1.1;
+  const enemyArmorKMult = getArmorKMult(combatFloor) * 0.55;
   for (const enemy of getAliveEnemies(runtime.enemies)) {
     enemy.atkTimer -= dt;
     if (enemy.atkTimer <= 0) {

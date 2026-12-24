@@ -42,6 +42,11 @@ export class TalentTreeModal {
   private hoveredId: string | null = null;
   private previewPath: string[] = [];
   private searchMatches: TalentNodeDef[] = [];
+  private cachedNodesRef: string[] | null = null;
+  private cachedNodesLen = -1;
+  private cachedLastNodeId = '';
+  private cachedAllocatedSet = new Set<string>(['origin']);
+  private cachedReachableSet = new Set<string>();
   private rafId: number | null = null;
   private resizeObs: ResizeObserver | null = null;
   private width = 960;
@@ -129,8 +134,10 @@ export class TalentTreeModal {
       if (!this.engine) return;
       const res = this.engine.autoAllocateTalents();
       if (res.count > 0) {
+        this.invalidateNodeCache();
         this.previewPath = [];
         this.syncHeaderMeta();
+        this.requestDraw();
       }
     });
     this.statsToggleBtnEl?.addEventListener('click', () => {
@@ -147,13 +154,17 @@ export class TalentTreeModal {
       this.panX = 0;
       this.panY = 0;
       this.zoom = 1.08;
+      this.requestDraw();
     });
     host.querySelector('[data-t-reset]')?.addEventListener('click', () => {
       if (!this.engine) return;
       if (getSpentTalentPoints(this.engine.save) <= 0) return;
       if (window.confirm('确认重置道果星图并返还全部已分配点数？')) {
         this.engine.resetTalentTree();
+        this.invalidateNodeCache();
+        this.previewPath = [];
         this.syncHeaderMeta();
+        this.requestDraw();
       }
     });
     this.ascBtnEl?.addEventListener('click', () => {
@@ -162,13 +173,15 @@ export class TalentTreeModal {
       if (!pv.canAscend) return;
       const msg =
         `确认进行第 ${this.engine.save.ascensionCount + 1} 次【兵解飞升】？\n\n` +
-        `• 永久获得 +${pv.pointsGain} 点道果天赋点\n` +
-        `• 轮回独立乘区指数提升至 ×${pv.nextAscensionMult.toFixed(2)}（1.45^N）\n` +
+        `• 永久获得 +${pv.pointsGain} 点道果天赋点（按最高层补齐总道果）\n` +
+        `• 轮回独立乘区按历史最高层结算，提升至 ×${pv.nextAscensionMult.toFixed(2)}（单次直推与多次飞升总收益等价）\n` +
         `• 永久保留：灵根/丹药/淬炼/功法/灵兽等级、灵石灵草、万妖图鉴、历练进度与已点星图\n` +
         `• 重置：爬塔层数、道行境界/修为、身上装备与行囊（重发初始飞剑，带星图与永久养成重新爽快横推）`;
       if (window.confirm(msg)) {
         this.engine.performAscension();
+        this.invalidateNodeCache();
         this.syncHeaderMeta();
+        this.requestDraw();
       }
     });
 
@@ -177,7 +190,7 @@ export class TalentTreeModal {
     });
 
     this.bindCanvasEvents();
-    this.startLoop();
+    this.requestDraw();
   }
 
   syncHeaderMeta(): void {
@@ -210,10 +223,11 @@ export class TalentTreeModal {
         ? `兵解飞升 +${pv.pointsGain}点`
         : `飞升(${this.engine.save.maxFloor}/${pv.minFloorRequired}层)`;
       this.ascBtnEl.title = pv.canAscend
-        ? `保留灵根/丹药/淬炼/功法/灵兽/图鉴/星图，重置层数/境界/装备并获 +${pv.pointsGain} 道果与 ×${pv.nextAscensionMult.toFixed(2)} 轮回乘区`
+        ? `按历史最高层补齐道果 (+${pv.pointsGain}) 并提升轮回独立乘区至 ×${pv.nextAscensionMult.toFixed(2)}（单次直推与多次飞升总收益等价）；保留灵根/丹药/淬炼/功法/灵兽/图鉴/历练/星图，重置层数/境界/装备`
         : `最高层数达到第 ${pv.minFloorRequired} 层即可兵解飞升`;
     }
     this.renderStatsSummary();
+    this.requestDraw();
   }
 
   private renderStatsSummary(): void {
@@ -297,6 +311,7 @@ export class TalentTreeModal {
     this.canvas.style.width = `${this.width}px`;
     this.canvas.style.height = `${this.height}px`;
     this.ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    this.requestDraw();
   }
 
   private fitOverview(): void {
@@ -304,6 +319,7 @@ export class TalentTreeModal {
     this.zoom = Math.max(0.14, Math.min(0.65, (minSide - 64) / 3680));
     this.panX = 0;
     this.panY = 0;
+    this.requestDraw();
   }
 
   private screenToWorld(sx: number, sy: number): { x: number; y: number } {
@@ -340,6 +356,7 @@ export class TalentTreeModal {
         this.searchCountEl.textContent = '';
         this.searchCountEl.classList.add('hidden');
       }
+      this.requestDraw();
       return;
     }
     this.searchMatches = TALENT_TREE.nodes.filter((n) => {
@@ -358,6 +375,7 @@ export class TalentTreeModal {
       this.searchCountEl.classList.remove('hidden');
       this.searchCountEl.classList.toggle('empty', this.searchMatches.length === 0);
     }
+    this.requestDraw();
   }
 
   private bindCanvasEvents(): void {
@@ -389,20 +407,30 @@ export class TalentTreeModal {
         this.panX = this.panStartX + dx;
         this.panY = this.panStartY + dy;
         this.hideTooltip();
+        this.requestDraw();
         return;
       }
 
       const w = this.screenToWorld(sx, sy);
       const hit = this.hitTestNode(w.x, w.y);
-      this.hoveredId = hit?.id ?? null;
+      const nextId = hit?.id ?? null;
+      const hoverChanged = nextId !== this.hoveredId;
+      this.hoveredId = nextId;
       canvas.style.cursor = hit ? 'pointer' : 'grab';
-      this.updateHoverPreview(hit, sx, sy);
+      if (hoverChanged) {
+        this.updateHoverPreview(hit, sx, sy);
+        this.requestDraw();
+      } else if (hit) {
+        this.positionTooltip(sx, sy);
+      }
     });
 
     canvas.addEventListener('mouseleave', () => {
+      const hadHover = this.hoveredId !== null || this.previewPath.length > 0;
       this.hoveredId = null;
       this.previewPath = [];
       this.hideTooltip();
+      if (hadHover) this.requestDraw();
     });
 
     canvas.addEventListener('click', (ev) => {
@@ -412,8 +440,10 @@ export class TalentTreeModal {
       const hit = this.hitTestNode(w.x, w.y);
       if (!hit) return;
       if (this.engine.allocateTalentNode(hit.id)) {
+        this.invalidateNodeCache();
         this.syncHeaderMeta();
         this.updateHoverPreview(hit, ev.clientX - rect.left, ev.clientY - rect.top);
+        this.requestDraw();
       }
     });
 
@@ -425,8 +455,10 @@ export class TalentTreeModal {
       const hit = this.hitTestNode(w.x, w.y);
       if (!hit) return;
       if (this.engine.refundTalentNode(hit.id)) {
+        this.invalidateNodeCache();
         this.syncHeaderMeta();
         this.updateHoverPreview(hit, ev.clientX - rect.left, ev.clientY - rect.top);
+        this.requestDraw();
       }
     });
 
@@ -442,6 +474,7 @@ export class TalentTreeModal {
         this.zoom = Math.max(0.12, Math.min(1.85, this.zoom * factor));
         this.panX = sx - this.width / 2 - before.x * this.zoom;
         this.panY = sy - this.height / 2 - before.y * this.zoom;
+        this.requestDraw();
       },
       { passive: false }
     );
@@ -451,14 +484,53 @@ export class TalentTreeModal {
     this.dragging = false;
   };
 
+  private invalidateNodeCache(): void {
+    this.cachedNodesRef = null;
+    this.cachedNodesLen = -1;
+    this.cachedLastNodeId = '';
+  }
+
+  private getAllocatedAndReachable(): { allocated: Set<string>; reachable: Set<string> } {
+    const nodes = this.engine?.save.talentNodes ?? null;
+    const len = nodes?.length ?? 0;
+    const lastId = len > 0 && nodes ? nodes[len - 1] : '';
+    if (nodes !== this.cachedNodesRef || len !== this.cachedNodesLen || lastId !== this.cachedLastNodeId) {
+      this.cachedNodesRef = nodes;
+      this.cachedNodesLen = len;
+      this.cachedLastNodeId = lastId;
+      const alloc = new Set<string>(nodes ?? ['origin']);
+      alloc.add('origin');
+      const reach = new Set<string>();
+      for (const id of alloc) {
+        for (const nb of TALENT_TREE.adj.get(id) ?? []) {
+          if (!alloc.has(nb)) reach.add(nb);
+        }
+      }
+      this.cachedAllocatedSet = alloc;
+      this.cachedReachableSet = reach;
+    }
+    return { allocated: this.cachedAllocatedSet, reachable: this.cachedReachableSet };
+  }
+
+  private positionTooltip(sx: number, sy: number): void {
+    if (!this.tooltipEl) return;
+    const tipW = this.tooltipEl.offsetWidth || 330;
+    const tipH = this.tooltipEl.offsetHeight || 175;
+    const rawLeft = sx + 18 + tipW > this.width - 10 ? sx - tipW - 14 : sx + 18;
+    const rawTop = sy + 18 + tipH > this.height - 10 ? sy - tipH - 12 : sy + 18;
+    const left = Math.max(10, Math.min(this.width - tipW - 10, rawLeft));
+    const top = Math.max(10, Math.min(this.height - tipH - 10, rawTop));
+    this.tooltipEl.style.left = `${left}px`;
+    this.tooltipEl.style.top = `${top}px`;
+  }
+
   private updateHoverPreview(hit: TalentNodeDef | null, sx: number, sy: number): void {
     if (!hit || !this.engine || !this.tooltipEl) {
       this.previewPath = [];
       this.hideTooltip();
       return;
     }
-    const allocated = new Set<string>(this.engine.save.talentNodes ?? ['origin']);
-    allocated.add('origin');
+    const { allocated } = this.getAllocatedAndReachable();
     const isAlloc = allocated.has(hit.id);
     const avail = getAvailableTalentPoints(this.engine.save);
     const path = isAlloc ? null : findShortestPathToNode(allocated, hit.id);
@@ -500,25 +572,22 @@ export class TalentTreeModal {
       ${statusHtml}
     `;
     this.tooltipEl.classList.remove('hidden');
-
-    const tipW = this.tooltipEl.offsetWidth || 330;
-    const tipH = this.tooltipEl.offsetHeight || 175;
-    const rawLeft = sx + 18 + tipW > this.width - 10 ? sx - tipW - 14 : sx + 18;
-    const rawTop = sy + 18 + tipH > this.height - 10 ? sy - tipH - 12 : sy + 18;
-    const left = Math.max(10, Math.min(this.width - tipW - 10, rawLeft));
-    const top = Math.max(10, Math.min(this.height - tipH - 10, rawTop));
-    this.tooltipEl.style.left = `${left}px`;
-    this.tooltipEl.style.top = `${top}px`;
+    this.positionTooltip(sx, sy);
   }
 
   private hideTooltip(): void {
     this.tooltipEl?.classList.add('hidden');
   }
 
-  private startLoop(): void {
+  private requestDraw(): void {
+    if (this.rafId !== null || !this.ctx || !this.engine) return;
     const tick = (now: number): void => {
+      this.rafId = null;
+      if (!this.ctx || !this.engine) return;
       this.draw(now * 0.001);
-      this.rafId = window.requestAnimationFrame(tick);
+      if (this.searchMatches.length > 0) {
+        this.rafId = window.requestAnimationFrame(tick);
+      }
     };
     this.rafId = window.requestAnimationFrame(tick);
   }
@@ -530,20 +599,11 @@ export class TalentTreeModal {
 
     const w = this.width;
     const h = this.height;
-    const allocated = new Set<string>(engine.save.talentNodes ?? ['origin']);
-    allocated.add('origin');
+    const { allocated, reachable } = this.getAllocatedAndReachable();
     const previewSet = new Set<string>(this.previewPath);
     const avail = getAvailableTalentPoints(engine.save);
     const previewCost = getPathTalentCost(this.previewPath);
     const previewAffordable = this.previewPath.length > 0 && previewCost <= avail;
-
-    // 找出所有相邻可点亮节点（用于浅青高亮呼吸环）
-    const reachable = new Set<string>();
-    for (const id of allocated) {
-      for (const nb of TALENT_TREE.adj.get(id) ?? []) {
-        if (!allocated.has(nb)) reachable.add(nb);
-      }
-    }
 
     ctx.save();
     // 深邃星空底
@@ -945,5 +1005,6 @@ export class TalentTreeModal {
     this.ascBtnEl = null;
     this.searchInputEl = null;
     this.engine = null;
+    this.invalidateNodeCache();
   }
 }

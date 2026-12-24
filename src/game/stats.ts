@@ -1,4 +1,5 @@
 import { computeBestiarySummary } from './bestiary';
+import type { BestiarySummary } from './bestiary';
 import {
   ELEMENT_ROOT_ORDER,
   GEAR_SET_ORDER,
@@ -9,7 +10,8 @@ import {
   SLOT_ORDER,
   SLOTS,
 } from './data';
-import { computeTalentBonuses } from './talents';
+import { calcAscensionMult, computeTalentBonuses } from './talents';
+import type { AggregatedTalentBonus } from './talents';
 import type {
   ActiveSetStatus,
   ComputedStats,
@@ -54,29 +56,49 @@ function hyperbolicCap(raw: number, cap: number, halfPoint: number): number {
   return (cap * x) / (x + halfPoint);
 }
 
-/** 百分比加法池软递减（300% 以内 100% 实算，超过后平滑收敛，避免多养成叠加导致战力崩坏） */
+/** 百分比加法池软递减（150% 以内 100% 实算，超过后平滑收敛） */
 function softCapPct(v: number): number {
-  if (v <= 3) return Math.max(0, v);
-  return 3 + Math.pow(v - 3, 0.72) * 1.1;
+  if (v <= 1.5) return Math.max(0, v);
+  return 1.5 + Math.pow(v - 1.5, 0.55) * 0.8;
 }
 
 export function canEquipItem(save: SaveData, item: EquipmentItem): boolean {
   return save.playerLevel >= item.itemLevel;
 }
 
-export function computePlayerStats(
-  save: SaveData,
-  overrideSlot?: { slot: EquipSlot; item: EquipmentItem | null }
-): ComputedStats {
+interface NonEquipSnapshot {
+  scale: number;
+  base: Record<StatKey, number>;
+  flat: Record<StatKey, number>;
+  pct: Record<StatKey, number>;
+  rawCdReduce: number;
+  realmBreakMult: number;
+  rootMult: number;
+  pillMult: number;
+  petAuraMult: number;
+  cultivationMult: number;
+  pillPctHpDmg: number;
+  bestiary: BestiarySummary;
+  talent: AggregatedTalentBonus;
+  ascensionMult: number;
+  trialDominationMult: number;
+  prestigeMult: number;
+  huntApexMult: number;
+  setBonusScale: number;
+  maxEquippedSkills: number;
+  maxActivePets: number;
+}
+
+function buildNonEquipSnapshot(save: SaveData): NonEquipSnapshot {
   const lv = Math.max(1, save.playerLevel);
   const scale = levelScale(lv);
   const stage = Math.max(0, save.tribulationStage);
   const majorRealmCount = Math.floor(stage / 3);
 
-  // 独立乘区 1：大境界与渡劫质变乘区（每小阶 ×1.13，每大境额外 ×1.22；鸿蒙境每 300 级额外 ×1.24 鸿蒙跃迁）
+  // 桶 2A：境界与渡劫质变乘区（每小阶 ×1.10，每大境额外 ×1.16；鸿蒙每 300 级额外 ×1.18）
   const hongmengTier = Math.max(0, Math.floor((lv - 2700) / 300));
   const realmBreakMult =
-    Math.pow(1.13, stage) * Math.pow(1.22, majorRealmCount) * Math.pow(1.24, hongmengTier);
+    Math.pow(1.1, stage) * Math.pow(1.16, majorRealmCount) * Math.pow(1.18, hongmengTier);
 
   const base: Record<StatKey, number> = {
     maxHp: Math.round(145 * scale),
@@ -101,76 +123,12 @@ export function computePlayerStats(
   const flat = createZeroRecord();
   const pct = createZeroRecord();
 
-  const applyMod = (mod: StatModifier): void => {
-    if (mod.kind === 'flat') {
-      flat[mod.stat] += mod.value;
-    } else {
-      pct[mod.stat] += mod.value;
-    }
-  };
-
-  // 1. 装备、槽位淬炼与套装计数
-  const setCounts: Record<GearSetId, number> = {
-    qinglian: 0,
-    jiuxiao: 0,
-    xuanwu: 0,
-    taixu: 0,
-  };
-
-  for (const slot of SLOT_ORDER) {
-    const item =
-      overrideSlot && overrideSlot.slot === slot
-        ? overrideSlot.item
-        : save.equipped[slot];
-
-    const enhLv = save.slotEnhance[slot] ?? 0;
-    const enhMult = 1 + enhLv * 0.12;
-
-    if (item) {
-      if (item.setId) {
-        setCounts[item.setId] += 1;
-      }
-      applyMod({
-        stat: item.baseMod.stat,
-        kind: item.baseMod.kind,
-        value: item.baseMod.value * enhMult,
-      });
-      for (const affix of item.affixes) {
-        applyMod(affix);
-      }
-    } else if (enhLv > 0) {
-      const meta = SLOTS[slot];
-      flat[meta.primaryStat] += Math.round(meta.baseScale * enhLv * 0.45);
-    }
-  }
-
-  // 2. 流派套装 2/4 件效果
-  const activeSets: ActiveSetStatus[] = [];
-  for (const setId of GEAR_SET_ORDER) {
-    const count = setCounts[setId];
-    if (count <= 0) continue;
-    const meta = GEAR_SETS[setId];
-    const tier2 = count >= 2;
-    const tier4 = count >= 4;
-    if (tier2) meta.mods2.forEach(applyMod);
-    if (tier4) meta.mods4.forEach(applyMod);
-    activeSets.push({
-      id: setId,
-      name: meta.name,
-      count,
-      tier2Active: tier2,
-      tier4Active: tier4,
-      bonus2Text: meta.bonus2Text,
-      bonus4Text: meta.bonus4Text,
-    });
-  }
-
-  // 3. 五行灵根 + 收敛灵根共鸣乘区（每 100 重里程碑额外 ×1.08，匹配无限成长）
+  // 1. 五行灵根（归入桶 2B 修行养成累加池）
   const roots = save.roots;
   const totalRootLv = ELEMENT_ROOT_ORDER.reduce((acc, id) => acc + (roots[id] ?? 0), 0);
-  const rootMult =
-    (1 + Math.pow(totalRootLv, 0.72) * 0.06 + Math.floor(totalRootLv / 10) * 0.05) *
-    Math.pow(1.08, Math.floor(totalRootLv / 100));
+  const rootBonus = Math.pow(totalRootLv, 0.65) * 0.08 + Math.floor(totalRootLv / 10) * 0.03;
+  const rootMult = 1 + rootBonus;
+
   pct.atk += (roots.metal ?? 0) * 0.04;
   flat.penetration += (roots.metal ?? 0) * 0.014;
   flat.comboChance += (roots.metal ?? 0) * 0.01;
@@ -191,7 +149,7 @@ export function computePlayerStats(
   flat.dmgReduce += (roots.earth ?? 0) * 0.01;
   flat.stoneGainPct += (roots.earth ?? 0) * 0.04;
 
-  // 4. 永久丹药（14 味丹方） + 丹道独立乘区
+  // 2. 永久丹药（14 味丹方，归入桶 2B 修行养成累加池）
   const pills = save.pills;
   const nPeiyuan = pills.peiyuan ?? 0;
   const nJuqi = pills.juqi ?? 0;
@@ -222,19 +180,26 @@ export function computePlayerStats(
     nDD +
     nHY +
     nWJ;
-  const tcMult = Math.pow(1.035, Math.min(60, nTC)) * (1 + Math.max(0, nTC - 60) * 0.04);
-  const ddMult = Math.pow(1.035, Math.min(60, nDD)) * (1 + Math.max(0, nDD - 60) * 0.04);
-  const hyMult = Math.pow(1.04, Math.min(60, nHY)) * (1 + Math.max(0, nHY - 60) * 0.045);
-  const wjMult = Math.pow(1.045, Math.min(60, nWJ)) * (1 + Math.max(0, nWJ - 60) * 0.05);
-  const pillMult = Math.min(
-    1e120,
-    (1 + Math.pow(totalPills, 0.7) * 0.07 + nHongmengPill * 0.02) *
-      Math.pow(1.07, Math.floor(totalPills / 100)) *
-      tcMult *
-      ddMult *
-      hyMult *
-      wjMult
-  );
+  const unlockedPillTypesEaten =
+    (nPeiyuan > 0 ? 1 : 0) +
+    (nJuqi > 0 ? 1 : 0) +
+    (nXisui > 0 ? 1 : 0) +
+    (nWudao > 0 ? 1 : 0) +
+    (nJiuzhuan > 0 ? 1 : 0) +
+    (nHunyuan > 0 ? 1 : 0) +
+    (nZixiao > 0 ? 1 : 0) +
+    (nNiepan > 0 ? 1 : 0) +
+    (nTaixuPill > 0 ? 1 : 0) +
+    (nHongmengPill > 0 ? 1 : 0) +
+    (nTC > 0 ? 1 : 0) +
+    (nDD > 0 ? 1 : 0) +
+    (nHY > 0 ? 1 : 0) +
+    (nWJ > 0 ? 1 : 0);
+  const pillBonus =
+    Math.pow(totalPills, 0.65) * 0.09 +
+    unlockedPillTypesEaten * 0.3 +
+    (Math.pow(nTC, 0.55) + Math.pow(nDD, 0.55) + Math.pow(nHY, 0.55) + Math.pow(nWJ, 0.55)) * 0.4;
+  const pillMult = 1 + pillBonus;
 
   flat.maxHp += nPeiyuan * 60;
   pct.maxHp += nPeiyuan * 0.02;
@@ -287,7 +252,7 @@ export function computePlayerStats(
   flat.dmgReduce += nWJ * 0.015;
   flat.dodgeChance += nWJ * 0.012;
 
-  // 5. 本命灵兽常驻光环 + 灵兽共鸣独立乘区（支持 10 只灵兽与多灵兽同屏出战）
+  // 3. 本命灵兽常驻光环（归入桶 2B 修行养成累加池）
   const pets = save.pets;
   const activePetSet = new Set<PetId>(
     save.activePets && save.activePets.length > 0
@@ -307,8 +272,8 @@ export function computePlayerStats(
     (pets.roc ?? 0) +
     (pets.ice_phoenix ?? 0) +
     (pets.chaos_beast ?? 0);
-  const petAuraMult =
-    (1 + Math.pow(totalPetLv, 0.7) * 0.06) * Math.pow(1.07, Math.floor(totalPetLv / 100));
+  const petBonus = Math.pow(totalPetLv, 0.65) * 0.08;
+  const petAuraMult = 1 + petBonus;
 
   const petWeight = (id: PetId): number => {
     const plv = pets[id] ?? 0;
@@ -362,7 +327,7 @@ export function computePlayerStats(
   flat.lifesteal += wChaosBeast * 0.01;
   flat.critMult += wChaosBeast * 0.08;
 
-  // 6. 被动心法（含基础 2 门 + 镇妖塔 7 门 + 洪荒猎场 2 门 = 11 门）
+  // 4. 被动心法（11 门，归入桶 2B 修行养成累加池，取消独立 daoPassiveMult）
   const focusLv = save.skills.spirit_focus ?? 0;
   if (focusLv > 0) {
     flat.qiGainPct += focusLv * 0.08;
@@ -423,45 +388,40 @@ export function computePlayerStats(
     flat.dropLuck += passDevourLv * 0.04;
   }
   const passDaoLv = save.skills.tower_pass_dao ?? 0;
-  const daoPassiveMult = 1 + Math.pow(passDaoLv * 0.035 + passDevourLv * 0.025, 0.85);
+  if (passDaoLv > 0) {
+    flat.qiGainPct += passDaoLv * 0.03;
+    flat.stoneGainPct += passDaoLv * 0.03;
+  }
+  const totalPassiveLv =
+    focusLv +
+    ironLv +
+    passFoxLv +
+    passFlameLv +
+    passSwordLv +
+    passSoulLv +
+    passThunderLv +
+    passStarLv +
+    passSlayerLv +
+    passDevourLv +
+    passDaoLv;
+  const passiveBonus = Math.pow(totalPassiveLv, 0.62) * 0.07;
 
-  // 7. 妖兽图鉴独立乘区 & 道果星图独立乘区 & 指数轮回飞升乘区（1.45^N）
+  // 桶 2B：单一修行养成累加池（灵根 + 丹道 + 灵兽 + 心法）
+  const cultivationMult = 1 + rootBonus + pillBonus + petBonus + passiveBonus;
+
+  // 桶 3（构筑收藏）与桶 4（飞升轮回与历练制霸）
   const bestiary = computeBestiarySummary(save);
   const talent = computeTalentBonuses(save);
-  const ascensionMult = Math.pow(1.45, Math.max(0, save.ascensionCount ?? 0));
-
-  // 7.5 四件套独立乘区与百分比/机制联动（受星图套装共鸣增幅放大，后期永不过时）
+  const ascensionMult = calcAscensionMult(save);
+  const totalTrialClears =
+    (save.towerCleared ?? 0) +
+    (save.herbCleared ?? 0) +
+    (save.swordCleared ?? 0) +
+    (save.huntCleared ?? 0);
+  const trialDominationMult = Math.min(1e60, Math.pow(1.045, totalTrialClears));
+  const prestigeMult = ascensionMult * trialDominationMult;
+  const huntApexMult = (save.huntCleared ?? 0) >= 6 ? 1.15 : 1;
   const setBonusScale = 1 + talent.setEffectMult;
-  let setDmgMult = 1;
-  let setHpMult = 1;
-  let setSkillMult = 1;
-  let setPetMult = 1;
-  let setResMult = 1;
-  let setPctHpDmg = 0;
-  let setCdRefundBonus = 0;
-  let setReflectPct = 0;
-  let setShieldOnHitPct = 0;
-  if (setCounts.qinglian >= 4) {
-    setDmgMult *= 1 + 0.55 * setBonusScale;
-    setPctHpDmg += 0.018 * setBonusScale;
-  }
-  if (setCounts.jiuxiao >= 4) {
-    setSkillMult *= 1 + 0.65 * setBonusScale;
-    setCdRefundBonus += 0.15;
-    setPctHpDmg += 0.022 * setBonusScale;
-  }
-  if (setCounts.xuanwu >= 4) {
-    setHpMult *= 1 + 0.6 * setBonusScale;
-    setReflectPct += 0.04 * setBonusScale;
-    setShieldOnHitPct += 0.25;
-  }
-  if (setCounts.taixu >= 4) {
-    setPetMult *= 1 + 0.7 * setBonusScale;
-    setResMult *= 1 + 0.45 * setBonusScale;
-    setPctHpDmg += 0.016 * setBonusScale;
-  }
-  const pctHpDmg = Math.min(0.18, talent.pctHpDmg + setPctHpDmg + pillPctHpDmg);
-  const skillCdRefundChance = Math.min(0.75, talent.skillCdRefundChance + setCdRefundBonus);
 
   flat.critChance += talent.critChance;
   flat.critMult += talent.critMult;
@@ -475,7 +435,155 @@ export function computePlayerStats(
   flat.finalDmgPct += talent.finalDmgPct;
   flat.dropLuck += talent.dropLuck + bestiary.dropLuckBonus;
 
-  // 8. 双曲平滑边际递减曲线 + 温和精通转化（取消硬上限死墙，每级堆叠始终有实效）
+  return {
+    scale,
+    base,
+    flat,
+    pct,
+    rawCdReduce,
+    realmBreakMult,
+    rootMult,
+    pillMult,
+    petAuraMult,
+    cultivationMult,
+    pillPctHpDmg,
+    bestiary,
+    talent,
+    ascensionMult,
+    trialDominationMult,
+    prestigeMult,
+    huntApexMult,
+    setBonusScale,
+    maxEquippedSkills: getMaxEquippedSkills(talent.maxSkillsBonus),
+    maxActivePets: getMaxActivePets(talent.maxPetsBonus),
+  };
+}
+
+function computeStatsFromSnapshot(
+  save: SaveData,
+  snap: NonEquipSnapshot,
+  overrideSlot?: { slot: EquipSlot; item: EquipmentItem | null }
+): ComputedStats {
+  const {
+    scale,
+    base,
+    rawCdReduce,
+    realmBreakMult,
+    rootMult,
+    pillMult,
+    petAuraMult,
+    cultivationMult,
+    pillPctHpDmg,
+    bestiary,
+    talent,
+    ascensionMult,
+    trialDominationMult,
+    prestigeMult,
+    huntApexMult,
+    setBonusScale,
+    maxEquippedSkills,
+    maxActivePets,
+  } = snap;
+
+  const flat: Record<StatKey, number> = { ...snap.flat };
+  const pct: Record<StatKey, number> = { ...snap.pct };
+
+  const applyMod = (mod: StatModifier): void => {
+    if (mod.kind === 'flat') {
+      flat[mod.stat] += mod.value;
+    } else {
+      pct[mod.stat] += mod.value;
+    }
+  };
+
+  // 桶 1：装备、槽位淬炼（每级 +5%）与套装计数
+  const setCounts: Record<GearSetId, number> = {
+    qinglian: 0,
+    jiuxiao: 0,
+    xuanwu: 0,
+    taixu: 0,
+  };
+
+  for (const slot of SLOT_ORDER) {
+    const item =
+      overrideSlot && overrideSlot.slot === slot
+        ? overrideSlot.item
+        : save.equipped[slot];
+
+    const enhLv = save.slotEnhance[slot] ?? 0;
+    const enhMult = 1 + enhLv * 0.05;
+
+    if (item) {
+      if (item.setId) {
+        setCounts[item.setId] += 1;
+      }
+      applyMod({
+        stat: item.baseMod.stat,
+        kind: item.baseMod.kind,
+        value: item.baseMod.value * enhMult,
+      });
+      for (const affix of item.affixes) {
+        applyMod(affix);
+      }
+    } else if (enhLv > 0) {
+      const meta = SLOTS[slot];
+      flat[meta.primaryStat] += Math.round(meta.baseScale * enhLv * 0.45);
+    }
+  }
+
+  // 流派套装 2/4 件效果
+  const activeSets: ActiveSetStatus[] = [];
+  for (const setId of GEAR_SET_ORDER) {
+    const count = setCounts[setId];
+    if (count <= 0) continue;
+    const meta = GEAR_SETS[setId];
+    const tier2 = count >= 2;
+    const tier4 = count >= 4;
+    if (tier2) meta.mods2.forEach(applyMod);
+    if (tier4) meta.mods4.forEach(applyMod);
+    activeSets.push({
+      id: setId,
+      name: meta.name,
+      count,
+      tier2Active: tier2,
+      tier4Active: tier4,
+      bonus2Text: meta.bonus2Text,
+      bonus4Text: meta.bonus4Text,
+    });
+  }
+
+  let setDmgMult = 1;
+  let setHpMult = 1;
+  let setSkillMult = 1;
+  let setPetMult = 1;
+  let setResMult = 1;
+  let setPctHpDmg = 0;
+  let setCdRefundBonus = 0;
+  let setReflectPct = 0;
+  let setShieldOnHitPct = 0;
+  if (setCounts.qinglian >= 4) {
+    setDmgMult *= 1 + 0.4 * setBonusScale;
+    setPctHpDmg += 0.018 * setBonusScale;
+  }
+  if (setCounts.jiuxiao >= 4) {
+    setSkillMult *= 1 + 0.45 * setBonusScale;
+    setCdRefundBonus += 0.15;
+    setPctHpDmg += 0.022 * setBonusScale;
+  }
+  if (setCounts.xuanwu >= 4) {
+    setHpMult *= 1 + 0.45 * setBonusScale;
+    setReflectPct += 0.04 * setBonusScale;
+    setShieldOnHitPct += 0.25;
+  }
+  if (setCounts.taixu >= 4) {
+    setPetMult *= 1 + 0.5 * setBonusScale;
+    setResMult *= 1 + 0.4 * setBonusScale;
+    setPctHpDmg += 0.016 * setBonusScale;
+  }
+  const pctHpDmg = Math.min(0.18, talent.pctHpDmg + setPctHpDmg + pillPctHpDmg);
+  const skillCdRefundChance = Math.min(0.75, talent.skillCdRefundChance + setCdRefundBonus);
+
+  // 双曲平滑边际递减曲线 + 温和精通转化
   const rawCrit = base.critChance + flat.critChance;
   const critChance = hyperbolicCap(rawCrit, 0.92, 0.45);
   const overflowCritBonus = Math.log1p(Math.max(0, rawCrit - 1.0)) * 0.35;
@@ -502,39 +610,16 @@ export function computePlayerStats(
 
   const overflowHpMult = 1 + Math.log1p(Math.max(0, rawDr + rawLs - 1.0)) * 0.18;
 
-  // 9. 汇总五大收敛独立乘区（境界 / 日常修为养成融合池 / 收集探索 / 星图轮回 / 历练统御 / 精通微增）
-  const huntApexMult = (save.huntCleared ?? 0) >= 6 ? 1.25 : 1;
-  const trialDominationMult = Math.min(
-    1e120,
-    Math.pow(1.10, save.towerCleared ?? 0) *
-      Math.pow(1.08, save.herbCleared ?? 0) *
-      Math.pow(1.09, save.swordCleared ?? 0) *
-      Math.pow(1.10, save.huntCleared ?? 0)
-  );
-  const cultivationMult =
-    (1 + (rootMult - 1) + (pillMult - 1) + (petAuraMult - 1)) * daoPassiveMult;
-
-  const totalHpMult =
-    realmBreakMult *
-    cultivationMult *
-    bestiary.hpMult *
-    talent.hpMult *
-    ascensionMult *
-    trialDominationMult *
-    setHpMult *
-    huntApexMult *
-    overflowHpMult;
+  // 四桶汇总：桶 2（境界×修行池）× 桶 3（构筑收藏）× 桶 4（飞升×历练制霸）× 精通微增
+  const buildDmgMult =
+    (1 + (bestiary.dmgMult - 1) + (talent.dmgMult - 1)) * setDmgMult * huntApexMult;
+  const buildHpMult =
+    (1 + (bestiary.hpMult - 1) + (talent.hpMult - 1)) * setHpMult * huntApexMult;
 
   const totalDmgMult =
-    realmBreakMult *
-    cultivationMult *
-    bestiary.dmgMult *
-    talent.dmgMult *
-    ascensionMult *
-    trialDominationMult *
-    setDmgMult *
-    huntApexMult *
-    overflowDmgMult;
+    realmBreakMult * cultivationMult * buildDmgMult * prestigeMult * overflowDmgMult;
+  const totalHpMult =
+    realmBreakMult * cultivationMult * buildHpMult * prestigeMult * overflowHpMult;
 
   const maxHp = Math.max(
     50,
@@ -545,12 +630,19 @@ export function computePlayerStats(
     5,
     Math.round((base.atk + flat.atk) * (1 + softCapPct(pct.atk)) * totalDmgMult)
   );
-  const cappedHpToAtk = Math.min(0.08, talent.hpToAtkRatio);
+  const cappedHpToAtk = Math.min(0.05, talent.hpToAtkRatio);
   const hpBonusAtk = cappedHpToAtk > 0 ? Math.round(maxHp * cappedHpToAtk) : 0;
   const atk = Math.max(5, Math.round((rawAtk + hpBonusAtk) * finalDmgMult));
+  // 防御与气血解耦：仅跟随境界、轮回与玄武套装，避免有效血量产生平方悬崖
   const def = Math.max(
     0,
-    Math.round((base.def + flat.def) * (1 + softCapPct(pct.def)) * totalHpMult)
+    Math.round(
+      (base.def + flat.def) *
+        (1 + Math.min(2.5, softCapPct(pct.def) * 0.5)) *
+        realmBreakMult *
+        prestigeMult *
+        setHpMult
+    )
   );
 
   const rawCritMult = Math.max(1.5, base.critMult + flat.critMult + overflowCritBonus);
@@ -562,7 +654,7 @@ export function computePlayerStats(
     4.8
   );
 
-  const rawRes = bestiary.resMult * talent.resMult * ascensionMult * daoPassiveMult;
+  const rawRes = bestiary.resMult * talent.resMult * ascensionMult;
   const resMult = Math.pow(Math.max(1, rawRes), 0.36) * setResMult;
   const qiGainMult = Math.max(
     1,
@@ -583,9 +675,6 @@ export function computePlayerStats(
   const rawPetFactor =
     (1 + Math.max(0, base.petPowerPct + flat.petPowerPct)) * Math.max(1, talent.petMult);
   const petPowerMult = Math.max(1, Math.pow(rawPetFactor, 0.22) * setPetMult);
-
-  const maxEquippedSkills = getMaxEquippedSkills(talent.maxSkillsBonus);
-  const maxActivePets = getMaxActivePets(talent.maxPetsBonus);
 
   const avgCritFactor = 1 + critChance * (critMult - 1);
   const comboFactor = 1 + comboChance * 0.75 + talent.extraSlashChance * 0.65;
@@ -658,6 +747,22 @@ export function computePlayerStats(
   };
 }
 
+export function computePlayerStats(
+  save: SaveData,
+  overrideSlot?: { slot: EquipSlot; item: EquipmentItem | null }
+): ComputedStats {
+  const snap = buildNonEquipSnapshot(save);
+  return computeStatsFromSnapshot(save, snap, overrideSlot);
+}
+
+/** 单次预计算非装备基底快照，支持背包排序/批量炼化时以 <0.5ms 批量评估上百件装备战力差 */
+export function createPowerDeltaEvaluator(save: SaveData): (item: EquipmentItem) => number {
+  const snap = buildNonEquipSnapshot(save);
+  const basePower = computeStatsFromSnapshot(save, snap).combatPower;
+  return (item: EquipmentItem): number =>
+    computeStatsFromSnapshot(save, snap, { slot: item.slot, item }).combatPower - basePower;
+}
+
 export function evaluateItemScore(item: Pick<EquipmentItem, 'baseMod' | 'affixes' | 'setId'>): number {
   const weightMod = (m: StatModifier): number => {
     switch (m.stat) {
@@ -705,7 +810,8 @@ export function evaluateItemScore(item: Pick<EquipmentItem, 'baseMod' | 'affixes
 }
 
 export function getEquipPowerDelta(save: SaveData, item: EquipmentItem): number {
-  const current = computePlayerStats(save).combatPower;
-  const candidate = computePlayerStats(save, { slot: item.slot, item }).combatPower;
+  const snap = buildNonEquipSnapshot(save);
+  const current = computeStatsFromSnapshot(save, snap).combatPower;
+  const candidate = computeStatsFromSnapshot(save, snap, { slot: item.slot, item }).combatPower;
   return candidate - current;
 }

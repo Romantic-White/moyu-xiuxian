@@ -41,7 +41,6 @@ import {
   PILLS,
   RARITIES,
   RARITY_ORDER,
-  SKILL_ORDER,
   SKILLS,
   SLOT_ORDER,
   SLOTS,
@@ -52,7 +51,7 @@ import {
 } from '../game/data';
 import type { GameEngine } from '../game/engine';
 import { getSalvageValue } from '../game/loot';
-import { canEquipItem, getEquipPowerDelta } from '../game/stats';
+import { canEquipItem, createPowerDeltaEvaluator } from '../game/stats';
 import { getAvailableTalentPoints } from '../game/talents';
 import type {
   ActiveSkillId,
@@ -98,12 +97,14 @@ export class AppView {
   private lastPanelSig = '';
   private lastLogSig = '';
   private lastModalSig = '';
+  private lastSkillBarLayoutSig = '';
+  private lastPopoverBagSig = '';
+  private lastSubScrollKey = '';
   private sidePointerDown = false;
   private sideRenderDeferred = false;
   private inSideClickAction = false;
   private sideReleaseTimerId: number | null = null;
   private lastSideAutoRenderAt = 0;
-  private lastSideActAt = 0;
   private sideResizeObserver: ResizeObserver | null = null;
   private adjustRafId: number | null = null;
 
@@ -414,53 +415,54 @@ export class AppView {
       if (!target) return;
       const act = target.dataset.popAct;
       const val = target.dataset.val ?? '';
-      if (act === 'toggle-enabled') {
-        this.engine.updateAutoSalvageConfig({ enabled: !this.engine.save.autoSalvage.enabled });
-        this.renderSalvagePopover();
-      } else if (act === 'set-rarity') {
-        const raw = Number(val);
-        if (raw < 0) {
-          this.engine.updateAutoSalvageConfig({ maxRarity: -1 });
-        } else {
-          const r = Math.max(0, Math.min(11, raw)) as RarityId;
-          // 再次点击当前已选品质时可取消品质过滤，仅保留战力清除规则
-          const cur = this.engine.save.autoSalvage;
-          if (cur.enabled && cur.maxRarity === r && cur.salvageLowerPower) {
+      this.inSideClickAction = true;
+      try {
+        if (act === 'toggle-enabled') {
+          this.engine.updateAutoSalvageConfig({ enabled: !this.engine.save.autoSalvage.enabled });
+          this.renderSalvagePopover();
+        } else if (act === 'set-rarity') {
+          const raw = Number(val);
+          if (raw < 0) {
             this.engine.updateAutoSalvageConfig({ maxRarity: -1 });
           } else {
-            this.engine.updateAutoSalvageConfig({ enabled: true, maxRarity: r });
+            const r = Math.max(0, Math.min(11, raw)) as RarityId;
+            // 再次点击当前已选品质时可取消品质过滤，仅保留战力清除规则
+            const cur = this.engine.save.autoSalvage;
+            if (cur.enabled && cur.maxRarity === r && cur.salvageLowerPower) {
+              this.engine.updateAutoSalvageConfig({ maxRarity: -1 });
+            } else {
+              this.engine.updateAutoSalvageConfig({ enabled: true, maxRarity: r });
+            }
           }
+          this.renderSalvagePopover();
+        } else if (act === 'toggle-salvage-lower') {
+          const nextVal = !this.engine.save.autoSalvage.salvageLowerPower;
+          this.engine.updateAutoSalvageConfig({
+            enabled: nextVal ? true : this.engine.save.autoSalvage.enabled,
+            salvageLowerPower: nextVal,
+          });
+          this.renderSalvagePopover();
+        } else if (act === 'toggle-keep-sets') {
+          this.engine.updateAutoSalvageConfig({ keepSets: !this.engine.save.autoSalvage.keepSets });
+          this.renderSalvagePopover();
+        } else if (act === 'toggle-keep-higher') {
+          this.engine.updateAutoSalvageConfig({
+            keepHigherPower: !this.engine.save.autoSalvage.keepHigherPower,
+          });
+          this.renderSalvagePopover();
+        } else if (act === 'toggle-salvage-replaced') {
+          this.engine.updateAutoSalvageConfig({
+            salvageReplacedOnEquip: this.engine.save.autoSalvage.salvageReplacedOnEquip === false,
+          });
+          this.renderSalvagePopover();
+        } else if (act === 'apply-bag') {
+          this.engine.applyAutoSalvageToBag();
+          this.renderSalvagePopover();
+        } else if (act === 'close') {
+          this.closeSalvagePopover();
         }
-        this.renderSalvagePopover();
-      } else if (act === 'toggle-salvage-lower') {
-        const nextVal = !this.engine.save.autoSalvage.salvageLowerPower;
-        this.engine.updateAutoSalvageConfig({
-          enabled: nextVal ? true : this.engine.save.autoSalvage.enabled,
-          salvageLowerPower: nextVal,
-        });
-        this.renderSalvagePopover();
-      } else if (act === 'toggle-keep-sets') {
-        this.engine.updateAutoSalvageConfig({ keepSets: !this.engine.save.autoSalvage.keepSets });
-        this.renderSalvagePopover();
-      } else if (act === 'toggle-keep-higher') {
-        this.engine.updateAutoSalvageConfig({
-          keepHigherPower: !this.engine.save.autoSalvage.keepHigherPower,
-        });
-        this.renderSalvagePopover();
-      } else if (act === 'toggle-salvage-replaced') {
-        this.engine.updateAutoSalvageConfig({
-          salvageReplacedOnEquip: this.engine.save.autoSalvage.salvageReplacedOnEquip === false,
-        });
-        this.renderSalvagePopover();
-      } else if (act === 'apply-bag') {
-        this.engine.applyAutoSalvageToBag();
-        this.renderSalvagePopover();
-      } else if (act === 'close') {
-        this.closeSalvagePopover();
-      }
-      if (act !== 'close') {
-        this.lastSideActAt = 0;
-        this.syncAll(true);
+      } finally {
+        this.inSideClickAction = false;
       }
     });
 
@@ -500,7 +502,6 @@ export class AppView {
       this.sidePointerDown = false;
       this.sideRenderDeferred = false;
       this.inSideClickAction = true;
-      this.lastSideActAt = performance.now();
       const act = target.dataset.act;
       const id = target.dataset.id ?? '';
       try {
@@ -572,6 +573,10 @@ export class AppView {
     }
     this.adjustRafId = window.requestAnimationFrame(() => {
       this.adjustRafId = null;
+      if (this.sidePointerDown) {
+        this.sideRenderDeferred = true;
+        return;
+      }
       if (this.activeTab !== 'bag' || window.innerWidth <= 960) return;
       const listEl = this.sideBodyEl.querySelector<HTMLElement>('.bag-list');
       if (!listEl) return;
@@ -645,7 +650,12 @@ export class AppView {
       this.talentModal.syncHeaderMeta();
     }
     if (this.salvagePopoverOpen) {
-      this.syncSalvagePopoverCount();
+      const sal = save.autoSalvage;
+      const popSig = `${save.bag.length}:${save.bag[0]?.id ?? ''}:${sal.enabled}:${sal.maxRarity}:${sal.salvageLowerPower}:${sal.keepSets}:${sal.keepHigherPower}`;
+      if (popSig !== this.lastPopoverBagSig) {
+        this.lastPopoverBagSig = popSig;
+        this.syncSalvagePopoverCount();
+      }
     }
     this.soundBtnEl.textContent = save.soundEnabled ? '音效开' : '已静音';
     this.soundBtnEl.classList.toggle('active', save.soundEnabled);
@@ -832,16 +842,15 @@ export class AppView {
     this.renderSkillBar();
     this.renderLogs(force);
 
-    const sig = this.computePanelSignature();
     const immediate = force || this.inSideClickAction;
-    if (immediate || sig !== this.lastPanelSig) {
-      if (this.sidePointerDown && !immediate) {
-        this.sideRenderDeferred = true;
-      } else {
-        const now = performance.now();
-        const inRapidClickWindow = !immediate && now - this.lastSideActAt < 900;
-        const backgroundThrottled = !immediate && now - this.lastSideAutoRenderAt < 450;
-        if (immediate || (!inRapidClickWindow && !backgroundThrottled)) {
+    if (this.sidePointerDown && !immediate) {
+      this.sideRenderDeferred = true;
+    } else {
+      const now = performance.now();
+      const backgroundThrottled = !immediate && now - this.lastSideAutoRenderAt < 320;
+      if (!backgroundThrottled) {
+        const sig = this.computePanelSignature();
+        if (immediate || sig !== this.lastPanelSig) {
           this.lastPanelSig = sig;
           this.lastSideAutoRenderAt = now;
           this.renderSidePanel();
@@ -849,6 +858,14 @@ export class AppView {
             this.scheduleBagFitCheck();
           }
         }
+      }
+    }
+
+    if (this.activeTab === 'cultivate' && this.cultivateSubTab === 'pills') {
+      const herbEl = this.sideBodyEl.querySelector<HTMLElement>('.accent-herb');
+      if (herbEl) {
+        const nextHerbTxt = `灵草 ${formatNum(save.herbs)}`;
+        if (herbEl.textContent !== nextHerbTxt) herbEl.textContent = nextHerbTxt;
       }
     }
 
@@ -862,39 +879,63 @@ export class AppView {
   private renderSkillBar(): void {
     const { save, runtime, stats } = this.engine;
     const maxSlots = stats.maxEquippedSkills;
-    const slots: Array<ActiveSkillId | null> = [];
-    for (let i = 0; i < maxSlots; i += 1) {
-      slots.push(save.equippedSkills[i] ?? null);
-    }
-    const cols = maxSlots <= 5 ? maxSlots : Math.ceil(maxSlots / 2);
-    this.skillBarEl.classList.toggle('compact', maxSlots > 5);
-    this.skillBarEl.style.gridTemplateColumns = `repeat(${cols}, minmax(0, 1fr))`;
+    const layoutSig = `${maxSlots}:${save.equippedSkills.join(',')}`;
+    if (layoutSig !== this.lastSkillBarLayoutSig) {
+      this.lastSkillBarLayoutSig = layoutSig;
+      const slots: Array<ActiveSkillId | null> = [];
+      for (let i = 0; i < maxSlots; i += 1) {
+        slots.push(save.equippedSkills[i] ?? null);
+      }
+      const cols = maxSlots <= 5 ? maxSlots : Math.ceil(maxSlots / 2);
+      this.skillBarEl.classList.toggle('compact', maxSlots > 5);
+      this.skillBarEl.style.gridTemplateColumns = `repeat(${cols}, minmax(0, 1fr))`;
 
-    this.skillBarEl.innerHTML = slots
-      .map((id) => {
-        if (!id) {
+      this.skillBarEl.innerHTML = slots
+        .map((id) => {
+          if (!id) {
+            return `
+              <button class="skill-pill locked" type="button" disabled>
+                <span class="skill-pill-name">空神通槽</span>
+                <span class="skill-pill-meta">功法页装配</span>
+              </button>
+            `;
+          }
+          const def = SKILLS[id];
           return `
-            <button class="skill-pill locked" type="button" disabled>
-              <span class="skill-pill-name">空神通槽</span>
-              <span class="skill-pill-meta">功法页装配</span>
+            <button class="skill-pill ready" type="button" data-skill-cast="${id}">
+              <span class="skill-cd-mask" style="height:0%"></span>
+              <span class="skill-pill-name">${def.name}</span>
+              <span class="skill-pill-meta mono"></span>
             </button>
           `;
-        }
-        const def = SKILLS[id];
-        const lv = save.skills[id] ?? 0;
-        const cd = runtime.skillCooldowns[id] ?? 0;
-        const effCd = def.cooldown * (1 - this.engine.stats.cdReduce);
-        const pct = effCd > 0 ? Math.min(100, (cd / effCd) * 100) : 0;
-        return `
-          <button class="skill-pill ${cd <= 0 ? 'ready' : 'cooling'}"
-                  type="button" data-skill-cast="${id}" ${cd > 0 ? 'disabled' : ''}>
-            <span class="skill-cd-mask" style="height:${pct}%"></span>
-            <span class="skill-pill-name">${def.name}</span>
-            <span class="skill-pill-meta mono">${cd > 0 ? `${cd.toFixed(1)}s` : `Lv.${lv}`}</span>
-          </button>
-        `;
-      })
-      .join('');
+        })
+        .join('');
+    }
+
+    const btns = this.skillBarEl.querySelectorAll<HTMLButtonElement>('[data-skill-cast]');
+    btns.forEach((btn) => {
+      const id = btn.dataset.skillCast as ActiveSkillId;
+      const def = SKILLS[id];
+      if (!def) return;
+      const lv = save.skills[id] ?? 0;
+      const cd = runtime.skillCooldowns[id] ?? 0;
+      const effCd = def.cooldown * (1 - stats.cdReduce);
+      const pct = effCd > 0 ? Math.min(100, (cd / effCd) * 100) : 0;
+      const cooling = cd > 0;
+      btn.classList.toggle('ready', !cooling);
+      btn.classList.toggle('cooling', cooling);
+      if (btn.disabled !== cooling) btn.disabled = cooling;
+      const maskEl = btn.querySelector<HTMLElement>('.skill-cd-mask');
+      if (maskEl) {
+        const nextH = `${pct}%`;
+        if (maskEl.style.height !== nextH) maskEl.style.height = nextH;
+      }
+      const metaEl = btn.querySelector<HTMLElement>('.skill-pill-meta');
+      if (metaEl) {
+        const nextMeta = cooling ? `${cd.toFixed(1)}s` : `Lv.${lv}`;
+        if (metaEl.textContent !== nextMeta) metaEl.textContent = nextMeta;
+      }
+    });
   }
 
   private renderLogs(force: boolean): void {
@@ -926,48 +967,64 @@ export class AppView {
       const eqSig = SLOT_ORDER.map((s) => `${save.equipped[s]?.id ?? '-'}:${save.slotEnhance[s]}`).join('|');
       const bagSig = save.bag.map((it) => `${it.id}:${it.locked ? 1 : 0}`).join(',');
       const sal = save.autoSalvage;
-      const salSig = `${sal.enabled ? 1 : 0}:${sal.maxRarity}:${sal.salvageLowerPower ? 1 : 0}:${sal.keepSets ? 1 : 0}:${sal.keepHigherPower ? 1 : 0}:${sal.salvageReplacedOnEquip !== false ? 1 : 0}:${this.salvagePopoverOpen ? 1 : 0}`;
+      const salSig = `${sal.enabled ? 1 : 0}:${sal.maxRarity}:${sal.salvageLowerPower ? 1 : 0}:${sal.keepSets ? 1 : 0}:${sal.keepHigherPower ? 1 : 0}:${sal.salvageReplacedOnEquip !== false ? 1 : 0}`;
       return `bag#${fmt}#${this.bagPage}#${this.bagPageSize}#${save.playerLevel}#${save.bagCapacity}#${canExpand}#${save.floor}#${salSig}#${canForge}#${eqSig}#${bagSig}`;
     }
     if (this.activeTab === 'skills') {
-      const skSig = SKILL_ORDER.map((id) => {
-        const lv = save.skills[id];
-        const effMode: BulkMode = lv === 0 ? '1' : this.bulkMode;
-        const p = calcBulkUpgrade(lv, SKILLS[id].maxLevel, save.stones, effMode, (l) =>
-          getSkillUpgradeCost(id, l)
-        );
-        return `${lv}:${p.count}:${p.canAfford ? 1 : 0}`;
-      }).join(',');
-      const petSig = PET_ORDER.map((id) => {
-        const lv = save.pets[id];
-        const effMode: BulkMode = lv === 0 ? '1' : this.bulkMode;
-        const p = calcBulkUpgrade(lv, INFINITE_UPGRADE_CAP, save.stones, effMode, (l) => getPetUpgradeCost(id, l));
-        return `${lv}:${p.count}:${p.canAfford ? 1 : 0}`;
-      }).join(',');
-      const avgCnt =
-        this.skillSubTab === 'active'
-          ? this.engine.previewAverageEquippedSkills()
-          : this.skillSubTab === 'passive'
-            ? this.engine.previewAveragePassives()
-            : this.engine.previewAverageActivePets();
-      return `skills#${this.skillSubTab}#${fmt}#${this.bulkMode}#${save.playerLevel}#${save.towerCleared}#${save.swordCleared}#${save.huntCleared}#${avgCnt}#${this.engine.stats.maxEquippedSkills}#${this.engine.stats.maxActivePets}#${save.equippedSkills.join(',')}#${save.activePets.join(',')}#${skSig}#${petSig}`;
+      let listSig = '';
+      let avgCnt = 0;
+      if (this.skillSubTab === 'active') {
+        listSig = ACTIVE_SKILL_ORDER.map((id) => {
+          const lv = save.skills[id];
+          const effMode: BulkMode = lv === 0 ? '1' : this.bulkMode;
+          const p = calcBulkUpgrade(lv, SKILLS[id].maxLevel, save.stones, effMode, (l) =>
+            getSkillUpgradeCost(id, l)
+          );
+          return `${lv}:${p.count}:${p.canAfford ? 1 : 0}`;
+        }).join(',');
+        avgCnt = this.engine.previewAverageEquippedSkills();
+      } else if (this.skillSubTab === 'passive') {
+        listSig = PASSIVE_SKILL_ORDER.map((id) => {
+          const lv = save.skills[id];
+          const effMode: BulkMode = lv === 0 ? '1' : this.bulkMode;
+          const p = calcBulkUpgrade(lv, SKILLS[id].maxLevel, save.stones, effMode, (l) =>
+            getSkillUpgradeCost(id, l)
+          );
+          return `${lv}:${p.count}:${p.canAfford ? 1 : 0}`;
+        }).join(',');
+        avgCnt = this.engine.previewAveragePassives();
+      } else {
+        listSig = PET_ORDER.map((id) => {
+          const lv = save.pets[id];
+          const effMode: BulkMode = lv === 0 ? '1' : this.bulkMode;
+          const p = calcBulkUpgrade(lv, INFINITE_UPGRADE_CAP, save.stones, effMode, (l) =>
+            getPetUpgradeCost(id, l)
+          );
+          return `${lv}:${p.count}:${p.canAfford ? 1 : 0}`;
+        }).join(',');
+        avgCnt = this.engine.previewAverageActivePets();
+      }
+      return `skills#${this.skillSubTab}#${fmt}#${this.bulkMode}#${save.playerLevel}#${save.towerCleared}#${save.swordCleared}#${save.huntCleared}#${avgCnt}#${this.engine.stats.maxEquippedSkills}#${this.engine.stats.maxActivePets}#${save.equippedSkills.join(',')}#${save.activePets.join(',')}#${listSig}`;
     }
     if (this.activeTab === 'cultivate') {
-      const rootSig = ELEMENT_ROOT_ORDER.map((id) => {
-        const lv = save.roots[id];
-        const p = calcBulkUpgrade(lv, INFINITE_UPGRADE_CAP, save.stones, this.bulkMode, getRootUpgradeCost);
-        return `${lv}:${p.count}:${p.canAfford ? 1 : 0}`;
-      }).join(',');
-      const pillSig = PILL_ORDER.map((id) => {
-        const eaten = save.pills[id];
-        const p = calcBulkPill(id, eaten, save.herbs, save.stones, this.bulkMode);
-        return `${eaten}:${p.count}:${p.canAfford ? 1 : 0}`;
-      }).join(',');
-      const avgCnt =
-        this.cultivateSubTab === 'roots'
-          ? this.engine.previewAverageRoots()
-          : this.engine.previewAveragePills();
-      return `cultivate#${this.cultivateSubTab}#${fmt}#${this.bulkMode}#${save.playerLevel}#${save.herbCleared}#${this.cultivateSubTab === 'pills' ? save.herbs : 0}#${avgCnt}#${rootSig}#${pillSig}`;
+      let listSig = '';
+      let avgCnt = 0;
+      if (this.cultivateSubTab === 'roots') {
+        listSig = ELEMENT_ROOT_ORDER.map((id) => {
+          const lv = save.roots[id];
+          const p = calcBulkUpgrade(lv, INFINITE_UPGRADE_CAP, save.stones, this.bulkMode, getRootUpgradeCost);
+          return `${lv}:${p.count}:${p.canAfford ? 1 : 0}`;
+        }).join(',');
+        avgCnt = this.engine.previewAverageRoots();
+      } else {
+        listSig = PILL_ORDER.map((id) => {
+          const eaten = save.pills[id];
+          const p = calcBulkPill(id, eaten, save.herbs, save.stones, this.bulkMode);
+          return `${eaten}:${p.count}:${p.canAfford ? 1 : 0}`;
+        }).join(',');
+        avgCnt = this.engine.previewAveragePills();
+      }
+      return `cultivate#${this.cultivateSubTab}#${fmt}#${this.bulkMode}#${save.playerLevel}#${save.herbCleared}#${avgCnt}#${listSig}`;
     }
     const enhSig = SLOT_ORDER.map((s) => {
       const lv = save.slotEnhance[s];
@@ -979,14 +1036,32 @@ export class AppView {
   }
 
   private renderSidePanel(): void {
+    const subKey = `${this.activeTab}:${this.skillSubTab}:${this.cultivateSubTab}`;
+    const prevScroll =
+      subKey === this.lastSubScrollKey
+        ? (this.sideBodyEl.querySelector<HTMLElement>('.subpanel-scroll')?.scrollTop ?? 0)
+        : 0;
+    this.lastSubScrollKey = subKey;
+
     if (this.activeTab === 'bag') this.renderBagTab();
     else if (this.activeTab === 'skills') this.renderSkillsAndPetsTab();
     else if (this.activeTab === 'cultivate') this.renderRootsAndAlchemyTab();
     else this.renderRefineAndStatsTab();
+
+    if (prevScroll > 0) {
+      const nextScrollEl = this.sideBodyEl.querySelector<HTMLElement>('.subpanel-scroll');
+      if (nextScrollEl) nextScrollEl.scrollTop = prevScroll;
+    }
   }
 
   private renderBagTab(): void {
     const { save, stats } = this.engine;
+    const evalDelta = createPowerDeltaEvaluator(save);
+    const deltaById = new Map<string, number>();
+    for (const it of save.bag) {
+      deltaById.set(it.id, evalDelta(it));
+    }
+
     const forgeCost = getForgeCost(save.floor);
     const expandCost = getBagExpandCost(save.bagCapacity);
     const canExpand = save.bagCapacity < MAX_BAG_CAPACITY && save.stones >= expandCost;
@@ -995,7 +1070,7 @@ export class AppView {
     let upgradesCount = 0;
     for (const slot of SLOT_ORDER) {
       const hasBetter = save.bag.some(
-        (it) => it.slot === slot && canEquipItem(save, it) && getEquipPowerDelta(save, it) > 0
+        (it) => it.slot === slot && canEquipItem(save, it) && (deltaById.get(it.id) ?? 0) > 0
       );
       if (hasBetter) upgradesCount += 1;
     }
@@ -1054,8 +1129,8 @@ export class AppView {
     const sortedBag = [...save.bag].sort((a, b) => {
       const ca = canEquipItem(save, a);
       const cb = canEquipItem(save, b);
-      const da = getEquipPowerDelta(save, a);
-      const db = getEquipPowerDelta(save, b);
+      const da = deltaById.get(a.id) ?? 0;
+      const db = deltaById.get(b.id) ?? 0;
       const rankA = ca && da > 0 ? 2 : da > 0 ? 1 : 0;
       const rankB = cb && db > 0 ? 2 : db > 0 ? 1 : 0;
       if (rankA !== rankB) return rankB - rankA;
@@ -1074,7 +1149,7 @@ export class AppView {
     const bagHtml =
       pageItems.length === 0
         ? `<div class="empty-bag">行囊空</div>`
-        : pageItems.map((item) => this.renderItemCard(item)).join('');
+        : pageItems.map((item) => this.renderItemCard(item, deltaById.get(item.id) ?? 0)).join('');
 
     const salCfg = save.autoSalvage;
     const salR = salCfg.maxRarity >= 0 ? RARITIES[salCfg.maxRarity as RarityId] : null;
@@ -1136,11 +1211,10 @@ export class AppView {
     `;
   }
 
-  private renderItemCard(item: EquipmentItem): string {
+  private renderItemCard(item: EquipmentItem, delta: number): string {
     const r = RARITIES[item.rarity];
     const slotMeta = SLOTS[item.slot];
     const equippable = canEquipItem(this.engine.save, item);
-    const delta = getEquipPowerDelta(this.engine.save, item);
     const salvageVal = getSalvageValue(item);
     const deltaHtml =
       delta > 0
@@ -1630,10 +1704,10 @@ export class AppView {
     }
     if (this.towerModalOpen) {
       const ch = this.engine.runtime.activeChallenge;
-      return `tower#${this.engine.save.towerCleared}#${this.engine.save.herbCleared}#${this.engine.save.swordCleared}#${this.engine.save.huntCleared}#${ch ? `${ch.mode}:${ch.stage}` : '-'}#${this.engine.save.totalBossKills}`;
+      return `tower#${this.engine.save.towerCleared}#${this.engine.save.herbCleared}#${this.engine.save.swordCleared}#${this.engine.save.huntCleared}#${ch ? `${ch.mode}:${ch.stage}` : '-'}`;
     }
     if (this.bestiaryModalOpen) {
-      return `bestiary#${fmt}#${this.engine.save.totalKills}`;
+      return `bestiary#${fmt}`;
     }
     if (this.saveModalOpen) {
       return `save#${fmt}#${this.saveToast}`;
@@ -1644,6 +1718,13 @@ export class AppView {
   private renderModals(): void {
     this.lastModalSig = this.computeModalSignature();
     const report = this.engine.runtime.pendingOfflineReport;
+    this.battleCanvas?.setPaused(
+      this.talentModalOpen ||
+        this.towerModalOpen ||
+        this.bestiaryModalOpen ||
+        this.saveModalOpen ||
+        Boolean(report)
+    );
     if (report) {
       this.talentModal.unmount();
       const realmName = getSecretRealmTheme(report.floor).name;
@@ -1771,7 +1852,7 @@ export class AppView {
           <div class="modal-card">
             <div class="modal-head-row">
               <h2 class="serif">设置</h2>
-              <span class="version-tag mono">V0.6.0</span>
+              <span class="version-tag mono">V0.4.0</span>
             </div>
 
             <div class="setting-row">
@@ -1803,10 +1884,9 @@ export class AppView {
       `;
       this.modalHostEl.querySelectorAll<HTMLButtonElement>('[data-fmt]').forEach((btn) => {
         btn.addEventListener('click', () => {
-          this.engine.setNumberFormat(btn.dataset.fmt as NumberFormatMode);
           this.lastPanelSig = '';
-          this.syncAll(true);
-          this.renderModals();
+          this.lastModalSig = '';
+          this.engine.setNumberFormat(btn.dataset.fmt as NumberFormatMode);
         });
       });
       const box = this.modalHostEl.querySelector<HTMLTextAreaElement>('#save-code-box');
@@ -1856,6 +1936,14 @@ export class AppView {
     }
   };
 
+  private syncSalvageTriggerVisual(): void {
+    const trigger = this.sideBodyEl.querySelector<HTMLElement>('[data-act="toggle-salvage-popover"]');
+    if (!trigger) return;
+    trigger.classList.toggle('open', this.salvagePopoverOpen);
+    const caret = trigger.querySelector<HTMLElement>('.salvage-caret');
+    if (caret) caret.textContent = this.salvagePopoverOpen ? '▴' : '▾';
+  }
+
   private openSalvagePopover(triggerBtn: HTMLElement): void {
     const rect = triggerBtn.getBoundingClientRect();
     const estH = 520;
@@ -1866,20 +1954,18 @@ export class AppView {
     const right = Math.max(10, window.innerWidth - rect.right);
     this.salvagePopoverAnchor = { top: Math.round(top), right: Math.round(right) };
     this.salvagePopoverOpen = true;
+    this.lastPopoverBagSig = '';
     this.renderSalvagePopover();
-    this.lastPanelSig = '';
-    this.renderSidePanel();
+    this.syncSalvageTriggerVisual();
   }
 
   private closeSalvagePopover(): void {
     if (!this.salvagePopoverOpen) return;
     this.salvagePopoverOpen = false;
     this.salvagePopoverAnchor = null;
+    this.lastPopoverBagSig = '';
     this.popoverHostEl.innerHTML = '';
-    this.lastPanelSig = '';
-    if (this.activeTab === 'bag') {
-      this.renderSidePanel();
-    }
+    this.syncSalvageTriggerVisual();
   }
 
   private syncSalvagePopoverCount(): void {

@@ -143,8 +143,26 @@ export interface BestiarySummary {
   dropLuckBonus: number;
 }
 
+interface BestiaryCacheEntry {
+  totalKills: number;
+  towerCleared: number;
+  value: BestiarySummary;
+}
+
+const bestiarySummaryCache = new WeakMap<Record<string, number>, BestiaryCacheEntry>();
+
 export function computeBestiarySummary(save: SaveData): BestiarySummary {
-  const record = save.bestiary ?? {};
+  const bestiaryRef = save.bestiary;
+  const totalKills = save.totalKills ?? 0;
+  const towerCleared = save.towerCleared ?? 0;
+  if (bestiaryRef) {
+    const cached = bestiarySummaryCache.get(bestiaryRef);
+    if (cached && cached.totalKills === totalKills && cached.towerCleared === towerCleared) {
+      return cached.value;
+    }
+  }
+
+  const record = bestiaryRef ?? {};
   let unlockedCount = 0;
   let towerUnlockedCount = 0;
   let totalStars = 0;
@@ -185,22 +203,22 @@ export function computeBestiarySummary(save: SaveData): BestiarySummary {
     }
   }
 
-  const realmBonusMult =
-    1 +
-    completedRealms * 0.08 +
-    masteredRealms * 0.1 +
-    (towerCompleted ? 0.25 : 0) +
-    (towerMastered ? 0.35 : 0);
-  const dmgMult = (1 + dmgBonus) * realmBonusMult;
-  const hpMult = (1 + hpBonus) * (1 + completedRealms * 0.05 + (towerCompleted ? 0.15 : 0));
-  const resMult = 1 + resBonus + completedRealms * 0.04 + (towerCompleted ? 0.12 : 0);
+  const realmDmgMult = 1 + completedRealms * 0.08 + masteredRealms * 0.1;
+  const towerBonus = (towerCompleted ? 0.25 : 0) + (towerMastered ? 0.35 : 0);
+  const rawDmg = dmgBonus + (realmDmgMult - 1) + towerBonus;
+  const rawHp = hpBonus + completedRealms * 0.05 + (towerCompleted ? 0.15 : 0);
+  const rawRes = resBonus + completedRealms * 0.04 + (towerCompleted ? 0.12 : 0);
+
+  const dmgMult = 1 + Math.min(3.5, Math.pow(Math.max(0, rawDmg), 0.62) * 0.85);
+  const hpMult = 1 + Math.min(3.5, Math.pow(Math.max(0, rawHp), 0.62) * 0.85);
+  const resMult = 1 + Math.min(2.5, Math.pow(Math.max(0, rawRes), 0.6) * 0.7);
   const dropLuckBonus =
     completedRealms * 0.05 +
     masteredRealms * 0.06 +
     (towerCompleted ? 0.15 : 0) +
     (towerMastered ? 0.2 : 0);
 
-  return {
+  const summary: BestiarySummary = {
     unlockedCount,
     totalUnique: UNIQUE_BESTIARY_ENTRIES.length,
     towerUnlockedCount,
@@ -214,4 +232,9 @@ export function computeBestiarySummary(save: SaveData): BestiarySummary {
     resMult,
     dropLuckBonus,
   };
+
+  if (bestiaryRef) {
+    bestiarySummaryCache.set(bestiaryRef, { totalKills, towerCleared, value: summary });
+  }
+  return summary;
 }

@@ -4,6 +4,7 @@ import {
   getHuntTrialConfig,
   getSwordTrialConfig,
   getTowerStageConfig,
+  getTrialRecommendedPower,
   HERB_TRIALS,
   HUNT_TRIALS,
   RARITIES,
@@ -61,17 +62,18 @@ export class TowerModal {
     let cardsHtml = '';
 
     if (this.activeMode === 'tower') {
-      ruleBanner = `1000层起每阶+1000层 · 单挑镇压镇妖至尊（限时60秒），首通解锁被动心法与传说灵兽，每首通1阶（含无尽）永久叠加历练制霸独立指数乘区`;
+      ruleBanner = `镇妖塔 50层起阶梯递增（无尽阶每阶+1000层）· 单挑镇压镇妖至尊（限时60秒），首通解锁被动心法与传说灵兽，每首通1阶（含无尽）永久叠加历练制霸独立乘区`;
       if (towerCleared >= TOWER_STAGES.length) {
         const nextEndless = towerCleared + 1;
         const cfg = getTowerStageConfig(nextEndless);
         const dropMeta = RARITIES[cfg.minDropRarity];
+        const recPow = formatNum(getTrialRecommendedPower('tower', nextEndless));
         const isCurrentEndless = activeCh?.mode === 'tower' && activeCh.stage === nextEndless;
         extraBar = `
           <div class="tower-endless-bar">
             <div class="tower-endless-info">
               <strong class="serif" style="color:#ffe875">无尽镇妖已开启 · 第 ${nextEndless} 重【${cfg.name}】</strong>
-              <span class="mono">推荐 ${cfg.recommendedFloor}层 · 保底<em style="color:${dropMeta.color};font-style:normal">${dropMeta.name}</em></span>
+              <span class="mono">推荐 ${cfg.recommendedFloor}层 · 战力 ${recPow} · 保底<em style="color:${dropMeta.color};font-style:normal">${dropMeta.name}</em></span>
             </div>
             <button class="act-btn gold" type="button" data-trial-go="tower:${nextEndless}" ${isCurrentEndless ? 'disabled' : ''}>${isCurrentEndless ? '激战中' : `挑战第 ${nextEndless} 重`}</button>
           </div>
@@ -86,6 +88,7 @@ export class TowerModal {
         const stars = getBestiaryStar(kills, true);
         const starStr = '★'.repeat(stars) + '☆'.repeat(5 - stars);
         const dropMeta = RARITIES[cfg.minDropRarity];
+        const recPow = formatNum(getTrialRecommendedPower('tower', cfg.stage));
         const filterStyle =
           cfg.hue || (cfg.sat && cfg.sat !== 1)
             ? `filter:hue-rotate(${cfg.hue ?? 0}deg) saturate(${cfg.sat ?? 1})`
@@ -112,7 +115,7 @@ export class TowerModal {
                 ${statusBadge}
               </div>
               <div class="tower-meta-row mono">
-                <span>推荐 ${cfg.recommendedFloor}层</span>
+                <span>推荐 ${cfg.recommendedFloor}层 · 战力 ${recPow}</span>
                 <span class="tower-stars">${starStr}</span>
               </div>
               ${
@@ -131,10 +134,11 @@ export class TowerModal {
         `;
       }).join('');
     } else if (this.activeMode === 'herb') {
-      ruleBanner = `1000层起每阶+1000层 · 3波1v4妖潮连战（波间不回满血，限时75秒），首通解锁十阶古丹方并赐巨额灵草，每首通1阶（含无尽）永久叠加历练制霸独立指数乘区`;
+      ruleBanner = `灵药秘境 80层起阶梯递增（无尽阶每阶+1000层）· 3波1v4妖潮连战（波间不回满血，限时75秒），首通解锁十阶古丹方并赐巨额灵草，每首通1阶（含无尽）永久叠加历练制霸独立乘区`;
       if (herbCleared >= HERB_TRIALS.length) {
         const nextEndless = herbCleared + 1;
         const cfg = getHerbTrialConfig(nextEndless);
+        const recPow = formatNum(getTrialRecommendedPower('herb', nextEndless));
         const isCurrentNext = activeCh?.mode === 'herb' && activeCh.stage === nextEndless;
         const isCurrentFarm = activeCh?.mode === 'herb' && activeCh.stage === herbCleared;
         const farmBtn =
@@ -145,7 +149,7 @@ export class TowerModal {
           <div class="tower-endless-bar">
             <div class="tower-endless-info">
               <strong class="serif" style="color:#82d99b">无尽药境已开启 · 第 ${nextEndless} 阶【${cfg.name}】</strong>
-              <span class="mono">推荐 ${cfg.recommendedFloor}层 · 首通 +${formatNum(cfg.herbReward)}灵草 · 重刷 +${formatNum(cfg.repeatHerbReward)}灵草</span>
+              <span class="mono">推荐 ${cfg.recommendedFloor}层 · 战力 ${recPow} · 首通 +${formatNum(cfg.herbReward)}灵草 · 重刷 +${formatNum(cfg.repeatHerbReward)}灵草</span>
             </div>
             <div style="display:flex;gap:8px;flex-shrink:0">
               ${farmBtn}
@@ -158,6 +162,7 @@ export class TowerModal {
         const isCleared = cfg.stage <= herbCleared;
         const isUnlocked = cfg.stage <= herbCleared + 1;
         const isCurrent = activeCh?.mode === 'herb' && activeCh.stage === cfg.stage;
+        const recPow = formatNum(getTrialRecommendedPower('herb', cfg.stage));
         const statusBadge = isCurrent
           ? `<span class="tower-badge fighting">护丹中</span>`
           : isCleared
@@ -187,7 +192,7 @@ export class TowerModal {
                 ${statusBadge}
               </div>
               <div class="tower-meta-row mono">
-                <span>推荐 ${cfg.recommendedFloor}层 · 1v4×${cfg.waves}</span>
+                <span>推荐 ${cfg.recommendedFloor}层 · 战力 ${recPow}</span>
                 <span class="accent-herb">${isCleared ? `重复 +${formatNum(cfg.repeatHerbReward)}灵草` : `首通 +${formatNum(cfg.herbReward)}灵草`}</span>
               </div>
               ${
@@ -205,16 +210,17 @@ export class TowerModal {
         `;
       }).join('');
     } else if (this.activeMode === 'sword') {
-      ruleBanner = `1000层起每阶+1000层 · 20秒极速输出斩碑（高护甲低反伤），首通领悟高阶主动神通，每首通1碑（含无尽）永久叠加历练制霸独立指数乘区`;
+      ruleBanner = `古剑试炼 120层起阶梯递增（无尽阶每阶+1000层）· 20秒极速输出斩碑（高护甲低反伤），首通领悟高阶主动神通，每首通1碑（含无尽）永久叠加历练制霸独立乘区`;
       if (swordCleared >= SWORD_TRIALS.length) {
         const nextEndless = swordCleared + 1;
         const cfg = getSwordTrialConfig(nextEndless);
+        const recPow = formatNum(getTrialRecommendedPower('sword', nextEndless));
         const isCurrentEndless = activeCh?.mode === 'sword' && activeCh.stage === nextEndless;
         extraBar = `
           <div class="tower-endless-bar">
             <div class="tower-endless-info">
               <strong class="serif" style="color:#94fff6">无尽剑碑已开启 · 第 ${nextEndless} 碑【${cfg.name}】</strong>
-              <span class="mono">推荐 ${cfg.recommendedFloor}层 · ${cfg.timeLimitSec}s竞速 · 海量修石</span>
+              <span class="mono">推荐 ${cfg.recommendedFloor}层 · 战力 ${recPow} · ${cfg.timeLimitSec}s竞速 · 海量修石</span>
             </div>
             <button class="act-btn gold" type="button" data-trial-go="sword:${nextEndless}" ${isCurrentEndless ? 'disabled' : ''}>${isCurrentEndless ? '激战中' : `挑战第 ${nextEndless} 碑`}</button>
           </div>
@@ -224,6 +230,7 @@ export class TowerModal {
         const isCleared = cfg.stage <= swordCleared;
         const isUnlocked = cfg.stage <= swordCleared + 1;
         const isCurrent = activeCh?.mode === 'sword' && activeCh.stage === cfg.stage;
+        const recPow = formatNum(getTrialRecommendedPower('sword', cfg.stage));
         const filterStyle =
           cfg.hue || (cfg.sat && cfg.sat !== 1)
             ? `filter:hue-rotate(${cfg.hue ?? 0}deg) saturate(${cfg.sat ?? 1})`
@@ -249,7 +256,7 @@ export class TowerModal {
                 ${statusBadge}
               </div>
               <div class="tower-meta-row mono">
-                <span>推荐 ${cfg.recommendedFloor}层 · 极速爆发</span>
+                <span>推荐 ${cfg.recommendedFloor}层 · 战力 ${recPow}</span>
                 <span>限时 ${cfg.timeLimitSec} 秒</span>
               </div>
               ${
@@ -267,17 +274,18 @@ export class TowerModal {
         `;
       }).join('');
     } else {
-      ruleBanner = `1000层起每阶+1000层 · 双古神1v2夹击（限时60秒），首通解锁猎场灵兽/被动与六阶终极全攻血+25%特权，每首通1阶（含无尽）永久叠加历练制霸独立指数乘区`;
+      ruleBanner = `洪荒猎场 200层起阶梯递增（无尽阶每阶+1000层）· 双古神1v2夹击（限时60秒），首通解锁猎场灵兽/被动与六阶终极全攻血+15%特权，每首通1阶（含无尽）永久叠加历练制霸独立乘区`;
       if (huntCleared >= HUNT_TRIALS.length) {
         const nextEndless = huntCleared + 1;
         const cfg = getHuntTrialConfig(nextEndless);
         const dropMeta = RARITIES[cfg.minDropRarity];
+        const recPow = formatNum(getTrialRecommendedPower('hunt', nextEndless));
         const isCurrentEndless = activeCh?.mode === 'hunt' && activeCh.stage === nextEndless;
         extraBar = `
           <div class="tower-endless-bar">
             <div class="tower-endless-info">
               <strong class="serif" style="color:#ff9e7d">无尽猎场已开启 · 第 ${nextEndless} 阶【${cfg.name}】</strong>
-              <span class="mono">推荐 ${cfg.recommendedFloor}层 · 保底<em style="color:${dropMeta.color};font-style:normal">${dropMeta.name}</em> · 灵石灵草</span>
+              <span class="mono">推荐 ${cfg.recommendedFloor}层 · 战力 ${recPow} · 保底<em style="color:${dropMeta.color};font-style:normal">${dropMeta.name}</em> · 灵石灵草</span>
             </div>
             <button class="act-btn gold" type="button" data-trial-go="hunt:${nextEndless}" ${isCurrentEndless ? 'disabled' : ''}>${isCurrentEndless ? '激战中' : `挑战第 ${nextEndless} 阶`}</button>
           </div>
@@ -288,6 +296,7 @@ export class TowerModal {
         const isUnlocked = cfg.stage <= huntCleared + 1;
         const isCurrent = activeCh?.mode === 'hunt' && activeCh.stage === cfg.stage;
         const dropMeta = RARITIES[cfg.minDropRarity];
+        const recPow = formatNum(getTrialRecommendedPower('hunt', cfg.stage));
         const filterA =
           cfg.bossA.hue || (cfg.bossA.sat && cfg.bossA.sat !== 1)
             ? `filter:hue-rotate(${cfg.bossA.hue ?? 0}deg) saturate(${cfg.bossA.sat ?? 1})`
@@ -318,7 +327,8 @@ export class TowerModal {
                 ${statusBadge}
               </div>
               <div class="tower-meta-row mono">
-                <span>推荐 ${cfg.recommendedFloor}层 · ${cfg.bossA.name} & ${cfg.bossB.name}</span>
+                <span>推荐 ${cfg.recommendedFloor}层 · 战力 ${recPow}</span>
+                <span>${cfg.bossA.name} & ${cfg.bossB.name}</span>
               </div>
               ${
                 cfg.unlockRewardText

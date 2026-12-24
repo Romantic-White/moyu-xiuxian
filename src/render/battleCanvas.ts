@@ -189,6 +189,7 @@ export class BattleCanvas {
   private height = 280;
   private dpr = 1;
   private rafId: number | null = null;
+  private paused = false;
   private lastTime = 0;
   private elapsed = 0;
   private unsubVisual: (() => void) | null = null;
@@ -264,10 +265,14 @@ export class BattleCanvas {
   }
 
   start(): void {
-    if (this.rafId !== null) return;
+    if (this.paused || this.rafId !== null) return;
     this.lastTime = performance.now();
     const loop = (now: number): void => {
-      const dt = Math.min(0.05, (now - this.lastTime) / 1000);
+      if (this.paused) {
+        this.rafId = null;
+        return;
+      }
+      const dt = Math.min(0.05, Math.max(0, (now - this.lastTime) / 1000));
       this.lastTime = now;
       if (!this.engine.isDisguised()) {
         this.update(dt);
@@ -276,6 +281,20 @@ export class BattleCanvas {
       this.rafId = window.requestAnimationFrame(loop);
     };
     this.rafId = window.requestAnimationFrame(loop);
+  }
+
+  setPaused(paused: boolean): void {
+    if (this.paused === paused) return;
+    this.paused = paused;
+    if (paused) {
+      if (this.rafId !== null) {
+        window.cancelAnimationFrame(this.rafId);
+        this.rafId = null;
+      }
+    } else {
+      this.lastTime = performance.now();
+      this.start();
+    }
   }
 
   destroy(): void {
@@ -364,6 +383,7 @@ export class BattleCanvas {
   }
 
   private handleVisualEvent(ev: VisualEvent): void {
+    if (this.paused || this.engine.isDisguised()) return;
     const p = this.getPlayerAnchor();
     const slot = Math.max(0, Math.min(3, ev.targetSlot ?? 0));
     const e = this.getEnemyAnchor(slot);

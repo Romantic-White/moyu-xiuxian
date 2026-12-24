@@ -1272,18 +1272,31 @@ export function getTotalTalentPoints(save: SaveData): number {
   return ascPts + migPts;
 }
 
+const spentPointsCache = new WeakMap<string[], { len: number; value: number }>();
+const talentBonusesCache = new WeakMap<string[], { len: number; value: AggregatedTalentBonus }>();
+
 /** 汇总已激活星点的总道果点数消耗（距离中心越远单点消耗越高） */
 export function getSpentTalentPoints(save: SaveData): number {
-  const list = save.talentNodes ?? ['origin'];
+  const list = save.talentNodes;
+  if (list) {
+    const cached = spentPointsCache.get(list);
+    if (cached && cached.len === list.length) {
+      return cached.value;
+    }
+  }
+  const nodes = list ?? ['origin'];
   let spent = 0;
   const seen = new Set<string>();
-  for (const id of list) {
+  for (const id of nodes) {
     if (id === 'origin' || seen.has(id)) continue;
     const node = TALENT_TREE.byId.get(id);
     if (node) {
       seen.add(id);
       spent += node.cost;
     }
+  }
+  if (list) {
+    spentPointsCache.set(list, { len: list.length, value: spent });
   }
   return spent;
 }
@@ -1422,7 +1435,15 @@ export interface AggregatedTalentBonus {
 }
 
 export function computeTalentBonuses(save: SaveData): AggregatedTalentBonus {
-  const allocated = new Set<string>(save.talentNodes ?? ['origin']);
+  const list = save.talentNodes;
+  if (list) {
+    const cached = talentBonusesCache.get(list);
+    if (cached && cached.len === list.length) {
+      return cached.value;
+    }
+  }
+
+  const allocated = new Set<string>(list ?? ['origin']);
   allocated.add('origin');
 
   let dmgAdd = 0;
@@ -1484,12 +1505,12 @@ export function computeTalentBonuses(save: SaveData): AggregatedTalentBonus {
     setEffectMult += fx.setEffectMult ?? 0;
   }
 
-  return {
-    dmgMult: 1 + dmgAdd,
-    hpMult: 1 + hpAdd,
-    resMult: 1 + resAdd,
-    skillMult: 1 + skillAdd,
-    petMult: 1 + petAdd,
+  const bonuses: AggregatedTalentBonus = {
+    dmgMult: dmgAdd <= 0 ? 1 : 1 + Math.pow(dmgAdd, 0.56) * 0.42,
+    hpMult: hpAdd <= 0 ? 1 : 1 + Math.pow(hpAdd, 0.56) * 0.42,
+    resMult: resAdd <= 0 ? 1 : 1 + Math.pow(resAdd, 0.52) * 0.35,
+    skillMult: skillAdd <= 0 ? 1 : 1 + Math.pow(skillAdd, 0.5) * 0.35,
+    petMult: petAdd <= 0 ? 1 : 1 + Math.pow(petAdd, 0.5) * 0.35,
     critChance,
     critMult,
     atkSpeed,
@@ -1512,10 +1533,26 @@ export function computeTalentBonuses(save: SaveData): AggregatedTalentBonus {
     pctHpDmg: Math.min(0.12, pctHpDmg),
     setEffectMult: Math.min(2.0, setEffectMult),
   };
+
+  if (list) {
+    talentBonusesCache.set(list, { len: list.length, value: bonuses });
+  }
+  return bonuses;
 }
 
-/** 飞升轮回（兵解飞升）结算：达到 50 层起即可飞升，每次突破历史飞升层数获得指数轮回倍率 (1.45^N) 与星图道果点 */
+/** 飞升轮回（兵解飞升）结算：严格按历史最高层数单调计算道果总点与飞升倍率，杜绝刷次数漏洞 */
 export const ASCENSION_MIN_FLOOR = 50;
+
+export function calcAscensionMult(save: SaveData): number {
+  const best = Math.max(0, save.ascensionBestFloor ?? 0);
+  const cnt = Math.max(0, save.ascensionCount ?? 0);
+  return Math.min(1e120, Math.pow(1.22, best / 100) * (1 + Math.min(0.4, cnt * 0.04)));
+}
+
+export function calcTotalAscensionPointsForFloor(bestFloor: number): number {
+  if (bestFloor < 50) return 0;
+  return Math.floor(Math.pow(bestFloor / 10, 1.08) * 3.2);
+}
 
 export function calcAscensionPreview(save: SaveData): {
   canAscend: boolean;
@@ -1525,18 +1562,20 @@ export function calcAscensionPreview(save: SaveData): {
   currentAscensionMult: number;
 } {
   const best = Math.max(0, save.ascensionBestFloor ?? 0);
-  const minFloorRequired = best > 0 ? best + 20 : ASCENSION_MIN_FLOOR;
+  const minFloorRequired = Math.max(ASCENSION_MIN_FLOOR, best + 20);
   const canAscend = save.maxFloor >= minFloorRequired;
-  const curCount = Math.max(0, save.ascensionCount ?? 0);
-  const totalForCur = Math.floor(Math.pow(save.maxFloor / 14, 0.88) * 6.5);
-  const totalForPrev = best > 0 ? Math.floor(Math.pow(best / 14, 0.88) * 6.5) : 0;
-  // 适配 1~10 点阶梯星图（总消耗约 2200 点），保证每次轮回稳定点亮多颗核心星点
-  const pointsGain = canAscend ? Math.max(14, totalForCur - totalForPrev + 10 + curCount * 3) : 0;
+  const nextBest = Math.max(best, save.maxFloor);
+  const targetTotalPts = calcTotalAscensionPointsForFloor(nextBest);
+  const pointsGain = canAscend ? Math.max(2, targetTotalPts - (save.ascensionPoints ?? 0)) : 0;
+  const nextAscensionMult = Math.min(
+    1e120,
+    Math.pow(1.22, nextBest / 100) * (1 + Math.min(0.4, ((save.ascensionCount ?? 0) + 1) * 0.04))
+  );
   return {
     canAscend,
     minFloorRequired,
     pointsGain,
-    currentAscensionMult: Math.pow(1.45, curCount),
-    nextAscensionMult: Math.pow(1.45, curCount + 1),
+    currentAscensionMult: calcAscensionMult(save),
+    nextAscensionMult,
   };
 }
