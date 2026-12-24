@@ -225,8 +225,19 @@ export interface ComputedStats {
   setPetMult: number; // 套装独立灵兽乘区
   setResMult: number; // 套装独立收益乘区
   setBonusScale: number; // 星图套装共鸣增幅倍率
-  setReflectPct: number; // 玄武4件反震自身最大气血%
+  setReflectPct: number; // 反震自身最大气血%（玄武4件+星图金刚反震）
   setShieldOnHitPct: number; // 玄武4件受击免伤转盾比例
+  // 星图 5 大星域深度战斗联动机制（纯正向质变）
+  swordIntentPerStack: number; // 剑意叠层每层增伤（最高 10 层，满层触发剑意爆发）
+  bossDmgBonus: number; // 对妖王/首领专属增伤
+  bossExecutePct: number; // 妖王斩杀阈值（血量低于该比例触发斩杀真伤）
+  petCdHaste: number; // 灵兽出手缩减全主动神通冷却（秒）
+  skillPetFollowupChance: number; // 释放主动神通触发灵兽追加协战概率
+  overhealShieldRatio: number; // 溢出吸血/回血转化为护盾比例
+  shieldDmgBonus: number; // 持有护盾时全伤害增幅
+  critLightningChance: number; // 会心触发连锁天雷追击概率
+  skillEchoChance: number; // 释放主动神通触发重鸣连发概率
+  bossDoubleLootChance: number; // 斩杀妖王触发天机双宝额外掉落概率
   offlineMult: number;
   extraOfflineHours: number;
 }
@@ -388,6 +399,7 @@ export interface RuntimeState {
   floorTransitionTimer?: number;
   floorTransitionMode?: 'advance' | 'repeat' | 'wave';
   bossTimer: number;
+  swordIntentStacks?: number; // 剑道星域「剑意」当前层数（0~10）
   dpsWindowDamage: number;
   dpsSample: number;
   logs: CombatLogEntry[];

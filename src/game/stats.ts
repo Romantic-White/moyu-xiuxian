@@ -705,20 +705,32 @@ function computeStatsFromSnapshot(
   const stoneGainMult = 1 + hyperbolicCap(stoneRaw, 9.0, 5.5);
   const rawDropLuck = base.dropLuck + flat.dropLuck;
   const dropLuck = hyperbolicCap(rawDropLuck, 6.0, 4.5);
-  const rawSkillFactor =
-    (1 + Math.max(0, base.skillPowerPct + flat.skillPowerPct)) * Math.max(1, talent.skillMult);
+  // 神通/灵兽基础词条走 0.22 软缩，星图基石真独立乘区（skillMoreMult / petMoreMult）原汁原味独立相乘！
+  const rawSkillBase = 1 + Math.max(0, base.skillPowerPct + flat.skillPowerPct);
+  const skillAddBoost = 1 + Math.max(0, talent.skillMult / Math.max(1, talent.skillMoreMult) - 1) * 0.25;
   const skillPowerMult = Math.max(
     1,
-    Math.pow(rawSkillFactor, 0.22) * setSkillMult * overflowSkillMult
+    Math.pow(rawSkillBase, 0.22) * skillAddBoost * talent.skillMoreMult * setSkillMult * overflowSkillMult
   );
-  const rawPetFactor =
-    (1 + Math.max(0, base.petPowerPct + flat.petPowerPct)) * Math.max(1, talent.petMult);
-  const petPowerMult = Math.max(1, Math.pow(rawPetFactor, 0.22) * setPetMult);
+  const rawPetBase = 1 + Math.max(0, base.petPowerPct + flat.petPowerPct);
+  const petAddBoost = 1 + Math.max(0, talent.petMult / Math.max(1, talent.petMoreMult) - 1) * 0.25;
+  const petPowerMult = Math.max(
+    1,
+    Math.pow(rawPetBase, 0.22) * petAddBoost * talent.petMoreMult * setPetMult
+  );
 
+  const totalReflectPct = Math.min(0.28, setReflectPct + talent.thornsReflectPct);
   const avgCritFactor = 1 + critChance * (critMult - 1);
   const comboFactor = 1 + comboChance * 0.75 + talent.extraSlashChance * 0.65;
   const penFactor = 1 + penetration * 0.55;
   const pctHpFactor = 1 + pctHpDmg * 4.5;
+  const mechDpsFactor =
+    (1 + talent.swordIntentPerStack * 6.5) *
+    (1 + talent.bossDmgBonus * 0.35 + talent.bossExecutePct * 0.45) *
+    (1 + talent.critLightningChance * critChance * 0.55) *
+    (1 + talent.skillEchoChance * 0.35) *
+    (1 + talent.skillPetFollowupChance * 0.28) *
+    (1 + talent.shieldDmgBonus * (talent.overhealShieldRatio > 0 || setShieldOnHitPct > 0 ? 0.55 : 0.2));
   const effectiveDps =
     atk *
     atkSpeed *
@@ -726,11 +738,15 @@ function computeStatsFromSnapshot(
     comboFactor *
     penFactor *
     pctHpFactor *
-    (1 + (skillPowerMult - 1) * 0.45 + cdReduce * 0.4 + skillCdRefundChance * 0.25);
+    mechDpsFactor *
+    (1 + (skillPowerMult - 1) * 0.45 + cdReduce * 0.4 + skillCdRefundChance * 0.25 + talent.petCdHaste * 0.12);
 
   const defK = 100 * scale;
   const survivability =
-    (maxHp * (1 + def / (def + defK)) * (1 + lifesteal * 1.8)) /
+    (maxHp *
+      (1 + def / (def + defK)) *
+      (1 + lifesteal * 1.8) *
+      (1 + talent.overhealShieldRatio * 0.35 + totalReflectPct * 1.5)) /
     Math.max(0.09, (1 - dmgReduce) * (1 - dodgeChance * 0.85));
 
   // 紧凑对数幂律战力评分：以攻防几何平均实力映射为克制可读评分，告别动辄上亿/几十个单位通胀
@@ -782,8 +798,18 @@ function computeStatsFromSnapshot(
       setPetMult,
       setResMult,
       setBonusScale,
-      setReflectPct,
+      setReflectPct: totalReflectPct,
       setShieldOnHitPct,
+      swordIntentPerStack: talent.swordIntentPerStack,
+      bossDmgBonus: talent.bossDmgBonus,
+      bossExecutePct: talent.bossExecutePct,
+      petCdHaste: talent.petCdHaste,
+      skillPetFollowupChance: talent.skillPetFollowupChance,
+      overhealShieldRatio: talent.overhealShieldRatio,
+      shieldDmgBonus: talent.shieldDmgBonus,
+      critLightningChance: talent.critLightningChance,
+      skillEchoChance: talent.skillEchoChance,
+      bossDoubleLootChance: talent.bossDoubleLootChance,
       offlineMult: talent.offlineMult,
       extraOfflineHours: talent.extraOfflineHours,
     },

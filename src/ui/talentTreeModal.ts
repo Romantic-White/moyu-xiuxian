@@ -239,12 +239,13 @@ export class TalentTreeModal {
     };
 
     const multRows: Array<[string, string]> = [];
-    if (b.dmgMult > 1.0001) multRows.push(['攻击独立', pct(b.dmgMult - 1)]);
+    if (b.dmgMult > 1.0001) multRows.push(['总攻乘区', `×${b.dmgMult.toFixed(2)}`]);
+    if (b.dmgMoreMult > 1.0001) multRows.push(['基石真攻', `×${b.dmgMoreMult.toFixed(2)}`]);
+    if (b.hpMult > 1.0001) multRows.push(['气血乘区', `×${b.hpMult.toFixed(2)}`]);
+    if (b.skillMult > 1.0001) multRows.push(['神通乘区', `×${b.skillMult.toFixed(2)}`]);
+    if (b.petMult > 1.0001) multRows.push(['灵兽乘区', `×${b.petMult.toFixed(2)}`]);
+    if (b.resMult > 1.0001) multRows.push(['修石增幅', pct(b.resMult - 1)]);
     if (b.finalDmgPct > 0) multRows.push(['最终伤害', pct(b.finalDmgPct)]);
-    if (b.hpMult > 1.0001) multRows.push(['气血独立', pct(b.hpMult - 1)]);
-    if (b.resMult > 1.0001) multRows.push(['修石独立', pct(b.resMult - 1)]);
-    if (b.skillMult > 1.0001) multRows.push(['神通独立', pct(b.skillMult - 1)]);
-    if (b.petMult > 1.0001) multRows.push(['灵兽独立', pct(b.petMult - 1)]);
 
     const statRows: Array<[string, string]> = [];
     if (b.critChance > 0) statRows.push(['会心率', pct(b.critChance)]);
@@ -262,7 +263,18 @@ export class TalentTreeModal {
     const mechRows: Array<[string, string]> = [];
     if (b.maxSkillsBonus > 0) mechRows.push(['主动神通槽', `+${b.maxSkillsBonus} 槽`]);
     if (b.maxPetsBonus > 0) mechRows.push(['灵兽出战位', `+${b.maxPetsBonus} 兽`]);
-    if (b.pctHpDmg > 0) mechRows.push(['斩神真伤', `${(b.pctHpDmg * 100).toFixed(1).replace(/\.0$/, '')}%目标最大血`]);
+    if (b.pctHpDmg > 0) mechRows.push(['斩神真伤', `${(b.pctHpDmg * 100).toFixed(1).replace(/\.0$/, '')}%目标血`]);
+    if (b.swordIntentPerStack > 0) mechRows.push(['剑意叠层(10层爆发)', `+${(b.swordIntentPerStack * 100).toFixed(1).replace(/\.0$/, '')}%/层`]);
+    if (b.bossDmgBonus > 0) mechRows.push(['妖王专属增伤', pct(b.bossDmgBonus)]);
+    if (b.bossExecutePct > 0) mechRows.push(['妖王斩杀血线', `<${Math.round(b.bossExecutePct * 100)}%血`]);
+    if (b.petCdHaste > 0) mechRows.push(['灵兽出手减冷', `-${b.petCdHaste.toFixed(2).replace(/\.?0+$/, '')}s`]);
+    if (b.skillPetFollowupChance > 0) mechRows.push(['神通触发灵兽协战', `${Math.round(b.skillPetFollowupChance * 100)}%`]);
+    if (b.overhealShieldRatio > 0) mechRows.push(['溢出回血化盾', `${Math.round(b.overhealShieldRatio * 100)}%`]);
+    if (b.shieldDmgBonus > 0) mechRows.push(['持盾全伤害增幅', pct(b.shieldDmgBonus)]);
+    if (b.thornsReflectPct > 0) mechRows.push(['受击金刚反震', `${(b.thornsReflectPct * 100).toFixed(1).replace(/\.0$/, '')}%气血`]);
+    if (b.critLightningChance > 0) mechRows.push(['会心引落连锁天雷', `${Math.round(b.critLightningChance * 100)}%`]);
+    if (b.skillEchoChance > 0) mechRows.push(['神通重鸣连发', `${Math.round(b.skillEchoChance * 100)}%`]);
+    if (b.bossDoubleLootChance > 0) mechRows.push(['妖王天机双宝', `${Math.round(b.bossDoubleLootChance * 100)}%`]);
     if (b.setEffectMult > 0) mechRows.push(['套装共鸣增幅', pct(b.setEffectMult)]);
     if (b.extraSlashChance > 0) mechRows.push(['普攻追击剑影', `${Math.round(b.extraSlashChance * 100)}%`]);
     if (b.skillCdRefundChance > 0) mechRows.push(['神通返还45%冷却', `${Math.round(b.skillCdRefundChance * 100)}%`]);
@@ -316,7 +328,7 @@ export class TalentTreeModal {
 
   private fitOverview(): void {
     const minSide = Math.min(this.width, this.height);
-    this.zoom = Math.max(0.14, Math.min(0.65, (minSide - 64) / 3680));
+    this.zoom = Math.max(0.24, Math.min(0.85, (minSide - 64) / 2420));
     this.panX = 0;
     this.panY = 0;
     this.requestDraw();
@@ -636,38 +648,38 @@ export class TalentTreeModal {
     for (const sw of sectorWedges) {
       const startRad = ((sw.deg - 36) * Math.PI) / 180;
       const endRad = ((sw.deg + 36) * Math.PI) / 180;
-      const grad = ctx.createRadialGradient(0, 0, 80, 0, 0, 1880);
+      const grad = ctx.createRadialGradient(0, 0, 80, 0, 0, 1240);
       grad.addColorStop(0, `rgba(${sw.rgb}, 0.03)`);
-      grad.addColorStop(0.28, `rgba(${sw.rgb}, 0.11)`);
-      grad.addColorStop(0.68, `rgba(${sw.rgb}, 0.14)`);
-      grad.addColorStop(0.94, `rgba(${sw.rgb}, 0.08)`);
+      grad.addColorStop(0.28, `rgba(${sw.rgb}, 0.12)`);
+      grad.addColorStop(0.72, `rgba(${sw.rgb}, 0.16)`);
+      grad.addColorStop(0.95, `rgba(${sw.rgb}, 0.08)`);
       grad.addColorStop(1, `rgba(${sw.rgb}, 0)`);
       ctx.fillStyle = grad;
       ctx.beginPath();
       ctx.moveTo(0, 0);
-      ctx.arc(0, 0, 1880, startRad, endRad);
+      ctx.arc(0, 0, 1240, startRad, endRad);
       ctx.closePath();
       ctx.fill();
 
       // 扇区分界细线
-      ctx.strokeStyle = 'rgba(180, 206, 232, 0.14)';
+      ctx.strokeStyle = 'rgba(180, 206, 232, 0.16)';
       ctx.lineWidth = 1.4;
       ctx.beginPath();
       ctx.moveTo(Math.cos(startRad) * 95, Math.sin(startRad) * 95);
-      ctx.lineTo(Math.cos(startRad) * 1820, Math.sin(startRad) * 1820);
+      ctx.lineTo(Math.cos(startRad) * 1190, Math.sin(startRad) * 1190);
       ctx.stroke();
     }
 
-    // 1. 12 层同心星盘装饰圆环与 POE 阶梯环域标注（离原点越远消耗越高）
-    const rings = [125, 248, 355, 485, 605, 775, 925, 1045, 1262, 1368, 1595, 1720];
-    ctx.lineWidth = 1.1;
+    // 1. 精简 4 环星盘装饰圆环与高权重阶梯标注
+    const rings = [125, 248, 365, 520, 635, 795, 885, 1075];
+    ctx.lineWidth = 1.15;
     for (let i = 0; i < rings.length; i += 1) {
       ctx.strokeStyle =
-        i === 2 || i === 4 || i === 6 || i === 8 || i === 10
-          ? 'rgba(182, 132, 232, 0.20)'
-          : i === 7 || i === 11
-            ? 'rgba(242, 193, 90, 0.18)'
-            : 'rgba(120, 165, 195, 0.10)';
+        i === 2 || i === 4 || i === 6
+          ? 'rgba(182, 132, 232, 0.24)'
+          : i === 7
+            ? 'rgba(242, 193, 90, 0.24)'
+            : 'rgba(120, 165, 195, 0.12)';
       ctx.beginPath();
       ctx.arc(0, 0, rings[i], 0, Math.PI * 2);
       ctx.stroke();
@@ -675,15 +687,13 @@ export class TalentTreeModal {
 
     // 环域费用刻度水印（沿左上角对角线轻轻标出）
     const zoneLabels = [
-      { r: 225, txt: '内环 · 1-2点' },
-      { r: 440, txt: '中环 · 1-3点' },
-      { r: 695, txt: '外环 · 2-5点' },
-      { r: 965, txt: '天冠环 · 2-6点' },
-      { r: 1265, txt: '星宿域 · 3-8点' },
-      { r: 1560, txt: '太初穹顶 · 4-10点' },
+      { r: 220, txt: '内环 · 1~4点' },
+      { r: 445, txt: '中环 · 2~10点' },
+      { r: 715, txt: '外环 · 4~18点' },
+      { r: 980, txt: '天冠太初 · 6~40点' },
     ];
-    ctx.font = '600 18px "JetBrains Mono", "PingFang SC", sans-serif';
-    ctx.fillStyle = 'rgba(170, 196, 224, 0.44)';
+    ctx.font = '600 17px "JetBrains Mono", "PingFang SC", sans-serif';
+    ctx.fillStyle = 'rgba(170, 196, 224, 0.48)';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     const labelAng = (-126 * Math.PI) / 180;
@@ -700,16 +710,16 @@ export class TalentTreeModal {
     ];
     for (const sa of sectorAngles) {
       const rad = (sa.deg * Math.PI) / 180;
-      ctx.strokeStyle = 'rgba(120, 165, 195, 0.08)';
+      ctx.strokeStyle = 'rgba(120, 165, 195, 0.09)';
       ctx.beginPath();
       ctx.moveTo(0, 0);
-      ctx.lineTo(Math.cos(rad) * 1745, Math.sin(rad) * 1745);
+      ctx.lineTo(Math.cos(rad) * 1120, Math.sin(rad) * 1120);
       ctx.stroke();
 
-      // 星域外环水印标题（总览下亦清晰可辨）
-      const lx = Math.cos(rad) * 1830;
-      const ly = Math.sin(rad) * 1830;
-      ctx.font = '700 44px "Noto Serif SC", "PingFang SC", sans-serif';
+      // 星域外环水印标题（总览下清晰醒目）
+      const lx = Math.cos(rad) * 1185;
+      const ly = Math.sin(rad) * 1185;
+      ctx.font = '700 36px "Noto Serif SC", "PingFang SC", sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.lineJoin = 'round';
@@ -720,7 +730,7 @@ export class TalentTreeModal {
       ctx.fillText(SECTOR_META[sa.id].name, lx, ly);
     }
 
-    // 计算当前世界视口包围盒（601 节点视口裁剪，保证 60fps 丝滑缩放拖拽）
+    // 计算当前世界视口包围盒（视口裁剪，保证 60fps 丝滑缩放拖拽）
     const padWorld = 60 / this.zoom;
     const minWX = (-w / 2 - this.panX) / this.zoom - padWorld;
     const maxWX = (w / 2 - this.panX) / this.zoom + padWorld;

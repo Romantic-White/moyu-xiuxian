@@ -14,8 +14,8 @@ import {
   getSpentTalentPoints,
   getTotalTalentPoints,
   PET_SLOT_KEYSTONE_IDS,
+  pruneDisconnectedTalents,
   SKILL_SLOT_KEYSTONE_IDS,
-  TALENT_TREE,
 } from './talents';
 import type { ActiveSkillId, AutoSalvageConfig, PetId, RarityId, SaveData } from './types';
 
@@ -244,14 +244,9 @@ function sanitizeSave(raw: unknown): SaveData {
     }
   }
 
-  // 清洗已点星图节点（永远保留 origin）
+  // 清洗已点星图节点（永远保留 origin，并自动修剪星图精简后不再与原点连通的孤立旧点，不倒扣总道果）
   const rawTalents = Array.isArray(obj.talentNodes) ? (obj.talentNodes as string[]) : ['origin'];
-  let talentSet = new Set<string>(['origin']);
-  for (const tid of rawTalents) {
-    if (typeof tid === 'string' && TALENT_TREE.byId.has(tid)) {
-      talentSet.add(tid);
-    }
-  }
+  let talentSet = new Set<string>(pruneDisconnectedTalents(rawTalents));
 
   const makeBudgetProbe = (nodes: string[], migBonus: number): SaveData => ({
     ...fresh,

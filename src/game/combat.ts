@@ -547,8 +547,28 @@ function handleSingleEnemyKill(
       cb.onItemDrop(item, res.salvaged, res.stones);
     }
 
-    if (enemy.isBoss) {
+      if (enemy.isBoss) {
       save.totalBossKills += 1;
+      // 天机星域【天机双宝】：斩杀妖王概率额外爆装 + 双倍灵草
+      if (stats.bossDoubleLootChance > 0 && Math.random() < stats.bossDoubleLootChance) {
+        const extraItem = generateEquipment(save, save.floor, stats.dropLuck + 0.35, {
+          minRarity: enemy.monsterRarity === 'ancient' ? 2 : 1,
+          isBossOrForge: true,
+        });
+        const extraRes = addItemToBagOrSalvage(save, extraItem);
+        if (herbGain > 0) save.herbs += herbGain;
+        cb.onVisual({
+          type: 'loot_drop',
+          targetSlot: enemy.slotIndex,
+          rarity: extraItem.rarity,
+          label: `天机双宝·${extraItem.name}`,
+        });
+        cb.onItemDrop(extraItem, extraRes.salvaged, extraRes.stones);
+        cb.onLog(
+          `触发【天机双宝】！额外获得 ${RARITIES[extraItem.rarity].name}【${extraItem.name}】${herbGain > 0 ? ` +${formatNum(herbGain)}灵草` : ''}`,
+          'loot'
+        );
+      }
       cb.onLog(`斩杀【${enemy.name}】 +${formatNum(qiGain)}修为 +${formatNum(stoneGain)}灵石 +${formatNum(herbGain)}灵草`, 'boss');
     } else if (enemy.isMutant) {
       cb.onLog(`诛灭异变妖兽【${enemy.name}】 图鉴进度+3`, 'loot');
@@ -942,6 +962,75 @@ function handleWaveCleared(
   runtime.bossTimer = BOSS_TIME_LIMIT;
 }
 
+function executeActivePetsAttack(
+  save: SaveData,
+  runtime: RuntimeState,
+  stats: ComputedStats,
+  cb: TickCallbacks,
+  dmgScale = 1,
+  tagPrefix?: string
+): boolean {
+  const activePetList =
+    save.activePets && save.activePets.length > 0
+      ? save.activePets.filter((id) => (save.pets[id] ?? 0) > 0)
+      : save.activePet && (save.pets[save.activePet] ?? 0) > 0
+        ? [save.activePet]
+        : [];
+  if (activePetList.length === 0) return false;
+  if (getAliveEnemies(runtime.enemies).length === 0) return false;
+
+  const playerArmorK = getArmorKMult(getActiveCombatFloor(save, runtime));
+  for (const pid of activePetList) {
+    const aliveNow = getAliveEnemies(runtime.enemies);
+    if (aliveNow.length === 0) break;
+    const petMeta = PETS[pid];
+    const petLv = save.pets[pid];
+    const chosen = aliveNow.slice(0, petMeta.aoeTargets);
+    if (pid === 'turtle') {
+      const heal = Math.round(stats.maxHp * 0.05 * dmgScale);
+      const overflow = Math.max(0, runtime.playerHp + heal - stats.maxHp);
+      runtime.playerHp = Math.min(stats.maxHp, runtime.playerHp + heal);
+      if (overflow > 0 && stats.overhealShieldRatio > 0) {
+        runtime.playerShield = Math.min(
+          Math.round(stats.maxHp * 1.5),
+          runtime.playerShield + Math.round(overflow * stats.overhealShieldRatio)
+        );
+      }
+    }
+    chosen.forEach((t, idx) => {
+      const vuln = t.debuffVulnTimer > 0 ? 0.3 : 0;
+      const petRaw = stats.atk * petMeta.attackMult(softActionScale(petLv)) * stats.petPowerMult * dmgScale;
+      const petHit = calculateDamage(
+        petRaw,
+        t.def,
+        save.playerLevel,
+        stats.critChance * 0.85,
+        stats.critMult,
+        vuln,
+        stats.penetration,
+        playerArmorK
+      );
+      const label =
+        idx === 0
+          ? `${tagPrefix ? `${tagPrefix}·` : ''}${petMeta.skillLabel} ${formatNum(petHit.damage)}`
+          : formatNum(petHit.damage);
+      hitEnemy(t, save, runtime, stats, petHit.damage, petHit.isCrit, 'pet_attack', label, petMeta.color, cb, {
+        allowProcs: dmgScale >= 1,
+      });
+    });
+  }
+
+  // 御兽星域【兽灵减冷】：常规灵兽出手缩减全部正在冷却的主动神通时间
+  if (dmgScale >= 1 && stats.petCdHaste > 0) {
+    for (const key of Object.keys(runtime.skillCooldowns) as SkillId[]) {
+      if (runtime.skillCooldowns[key] > 0) {
+        runtime.skillCooldowns[key] = Math.max(0, Number((runtime.skillCooldowns[key] - stats.petCdHaste).toFixed(2)));
+      }
+    }
+  }
+  return true;
+}
+
 function hitEnemy(
   target: EnemyState,
   save: SaveData,
@@ -952,11 +1041,42 @@ function hitEnemy(
   visualType: VisualEvent['type'],
   label: string | undefined,
   color: string | undefined,
-  cb: TickCallbacks
+  cb: TickCallbacks,
+  options?: { allowProcs?: boolean; isSwordHit?: boolean }
 ): void {
   if (target.hp <= 0) return;
-  // 斩神百分比真伤（套装 4 件与星图基石联动，对抗无限高层血牛永不过时）
   let finalDamage = damage;
+  let displayLabel = label;
+  let displayColor = color;
+
+  // 炼体星域【金身镇威】：持有护盾时全伤害增幅
+  if (stats.shieldDmgBonus > 0 && runtime.playerShield > 0) {
+    finalDamage = Math.round(finalDamage * (1 + stats.shieldDmgBonus));
+  }
+  // 剑道星域【首领特攻】：对妖王/历练首领专属增伤
+  if (target.isBoss && stats.bossDmgBonus > 0) {
+    finalDamage = Math.round(finalDamage * (1 + stats.bossDmgBonus));
+  }
+  // 剑道星域【剑意叠层】：每层增伤，普攻/连击/剑影叠满 10 层触发「剑意爆发」
+  if (stats.swordIntentPerStack > 0) {
+    let stacks = runtime.swordIntentStacks ?? 0;
+    if (stacks > 0) {
+      finalDamage = Math.round(finalDamage * (1 + stacks * stats.swordIntentPerStack));
+    }
+    if (options?.isSwordHit) {
+      stacks += 1;
+      if (stacks >= 10) {
+        runtime.swordIntentStacks = 0;
+        finalDamage = Math.round(finalDamage * 1.9);
+        displayLabel = `剑意爆发 ${formatNum(finalDamage)}`;
+        displayColor = '#58f7d2';
+      } else {
+        runtime.swordIntentStacks = stacks;
+      }
+    }
+  }
+
+  // 斩神百分比真伤（套装 4 件与星图基石联动，对抗无限高层血牛永不过时）
   if (stats.pctHpDmg > 0) {
     const bossFactor = target.isBoss ? 0.28 : 0.75;
     const pctCap = Math.round(stats.atk * (target.isBoss ? 2.5 : 3.5));
@@ -965,12 +1085,43 @@ function hitEnemy(
       finalDamage += pctBonus;
     }
   }
+
   target.hp = Math.max(0, target.hp - finalDamage);
   runtime.dpsWindowDamage += finalDamage;
 
+  // 剑道星域【妖王斩杀】：妖王血量跌破斩杀线时触发额外斩杀真伤
+  if (
+    target.isBoss &&
+    target.hp > 0 &&
+    stats.bossExecutePct > 0 &&
+    target.hp / Math.max(1, target.maxHp) <= stats.bossExecutePct
+  ) {
+    const execDmg = Math.min(Math.round(stats.atk * 8), target.hp);
+    if (execDmg > 0) {
+      target.hp = Math.max(0, target.hp - execDmg);
+      runtime.dpsWindowDamage += execDmg;
+      cb.onVisual({
+        type: 'damage_pop',
+        targetSlot: target.slotIndex,
+        value: execDmg,
+        isCrit: true,
+        label: `斩杀 ${formatNum(execDmg)}`,
+        color: '#ffe278',
+      });
+    }
+  }
+
   if (stats.lifesteal > 0) {
     const heal = Math.max(1, Math.round(finalDamage * stats.lifesteal));
+    const overflow = Math.max(0, runtime.playerHp + heal - stats.maxHp);
     runtime.playerHp = Math.min(stats.maxHp, runtime.playerHp + heal);
+    // 炼体星域【血盾同源】：溢出吸血自动转化为常驻护盾
+    if (overflow > 0 && stats.overhealShieldRatio > 0) {
+      runtime.playerShield = Math.min(
+        Math.round(stats.maxHp * 1.5),
+        runtime.playerShield + Math.round(overflow * stats.overhealShieldRatio)
+      );
+    }
   }
 
   cb.onVisual({
@@ -978,16 +1129,108 @@ function hitEnemy(
     targetSlot: target.slotIndex,
     value: finalDamage,
     isCrit,
-    label,
-    color,
+    label: displayLabel,
+    color: displayColor,
   });
 
   if (target.hp <= 0) {
     handleSingleEnemyKill(target, save, runtime, stats, cb);
   }
+
+  // 雷法星域【会心引雷】：会心概率引落连锁天雷轰击最多 2 名存活敌人（非递归防死循环）
+  if (
+    isCrit &&
+    options?.allowProcs !== false &&
+    stats.critLightningChance > 0 &&
+    Math.random() < stats.critLightningChance
+  ) {
+    const arcTargets = getAliveEnemies(runtime.enemies).slice(0, 2);
+    if (arcTargets.length > 0) {
+      const playerArmorK = getArmorKMult(getActiveCombatFloor(save, runtime));
+      cb.onVisual({ type: 'skill_thunder', targetSlots: arcTargets.map((e) => e.slotIndex) });
+      arcTargets.forEach((e, idx) => {
+        const arcHit = calculateDamage(
+          stats.atk * (0.95 + (stats.skillPowerMult - 1) * 0.6),
+          e.def,
+          save.playerLevel,
+          stats.critChance * 0.5,
+          stats.critMult,
+          e.debuffVulnTimer > 0 ? 0.3 : 0,
+          Math.min(0.92, stats.penetration + 0.2),
+          playerArmorK
+        );
+        hitEnemy(
+          e,
+          save,
+          runtime,
+          stats,
+          arcHit.damage,
+          arcHit.isCrit,
+          'damage_pop',
+          idx === 0 ? `引雷 ${formatNum(arcHit.damage)}` : formatNum(arcHit.damage),
+          '#c598ff',
+          cb,
+          { allowProcs: false }
+        );
+      });
+    }
+  }
 }
 
 export function tryCastSkill(
+  skillId: ActiveSkillId,
+  save: SaveData,
+  runtime: RuntimeState,
+  stats: ComputedStats,
+  cb: TickCallbacks
+): boolean {
+  const casted = executeSkillCastCore(skillId, save, runtime, stats, cb);
+  if (!casted) return false;
+
+  // 雷法星域【神通重鸣】：释放任意神通概率追加一道 65% 威力神通残影轰击全场最多 3 敌
+  if (stats.skillEchoChance > 0 && Math.random() < stats.skillEchoChance) {
+    const echoTargets = getAliveEnemies(runtime.enemies).slice(0, 3);
+    if (echoTargets.length > 0) {
+      const playerArmorK = getArmorKMult(getActiveCombatFloor(save, runtime));
+      const echoScale = (1.35 + softActionScale(save.skills[skillId] ?? 1) * 0.14) * stats.skillPowerMult * 0.65;
+      cb.onVisual({ type: 'skill_star', targetSlots: echoTargets.map((e) => e.slotIndex) });
+      echoTargets.forEach((enemy, idx) => {
+        const hit = calculateDamage(
+          stats.atk * echoScale,
+          enemy.def,
+          save.playerLevel,
+          stats.critChance,
+          stats.critMult,
+          enemy.debuffVulnTimer > 0 ? 0.3 : 0,
+          Math.min(0.92, stats.penetration + 0.15),
+          playerArmorK
+        );
+        hitEnemy(
+          enemy,
+          save,
+          runtime,
+          stats,
+          hit.damage,
+          hit.isCrit,
+          'damage_pop',
+          idx === 0 ? `重鸣 ${formatNum(hit.damage)}` : formatNum(hit.damage),
+          '#d9a6ff',
+          cb,
+          { allowProcs: false }
+        );
+      });
+    }
+  }
+
+  // 御兽星域【人兽合击】：释放主动神通概率触发出战灵兽协同追加扑击
+  if (stats.skillPetFollowupChance > 0 && Math.random() < stats.skillPetFollowupChance) {
+    executeActivePetsAttack(save, runtime, stats, cb, 0.72, '协战');
+  }
+
+  return true;
+}
+
+function executeSkillCastCore(
   skillId: ActiveSkillId,
   save: SaveData,
   runtime: RuntimeState,
@@ -1587,7 +1830,9 @@ export function stepCombat(
       stats.penetration,
       playerArmorK
     );
-    hitEnemy(primary, save, runtime, stats, hit.damage, hit.isCrit, 'player_slash', undefined, undefined, cb);
+    hitEnemy(primary, save, runtime, stats, hit.damage, hit.isCrit, 'player_slash', undefined, undefined, cb, {
+      isSwordHit: true,
+    });
 
     const comboTarget = getPrimaryEnemy(runtime.enemies);
     if (comboTarget && Math.random() < stats.comboChance) {
@@ -1612,7 +1857,8 @@ export function stepCombat(
         'player_combo',
         `连击 ${formatNum(comboHit.damage)}`,
         undefined,
-        cb
+        cb,
+        { isSwordHit: true }
       );
     }
 
@@ -1640,66 +1886,25 @@ export function stepCombat(
         'player_combo',
         `剑影 ${formatNum(extraHit.damage)}`,
         '#68f0cf',
-        cb
+        cb,
+        { isSwordHit: true }
       );
     }
   }
 
-  // 出战灵兽协战（支持金丹双灵兽 / 星图基石三灵兽同时出战）
+  // 出战灵兽协战（支持多灵兽同时出战 + 御兽星域兽灵减冷）
   const activePetList =
     save.activePets && save.activePets.length > 0
       ? save.activePets.filter((id) => (save.pets[id] ?? 0) > 0)
       : save.activePet && (save.pets[save.activePet] ?? 0) > 0
         ? [save.activePet]
         : [];
-  if (activePetList.length > 0) {
-    const petTargets = getAliveEnemies(runtime.enemies);
-    if (petTargets.length > 0) {
-      const leadMeta = PETS[activePetList[0]];
-      runtime.petAtkTimer -= dt;
-      if (runtime.petAtkTimer <= 0) {
-        runtime.petAtkTimer = Math.max(
-          1.1,
-          leadMeta.attackInterval * (1 - stats.petSpeedBoost)
-        );
-        for (const pid of activePetList) {
-          const aliveNow = getAliveEnemies(runtime.enemies);
-          if (aliveNow.length === 0) break;
-          const petMeta = PETS[pid];
-          const petLv = save.pets[pid];
-          const chosen = aliveNow.slice(0, petMeta.aoeTargets);
-          if (pid === 'turtle') {
-            const heal = Math.round(stats.maxHp * 0.05);
-            runtime.playerHp = Math.min(stats.maxHp, runtime.playerHp + heal);
-          }
-          chosen.forEach((t, idx) => {
-            const vuln = t.debuffVulnTimer > 0 ? 0.3 : 0;
-            const petRaw = stats.atk * petMeta.attackMult(softActionScale(petLv)) * stats.petPowerMult;
-            const petHit = calculateDamage(
-              petRaw,
-              t.def,
-              save.playerLevel,
-              stats.critChance * 0.85,
-              stats.critMult,
-              vuln,
-              stats.penetration,
-              playerArmorK
-            );
-            hitEnemy(
-              t,
-              save,
-              runtime,
-              stats,
-              petHit.damage,
-              petHit.isCrit,
-              'pet_attack',
-              idx === 0 ? `${petMeta.skillLabel} ${formatNum(petHit.damage)}` : formatNum(petHit.damage),
-              petMeta.color,
-              cb
-            );
-          });
-        }
-      }
+  if (activePetList.length > 0 && getAliveEnemies(runtime.enemies).length > 0) {
+    const leadMeta = PETS[activePetList[0]];
+    runtime.petAtkTimer -= dt;
+    if (runtime.petAtkTimer <= 0) {
+      runtime.petAtkTimer = Math.max(1.1, leadMeta.attackInterval * (1 - stats.petSpeedBoost));
+      executeActivePetsAttack(save, runtime, stats, cb, 1);
     }
   }
 
