@@ -872,7 +872,8 @@ export class AppView {
       this.sideRenderDeferred = true;
     } else {
       const now = performance.now();
-      const backgroundThrottled = !immediate && now - this.lastSideAutoRenderAt < 320;
+      const throttleMs = window.innerWidth <= 960 ? 650 : 320;
+      const backgroundThrottled = !immediate && now - this.lastSideAutoRenderAt < throttleMs;
       if (!backgroundThrottled) {
         const sig = this.computePanelSignature();
         if (immediate || sig !== this.lastPanelSig) {
@@ -1933,12 +1934,18 @@ export class AppView {
 
             <div class="setting-divider"></div>
 
-            <div class="setting-label" style="margin-bottom:6px">存档</div>
+            <div class="save-head-row">
+              <span class="setting-label">压缩存档码</span>
+              <span class="save-len-tag mono">${code.length} 字符</span>
+            </div>
             <textarea class="save-textarea mono" id="save-code-box" rows="4">${code}</textarea>
+            <input type="file" id="save-file-input" accept=".txt,text/plain" style="display:none" />
             ${this.saveToast ? `<div class="save-toast">${this.saveToast}</div>` : ''}
             <div class="modal-actions">
               <button class="act-btn primary" type="button" data-modal-act="copy-save">复制</button>
               <button class="act-btn" type="button" data-modal-act="import-save">导入</button>
+              <button class="act-btn" type="button" data-modal-act="export-file">导出文件</button>
+              <button class="act-btn" type="button" data-modal-act="import-file">读文件</button>
               <button class="act-btn danger-btn" type="button" data-modal-act="reset-save">重开</button>
               <button class="act-btn" type="button" data-modal-act="close-save">关闭</button>
             </div>
@@ -1953,12 +1960,64 @@ export class AppView {
         });
       });
       const box = this.modalHostEl.querySelector<HTMLTextAreaElement>('#save-code-box');
+      const fileInput = this.modalHostEl.querySelector<HTMLInputElement>('#save-file-input');
       this.modalHostEl.querySelector('[data-modal-act="copy-save"]')?.addEventListener('click', () => {
-        if (box) {
-          navigator.clipboard?.writeText(box.value).catch(() => {});
-          this.saveToast = '已复制';
+        if (!box) return;
+        const text = box.value;
+        const fallbackCopy = (): boolean => {
+          try {
+            box.focus();
+            box.select();
+            box.setSelectionRange(0, text.length);
+            return document.execCommand('copy');
+          } catch {
+            return false;
+          }
+        };
+        if (navigator.clipboard?.writeText) {
+          navigator.clipboard
+            .writeText(text)
+            .then(() => {
+              this.saveToast = `已复制（${text.length} 字符）`;
+              this.renderModals();
+            })
+            .catch(() => {
+              this.saveToast = fallbackCopy() ? `已复制（${text.length} 字符）` : '请长按文本框全选复制，或点「导出文件」';
+              this.renderModals();
+            });
+        } else {
+          this.saveToast = fallbackCopy() ? `已复制（${text.length} 字符）` : '请长按文本框全选复制，或点「导出文件」';
           this.renderModals();
         }
+      });
+      this.modalHostEl.querySelector('[data-modal-act="export-file"]')?.addEventListener('click', () => {
+        if (!box) return;
+        const blob = new Blob([box.value], { type: 'text/plain;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `moyu-xiuxian-F${this.engine.save.floor}-Lv${this.engine.save.playerLevel}.txt`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+        this.saveToast = '已导出 .txt 存档文件';
+        this.renderModals();
+      });
+      this.modalHostEl.querySelector('[data-modal-act="import-file"]')?.addEventListener('click', () => {
+        fileInput?.click();
+      });
+      fileInput?.addEventListener('change', () => {
+        const f = fileInput.files?.[0];
+        if (!f) return;
+        const reader = new FileReader();
+        reader.onload = () => {
+          const content = typeof reader.result === 'string' ? reader.result : '';
+          const ok = this.engine.importSave(content);
+          this.saveToast = ok ? '文件存档导入成功' : '存档文件格式无效';
+          this.renderModals();
+        };
+        reader.readAsText(f, 'utf-8');
       });
       this.modalHostEl.querySelector('[data-modal-act="import-save"]')?.addEventListener('click', () => {
         if (!box) return;

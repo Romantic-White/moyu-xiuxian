@@ -119,7 +119,12 @@ export class TalentTreeModal {
     this.statsToggleBtnEl = host.querySelector<HTMLButtonElement>('[data-t-stats-toggle]');
     this.searchInputEl = host.querySelector<HTMLInputElement>('[data-t-search]');
     this.searchCountEl = host.querySelector<HTMLElement>('[data-t-match-count]');
-    this.statsCollapsed = false;
+    // 手机小屏默认收起左侧属性总览，避免遮挡星图主体（点「展开」随时可看）
+    this.statsCollapsed = window.innerWidth <= 960;
+    this.statsPanelEl?.classList.toggle('collapsed', this.statsCollapsed);
+    if (this.statsToggleBtnEl) {
+      this.statsToggleBtnEl.textContent = this.statsCollapsed ? '展开' : '收起';
+    }
     this.lastMetaSig = '';
 
     const stage = host.querySelector<HTMLElement>('[data-t-stage]');
@@ -359,7 +364,8 @@ export class TalentTreeModal {
     const rect = stage.getBoundingClientRect();
     this.width = Math.max(320, Math.floor(rect.width));
     this.height = Math.max(240, Math.floor(rect.height));
-    this.dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const isMobile = window.innerWidth <= 960;
+    this.dpr = Math.min(window.devicePixelRatio || 1, isMobile ? 1.5 : 2);
     this.canvas.width = Math.floor(this.width * this.dpr);
     this.canvas.height = Math.floor(this.height * this.dpr);
     this.canvas.style.width = `${this.width}px`;
@@ -532,6 +538,91 @@ export class TalentTreeModal {
       },
       { passive: false }
     );
+
+    // 移动端触控单指拖动 + 双指捏合缩放 + 轻触点亮
+    let pinchDist = 0;
+    let touchMoved = false;
+    let touchStartX = 0;
+    let touchStartY = 0;
+    canvas.addEventListener(
+      'touchstart',
+      (ev) => {
+        if (ev.touches.length === 1) {
+          const t = ev.touches[0];
+          this.dragging = true;
+          touchMoved = false;
+          touchStartX = t.clientX;
+          touchStartY = t.clientY;
+          this.dragStartX = t.clientX;
+          this.dragStartY = t.clientY;
+          this.panStartX = this.panX;
+          this.panStartY = this.panY;
+          pinchDist = 0;
+        } else if (ev.touches.length === 2) {
+          this.dragging = false;
+          touchMoved = true;
+          const [t0, t1] = [ev.touches[0], ev.touches[1]];
+          pinchDist = Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY);
+        }
+      },
+      { passive: true }
+    );
+    canvas.addEventListener(
+      'touchmove',
+      (ev) => {
+        ev.preventDefault();
+        if (ev.touches.length === 1 && this.dragging) {
+          const t = ev.touches[0];
+          const dx = t.clientX - this.dragStartX;
+          const dy = t.clientY - this.dragStartY;
+          if (Math.hypot(t.clientX - touchStartX, t.clientY - touchStartY) > 6) touchMoved = true;
+          this.panX = this.panStartX + dx;
+          this.panY = this.panStartY + dy;
+          this.hideTooltip();
+          this.requestDraw();
+        } else if (ev.touches.length === 2 && pinchDist > 0) {
+          const [t0, t1] = [ev.touches[0], ev.touches[1]];
+          const nextDist = Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY);
+          const rect = canvas.getBoundingClientRect();
+          const cx = (t0.clientX + t1.clientX) * 0.5 - rect.left;
+          const cy = (t0.clientY + t1.clientY) * 0.5 - rect.top;
+          const before = this.screenToWorld(cx, cy);
+          const scaleFactor = nextDist / pinchDist;
+          pinchDist = nextDist;
+          this.zoom = Math.max(0.12, Math.min(1.85, this.zoom * scaleFactor));
+          this.panX = cx - this.width / 2 - before.x * this.zoom;
+          this.panY = cy - this.height / 2 - before.y * this.zoom;
+          this.requestDraw();
+        }
+      },
+      { passive: false }
+    );
+    canvas.addEventListener('touchend', (ev) => {
+      if (!touchMoved && ev.changedTouches.length === 1 && this.engine) {
+        const t = ev.changedTouches[0];
+        const rect = canvas.getBoundingClientRect();
+        const sx = t.clientX - rect.left;
+        const sy = t.clientY - rect.top;
+        const w = this.screenToWorld(sx, sy);
+        const hit = this.hitTestNode(w.x, w.y);
+        if (hit) {
+          if (this.hoveredId === hit.id && this.engine.allocateTalentNode(hit.id)) {
+            this.invalidateNodeCache();
+            this.syncHeaderMeta();
+          }
+          this.hoveredId = hit.id;
+          this.updateHoverPreview(hit, sx, sy);
+          this.requestDraw();
+        } else {
+          this.hoveredId = null;
+          this.hideTooltip();
+        }
+      }
+      if (ev.touches.length === 0) {
+        this.dragging = false;
+        pinchDist = 0;
+      }
+    });
   }
 
   private handleWindowMouseUp = (): void => {
@@ -861,12 +952,16 @@ export class TalentTreeModal {
               : '#eb7365'
             : '#b684e8';
         if (isAlloc || isHover || isPrev) {
-          const halo = ctx.createRadialGradient(0, 0, 6, 0, 0, 34);
-          halo.addColorStop(0, isAlloc ? 'rgba(255, 210, 107, 0.45)' : 'rgba(182, 132, 232, 0.35)');
-          halo.addColorStop(1, 'rgba(0,0,0,0)');
-          ctx.fillStyle = halo;
+          if (this.zoom >= 0.34) {
+            const halo = ctx.createRadialGradient(0, 0, 6, 0, 0, 34);
+            halo.addColorStop(0, isAlloc ? 'rgba(255, 210, 107, 0.45)' : 'rgba(182, 132, 232, 0.35)');
+            halo.addColorStop(1, 'rgba(0,0,0,0)');
+            ctx.fillStyle = halo;
+          } else {
+            ctx.fillStyle = isAlloc ? 'rgba(255, 210, 107, 0.22)' : 'rgba(182, 132, 232, 0.18)';
+          }
           ctx.beginPath();
-          ctx.arc(0, 0, 34, 0, Math.PI * 2);
+          ctx.arc(0, 0, 32, 0, Math.PI * 2);
           ctx.fill();
         }
         this.drawHexagon(ctx, 21, isAlloc ? '#2c1f3d' : '#131626', stroke, 2.4);

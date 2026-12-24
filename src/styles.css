@@ -381,6 +381,9 @@ button:disabled {
 
 #battle-canvas {
   display: block;
+  width: 100%;
+  height: 100%;
+  max-width: 100%;
 }
 
 /* ===== 底部战斗 HUD ===== */
@@ -3530,47 +3533,91 @@ button:disabled {
   font-size: 11px;
 }
 
-/* ===== 响应式（兼容手机触屏） ===== */
+.save-head-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 6px;
+}
+
+.save-len-tag {
+  font-size: 11px;
+  color: var(--accent-jade);
+  opacity: 0.9;
+}
+
+/* ===== 响应式（兼容手机触屏与移动端 GPU 减负） ===== */
 @media (max-width: 960px) {
+  html,
+  body {
+    overflow-x: hidden;
+  }
+  .topbar,
+  .modal-backdrop,
+  .salvage-popover {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
+  .topbar {
+    background: rgba(12, 19, 23, 0.98);
+    padding: 8px 10px;
+  }
+  .top-controls {
+    flex-wrap: wrap;
+    max-width: 100%;
+  }
   .game-shell {
     height: auto;
     min-height: 100vh;
+    max-width: 100%;
+    padding: 8px 10px 16px;
     overflow: visible;
+    overflow-x: hidden;
   }
   .workspace {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
     overflow: visible;
   }
   .stage-column,
-  .side-column {
+  .side-column,
+  .stage-card,
+  .side-panel {
     height: auto;
+    min-width: 0;
+    max-width: 100%;
     overflow: visible;
+  }
+  .stage-card {
+    overflow: hidden;
   }
   .side-body,
   .bag-list {
     overflow: visible;
   }
   .equip-grid {
-    grid-template-columns: repeat(2, 1fr);
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .refine-list,
   .stats-grid {
-    grid-template-columns: repeat(2, 1fr);
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .canvas-wrap {
     flex: none;
-    height: 220px;
+    width: 100%;
+    height: 210px;
+    overflow: hidden;
   }
   .stage-hud {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
   .hud-divider {
     height: 1px;
   }
   .skill-strip {
-    grid-template-columns: repeat(2, 1fr);
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .boss-kpis {
-    grid-template-columns: repeat(2, 1fr);
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }

@@ -11,6 +11,7 @@ import {
 } from './data';
 import { createStarterWeapon } from './loot';
 import { SAFE_RESOURCE_CAP, SAFE_STAT_CAP, safeInt, safeNum } from './mathSafe';
+import { decodeCompactSaveV6, encodeCompactSaveV6 } from './saveCodec';
 import {
   computeTalentBonuses,
   findShortestPathToNode,
@@ -577,18 +578,16 @@ export function clearSave(): void {
 }
 
 export function exportSaveCode(save: SaveData): string {
-  const json = JSON.stringify(save);
-  const bytes = new TextEncoder().encode(json);
-  let binary = '';
-  for (let i = 0; i < bytes.length; i += 1) {
-    binary += String.fromCharCode(bytes[i]);
-  }
-  return `MOYU5:${btoa(binary)}`;
+  return encodeCompactSaveV6(save);
 }
 
 export function importSaveCode(code: string): SaveData | null {
   try {
-    const trimmed = code.trim();
+    const trimmed = code.trim().replace(/\s+/g, '');
+    if (trimmed.startsWith('MOYU6:')) {
+      const decoded = decodeCompactSaveV6(trimmed.slice(6));
+      return decoded ? sanitizeSave(decoded) : null;
+    }
     const payload =
       trimmed.startsWith('MOYU5:') ||
       trimmed.startsWith('MOYU4:') ||

@@ -2,62 +2,16 @@ import type { MonsterSpriteId, PetId } from '../game/types';
 
 export type SpriteKey = 'player' | `pet_${PetId}` | MonsterSpriteId;
 
-/** 全部需预加载的精灵资产（含 1 主角 + 4 灵兽 + 43 现有妖兽 + 本轮扩展物种） */
-const BASE_SPRITE_KEYS: string[] = [
+/** 启动必载核心精灵（仅预载主角与基础灵兽，其余妖兽与背景图按需懒加载，大幅降低手机首屏内存与解码卡顿） */
+const ESSENTIAL_SPRITE_KEYS: string[] = [
   'player',
   'pet_crane',
   'pet_fox',
   'pet_turtle',
   'pet_dragon',
-  'monster_fox',
-  'monster_wisp',
-  'monster_ape',
-  'monster_spider',
-  'monster_fox_king',
-  'monster_ape_king',
-  'monster_serpent',
-  'monster_golem',
-  'monster_bat',
-  'monster_poison_spider',
-  'monster_ice_serpent',
-  'monster_bat_king',
-  'monster_bird',
-  'monster_lava_golem',
-  'monster_scorpion',
-  'monster_fire_fox',
-  'monster_phoenix',
-  'monster_scorpion_king',
-  'monster_swordspirit',
-  'monster_demon',
-  'monster_thunder_bat',
-  'monster_sword_golem',
-  'monster_sword_lord',
-  'monster_dragon',
-  'monster_star_wisp',
-  'monster_sky_demon',
-  'monster_star_sword',
-  'monster_void_serpent',
-  'monster_astral_dragon',
-  'monster_chaos_lord',
-  'monster_frost_wolf',
-  'monster_snow_spirit',
-  'monster_ice_bear',
-  'monster_ice_phoenix',
-  'monster_bone_knight',
-  'monster_soul_lantern',
-  'monster_nether_king',
-  'monster_bronze_guard',
-  'monster_golden_roc',
-  'monster_thunder_bull',
-  'monster_thunder_lord',
-  'monster_chaos_beast',
-  'monster_primordial_god',
-  'monster_white_tiger',
-  'monster_qilin',
-  'monster_treant',
 ];
 
-const AVAILABLE_BG_INDICES: number[] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
+const BG_COUNT = 12;
 
 interface LoadedSprite {
   img: HTMLImageElement;
@@ -127,20 +81,26 @@ class SpriteBank {
     this.initialized = true;
     const base = import.meta.env.BASE_URL || './';
 
-    for (const key of BASE_SPRITE_KEYS) {
+    for (const key of ESSENTIAL_SPRITE_KEYS) {
       this.ensureLoaded(key, base);
     }
+    this.ensureBackground(0, base);
+  }
 
-    for (const i of AVAILABLE_BG_INDICES) {
-      const img = new Image();
-      img.decoding = 'async';
-      const bgEntry = { img, ready: false };
-      img.onload = () => {
-        bgEntry.ready = img.naturalWidth > 0 && img.naturalHeight > 0;
-      };
-      img.src = `${base}backgrounds/realm_${i}.png`;
-      this.backgrounds.set(i, bgEntry);
-    }
+  private ensureBackground(idx: number, base?: string): { img: HTMLImageElement; ready: boolean } {
+    const slot = ((idx % BG_COUNT) + BG_COUNT) % BG_COUNT;
+    const existing = this.backgrounds.get(slot);
+    if (existing) return existing;
+    const prefix = base ?? (import.meta.env.BASE_URL || './');
+    const img = new Image();
+    img.decoding = 'async';
+    const bgEntry = { img, ready: false };
+    img.onload = () => {
+      bgEntry.ready = img.naturalWidth > 0 && img.naturalHeight > 0;
+    };
+    img.src = `${prefix}backgrounds/realm_${slot}.png`;
+    this.backgrounds.set(slot, bgEntry);
+    return bgEntry;
   }
 
   private ensureLoaded(key: string, base?: string): LoadedSprite {
@@ -198,17 +158,15 @@ class SpriteBank {
   }
 
   hasDirectBackground(realmIndex: number): boolean {
-    const direct = this.backgrounds.get(realmIndex);
-    return Boolean(direct && direct.ready);
+    const direct = this.ensureBackground(realmIndex);
+    return direct.ready;
   }
 
   getBackground(realmIndex: number): HTMLImageElement | null {
-    const direct = this.backgrounds.get(realmIndex);
-    if (direct && direct.ready) return direct.img;
-    const fallback = this.backgrounds.get(realmIndex % 12);
-    if (fallback && fallback.ready) return fallback.img;
-    const fallback10 = this.backgrounds.get(realmIndex % 10);
-    if (fallback10 && fallback10.ready) return fallback10.img;
+    const direct = this.ensureBackground(realmIndex);
+    if (direct.ready) return direct.img;
+    const fallback0 = this.backgrounds.get(0);
+    if (fallback0 && fallback0.ready) return fallback0.img;
     return null;
   }
 

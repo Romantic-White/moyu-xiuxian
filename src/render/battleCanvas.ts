@@ -188,6 +188,8 @@ export class BattleCanvas {
   private width = 800;
   private height = 280;
   private dpr = 1;
+  private isMobile = false;
+  private drawAccum = 0;
   private rafId: number | null = null;
   private paused = false;
   private lastTime = 0;
@@ -228,9 +230,13 @@ export class BattleCanvas {
     }
     this.ctx = context;
     this.engine = engine;
+    this.isMobile =
+      typeof window !== 'undefined' &&
+      (window.innerWidth <= 960 || window.matchMedia?.('(pointer: coarse)').matches === true);
     spriteBank.preloadAll();
 
-    for (let i = 0; i < 32; i += 1) {
+    const moteCount = this.isMobile ? 14 : 32;
+    for (let i = 0; i < moteCount; i += 1) {
       this.motes.push({
         x: Math.random(),
         y: Math.random(),
@@ -253,20 +259,25 @@ export class BattleCanvas {
   private resize(): void {
     const parent = this.canvas.parentElement;
     if (!parent) return;
+    // 用 CSS 100% 跟随父容器宽度，避免缩小视口或切到手机端时被旧内联 px 撑出横向滚动条
+    this.canvas.style.width = '100%';
+    this.canvas.style.height = '100%';
     const rect = parent.getBoundingClientRect();
-    this.width = Math.max(320, Math.floor(rect.width));
+    this.width = Math.max(240, Math.floor(rect.width));
     this.height = Math.max(170, Math.floor(rect.height));
-    this.dpr = Math.min(window.devicePixelRatio || 1, 2);
+    this.isMobile =
+      window.innerWidth <= 960 || window.matchMedia?.('(pointer: coarse)').matches === true;
+    // 移动端像素画在 1.5x DPR 下与 2x 观感一致，但减少 44% GPU 像素填充率
+    this.dpr = Math.min(window.devicePixelRatio || 1, this.isMobile ? 1.5 : 2);
     this.canvas.width = Math.floor(this.width * this.dpr);
     this.canvas.height = Math.floor(this.height * this.dpr);
-    this.canvas.style.width = `${this.width}px`;
-    this.canvas.style.height = `${this.height}px`;
     this.ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
   }
 
   start(): void {
     if (this.paused || this.rafId !== null) return;
     this.lastTime = performance.now();
+    this.drawAccum = 0;
     const loop = (now: number): void => {
       if (this.paused) {
         this.rafId = null;
@@ -276,7 +287,16 @@ export class BattleCanvas {
       this.lastTime = now;
       if (!this.engine.isDisguised()) {
         this.update(dt);
-        this.draw();
+        if (this.isMobile) {
+          // 手机端稳定 30fps 重绘，大幅降低发热与掉帧卡顿
+          this.drawAccum += dt;
+          if (this.drawAccum >= 0.032) {
+            this.drawAccum = 0;
+            this.draw();
+          }
+        } else {
+          this.draw();
+        }
       }
       this.rafId = window.requestAnimationFrame(loop);
     };
@@ -328,7 +348,12 @@ export class BattleCanvas {
   }
 
   private spawnBurst(x: number, y: number, color: string, count: number, speed = 110): void {
-    for (let i = 0; i < count; i += 1) {
+    const maxParticles = this.isMobile ? 36 : 85;
+    const effCount = this.isMobile ? Math.max(2, Math.round(count * 0.5)) : count;
+    const room = maxParticles - this.particles.length;
+    if (room <= 0) return;
+    const actual = Math.min(effCount, room);
+    for (let i = 0; i < actual; i += 1) {
       const angle = Math.random() * Math.PI * 2;
       const spd = speed * (0.35 + Math.random() * 0.85);
       this.particles.push({
@@ -345,6 +370,10 @@ export class BattleCanvas {
   }
 
   private addText(x: number, y: number, text: string, color: string, size = 15): void {
+    const maxTexts = this.isMobile ? 10 : 22;
+    if (this.texts.length >= maxTexts) {
+      this.texts.shift();
+    }
     this.texts.push({
       x: x + (Math.random() - 0.5) * 22,
       y: y + (Math.random() - 0.5) * 12,
@@ -384,6 +413,13 @@ export class BattleCanvas {
 
   private handleVisualEvent(ev: VisualEvent): void {
     if (this.paused || this.engine.isDisguised()) return;
+    // 严格限制高攻速多段触发时的特效队列长度，防止移动端内存与渲染雪崩
+    const maxSlashes = this.isMobile ? 10 : 24;
+    const maxRings = this.isMobile ? 8 : 20;
+    const maxSwords = this.isMobile ? 16 : 36;
+    if (this.slashes.length > maxSlashes) this.slashes.splice(0, this.slashes.length - maxSlashes);
+    if (this.rings.length > maxRings) this.rings.splice(0, this.rings.length - maxRings);
+    if (this.rainSwords.length > maxSwords) this.rainSwords.splice(0, this.rainSwords.length - maxSwords);
     const p = this.getPlayerAnchor();
     const slot = Math.max(0, Math.min(3, ev.targetSlot ?? 0));
     const e = this.getEnemyAnchor(slot);
@@ -916,23 +952,28 @@ export class BattleCanvas {
       ctx.fillRect(0, 0, w, h);
     }
 
-    for (const t of this.texts) {
-      const alpha = 1 - Math.pow(t.life / t.maxLife, 1.8);
-      const tx = this.px(t.x);
-      const ty = this.px(t.y);
-      const fontSize = Math.round(t.size * Math.min(1.35, 0.85 + this.getStageScale() * 0.3));
-      ctx.save();
-      ctx.globalAlpha = Math.max(0, alpha);
-      ctx.font = `700 ${fontSize}px "JetBrains Mono", "PingFang SC", "Microsoft YaHei", monospace`;
+    if (this.texts.length > 0) {
+      const textScale = Math.min(1.35, 0.85 + this.getStageScale() * 0.3);
       ctx.textAlign = 'center';
-      ctx.fillStyle = '#080d10';
-      ctx.fillText(t.text, tx - 1, ty);
-      ctx.fillText(t.text, tx + 1, ty);
-      ctx.fillText(t.text, tx, ty - 1);
-      ctx.fillText(t.text, tx, ty + 2);
-      ctx.fillStyle = t.color;
-      ctx.fillText(t.text, tx, ty);
-      ctx.restore();
+      ctx.strokeStyle = '#080d10';
+      ctx.lineWidth = 3;
+      ctx.lineJoin = 'round';
+      let lastFontSize = -1;
+      for (const t of this.texts) {
+        const alpha = 1 - Math.pow(t.life / t.maxLife, 1.8);
+        const tx = this.px(t.x);
+        const ty = this.px(t.y);
+        const fontSize = Math.round(t.size * textScale);
+        if (fontSize !== lastFontSize) {
+          ctx.font = `700 ${fontSize}px "JetBrains Mono", "PingFang SC", "Microsoft YaHei", monospace`;
+          lastFontSize = fontSize;
+        }
+        ctx.globalAlpha = Math.max(0, alpha);
+        ctx.strokeText(t.text, tx, ty);
+        ctx.fillStyle = t.color;
+        ctx.fillText(t.text, tx, ty);
+      }
+      ctx.globalAlpha = 1;
     }
 
     ctx.restore();

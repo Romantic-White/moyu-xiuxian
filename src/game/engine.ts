@@ -117,6 +117,7 @@ export class GameEngine {
   private hiddenAt: number | null = null;
   private intervalId: number | null = null;
   private disguised = false;
+  private avgPreviewCache = new Map<string, { sig: string; val: number }>();
 
   constructor() {
     this.save = loadSave();
@@ -1310,14 +1311,25 @@ export class GameEngine {
     return { totalSteps, totalCost: Math.min(budget, totalCost), nextLevels };
   }
 
+  private getCachedAvgPreview(key: string, sig: string, compute: () => number): number {
+    const hit = this.avgPreviewCache.get(key);
+    if (hit && hit.sig === sig) return hit.val;
+    const val = compute();
+    this.avgPreviewCache.set(key, { sig, val });
+    return val;
+  }
+
   previewAverageEquippedSkills(): number {
     const targets = this.save.equippedSkills.filter((id) => isSkillUnlocked(this.save, id));
-    return this.simulateStoneAverage(
-      targets,
-      (id) => this.save.skills[id] ?? 0,
-      (id) => SKILLS[id].maxLevel,
-      (id, lv) => getSkillUpgradeCost(id, lv)
-    ).totalSteps;
+    const sig = `${Math.floor(this.save.stones)}|${targets.map((id) => `${id}:${this.save.skills[id] ?? 0}`).join(',')}`;
+    return this.getCachedAvgPreview('eqSk', sig, () =>
+      this.simulateStoneAverage(
+        targets,
+        (id) => this.save.skills[id] ?? 0,
+        (id) => SKILLS[id].maxLevel,
+        (id, lv) => getSkillUpgradeCost(id, lv)
+      ).totalSteps
+    );
   }
 
   upgradeEquippedSkillsAverage(): number {
@@ -1342,12 +1354,15 @@ export class GameEngine {
 
   previewAveragePassives(): number {
     const targets = PASSIVE_SKILL_ORDER.filter((id) => isSkillUnlocked(this.save, id));
-    return this.simulateStoneAverage(
-      targets,
-      (id) => this.save.skills[id] ?? 0,
-      (id) => SKILLS[id].maxLevel,
-      (id, lv) => getSkillUpgradeCost(id, lv)
-    ).totalSteps;
+    const sig = `${Math.floor(this.save.stones)}|${targets.length}|${targets.reduce((a, id) => a + (this.save.skills[id] ?? 0), 0)}`;
+    return this.getCachedAvgPreview('pass', sig, () =>
+      this.simulateStoneAverage(
+        targets,
+        (id) => this.save.skills[id] ?? 0,
+        (id) => SKILLS[id].maxLevel,
+        (id, lv) => getSkillUpgradeCost(id, lv)
+      ).totalSteps
+    );
   }
 
   upgradePassivesAverage(): number {
@@ -1372,12 +1387,15 @@ export class GameEngine {
 
   previewAverageActivePets(): number {
     const targets = this.save.activePets.filter((id) => (this.save.pets[id] ?? 0) > 0);
-    return this.simulateStoneAverage(
-      targets,
-      (id) => this.save.pets[id] ?? 0,
-      () => INFINITE_UPGRADE_CAP,
-      (id, lv) => getPetUpgradeCost(id, lv)
-    ).totalSteps;
+    const sig = `${Math.floor(this.save.stones)}|${targets.map((id) => `${id}:${this.save.pets[id] ?? 0}`).join(',')}`;
+    return this.getCachedAvgPreview('pet', sig, () =>
+      this.simulateStoneAverage(
+        targets,
+        (id) => this.save.pets[id] ?? 0,
+        () => INFINITE_UPGRADE_CAP,
+        (id, lv) => getPetUpgradeCost(id, lv)
+      ).totalSteps
+    );
   }
 
   upgradeActivePetsAverage(): number {
@@ -1401,12 +1419,15 @@ export class GameEngine {
   }
 
   previewAverageRoots(): number {
-    return this.simulateStoneAverage(
-      ELEMENT_ROOT_ORDER,
-      (id) => this.save.roots[id] ?? 0,
-      () => INFINITE_UPGRADE_CAP,
-      (_id, lv) => getRootUpgradeCost(lv)
-    ).totalSteps;
+    const sig = `${Math.floor(this.save.stones)}|${ELEMENT_ROOT_ORDER.map((id) => this.save.roots[id] ?? 0).join(',')}`;
+    return this.getCachedAvgPreview('root', sig, () =>
+      this.simulateStoneAverage(
+        ELEMENT_ROOT_ORDER,
+        (id) => this.save.roots[id] ?? 0,
+        () => INFINITE_UPGRADE_CAP,
+        (_id, lv) => getRootUpgradeCost(lv)
+      ).totalSteps
+    );
   }
 
   upgradeRootsAverage(): number {
@@ -1565,7 +1586,8 @@ export class GameEngine {
   }
 
   previewAveragePills(): number {
-    return this.simulatePillAverage().totalSteps;
+    const sig = `${Math.floor(this.save.herbs)}|${Math.floor(this.save.stones)}|${this.save.herbCleared}|${this.save.playerLevel}|${PILL_ORDER.reduce((a, id) => a + (this.save.pills[id] ?? 0), 0)}`;
+    return this.getCachedAvgPreview('pill', sig, () => this.simulatePillAverage().totalSteps);
   }
 
   brewPillsAverage(): number {
@@ -1584,12 +1606,15 @@ export class GameEngine {
   }
 
   previewAverageEnhance(): number {
-    return this.simulateStoneAverage(
-      SLOT_ORDER,
-      (slot) => this.save.slotEnhance[slot] ?? 0,
-      () => INFINITE_UPGRADE_CAP,
-      (_slot, lv) => getSlotEnhanceCost(lv)
-    ).totalSteps;
+    const sig = `${Math.floor(this.save.stones)}|${SLOT_ORDER.map((s) => this.save.slotEnhance[s] ?? 0).join(',')}`;
+    return this.getCachedAvgPreview('enh', sig, () =>
+      this.simulateStoneAverage(
+        SLOT_ORDER,
+        (slot) => this.save.slotEnhance[slot] ?? 0,
+        () => INFINITE_UPGRADE_CAP,
+        (_slot, lv) => getSlotEnhanceCost(lv)
+      ).totalSteps
+    );
   }
 
   enhanceSlotsAverage(): number {
@@ -1847,7 +1872,9 @@ export class GameEngine {
   }
 
   exportSave(): string {
-    this.scheduleSave(true);
+    if (this.saveDirty) {
+      this.scheduleSave(true);
+    }
     return exportSaveCode(this.save);
   }
 
