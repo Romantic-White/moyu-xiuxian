@@ -185,6 +185,7 @@ export class TalentTreeModal {
     const nodeCnt = getAllocatedNodeCount(this.engine.save);
     if (this.ptsBadgeEl) {
       this.ptsBadgeEl.innerHTML = `可用 <strong class="accent-jade">${avail}</strong> · 已耗 <span>${spent}</span>/${TALENT_TREE.totalCost}点 · ${nodeCnt}/${TALENT_TREE.nodes.length - 1}星`;
+      this.ptsBadgeEl.title = '星图道果点仅通过右上角「兵解飞升」获取（最高层数达 50 层起可飞升）';
     }
     if (this.autoAllocBtnEl) {
       const plan = this.engine.previewAutoAllocateTalents();
@@ -194,7 +195,7 @@ export class TalentTreeModal {
       this.autoAllocBtnEl.title =
         plan.count > 0
           ? `按从内到外顺序自动点亮 ${plan.count} 颗星辰（消耗 ${plan.cost} 点道果）`
-          : '当前可用道果不足以继续点亮相邻星辰';
+          : '道果不足，请通过右上角「兵解飞升」获取星图点数';
     }
     if (this.ascBtnEl) {
       const pv = calcAscensionPreview(this.engine.save);
@@ -478,7 +479,7 @@ export class TalentTreeModal {
     } else if (path && pathCost <= avail) {
       statusHtml = `<div class="tip-status ready">左键点亮${path.length > 1 ? `最省路径（${path.length} 星，共耗 ${pathCost} 点）` : `（消耗 ${hit.cost} 点）`}</div>`;
     } else if (path) {
-      statusHtml = `<div class="tip-status lack">道果不足（需 ${pathCost} 点，当前可用 ${avail} 点）</div>`;
+      statusHtml = `<div class="tip-status lack">道果不足（需 ${pathCost} 点，当前可用 ${avail} 点 · 兵解飞升获取）</div>`;
     }
 
     this.tooltipEl.innerHTML = `

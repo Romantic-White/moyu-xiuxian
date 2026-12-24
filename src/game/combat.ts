@@ -456,11 +456,11 @@ function handleSingleEnemyKill(
       }
       cb.onVisual({
         type: 'breakthrough',
-        label: `镇妖第${enemy.towerStage}重首通 +${cfg.talentReward}道果`,
+        label: `镇妖第${enemy.towerStage}重首通`,
       });
       const unlockTip = cfg.unlockRewardText ? ` · 解锁【${cfg.unlockRewardText}】` : '';
       cb.onLog(
-        `首通【${cfg.title} · ${enemy.name}】！获 +${cfg.talentReward} 道果与保底${RARITIES[cfg.minDropRarity].name}法宝${unlockTip}`,
+        `首通【${cfg.title} · ${enemy.name}】！获保底${RARITIES[cfg.minDropRarity].name}法宝${unlockTip}`,
         'realm'
       );
     } else {
@@ -624,10 +624,10 @@ function handleWaveCleared(
         save.herbCleared = ch.stage;
         cb.onVisual({
           type: 'breakthrough',
-          label: `药境第${ch.stage}阶通关 +${cfg.talentReward}道果`,
+          label: `药境第${ch.stage}阶首通`,
         });
         cb.onLog(
-          `首通【${cfg.title}】！获 +${formatNum(herbGain)}灵草 +${cfg.talentReward}道果 · 解锁【${cfg.unlockRewardText}】`,
+          `首通【${cfg.title}】！获 +${formatNum(herbGain)}灵草 · 解锁【${cfg.unlockRewardText}】`,
           'realm'
         );
       } else if (ch.autoRepeat) {
@@ -674,10 +674,10 @@ function handleWaveCleared(
         }
         cb.onVisual({
           type: 'breakthrough',
-          label: `斩破【${cfg.name}】 +${cfg.talentReward}道果`,
+          label: `斩破【${cfg.name}】`,
         });
         cb.onLog(
-          `首通【${cfg.title}】！获 +${cfg.talentReward}道果 · 领悟【${cfg.unlockRewardText}】`,
+          `首通【${cfg.title}】！领悟【${cfg.unlockRewardText}】`,
           'realm'
         );
       } else {
@@ -713,10 +713,10 @@ function handleWaveCleared(
         }
         cb.onVisual({
           type: 'breakthrough',
-          label: `猎场第${ch.stage}阶首通 +${cfg.talentReward}道果`,
+          label: `猎场第${ch.stage}阶首通`,
         });
         cb.onLog(
-          `首通【${cfg.title} · ${cfg.name}】！获 +${cfg.talentReward}道果与保底${RARITIES[cfg.minDropRarity].name}法宝 · 解锁【${cfg.unlockRewardText}】`,
+          `首通【${cfg.title} · ${cfg.name}】！获保底${RARITIES[cfg.minDropRarity].name}法宝 · 解锁【${cfg.unlockRewardText}】`,
           'realm'
         );
       } else {

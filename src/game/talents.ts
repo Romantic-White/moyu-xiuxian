@@ -1262,29 +1262,11 @@ export function getTowerTotalTalentPoints(towerCleared: number): number {
   return sum;
 }
 
-/** 灵药秘境 / 古剑试炼 / 洪荒猎场 递进道果点奖励 */
-export const HERB_TALENT_REWARDS = [2, 2, 3, 4, 5, 6] as const;
-export const SWORD_TALENT_REWARDS = [2, 3, 3, 4, 5, 6] as const;
-export const HUNT_TALENT_REWARDS = [3, 4, 5, 5, 6, 8] as const;
-
-function sumTierRewards(cleared: number, table: readonly number[]): number {
-  const n = Math.min(Math.max(0, Math.floor(cleared)), table.length);
-  let sum = 0;
-  for (let i = 0; i < n; i += 1) sum += table[i];
-  return sum;
-}
-
-/** 计算总可分配道果天赋点（境界悟道 + 渡劫 + 兵解飞升 + 镇妖塔/药境/剑碑/猎场四大历练） */
+/** 计算总可分配道果点数（仅通过「兵解飞升」获取，另含旧档槽位迁移补差） */
 export function getTotalTalentPoints(save: SaveData): number {
-  const levelPts = Math.floor(Math.max(1, save.playerLevel) / 25);
-  const tribPts = Math.max(0, save.tribulationStage) * 3;
-  const ascPts = Math.max(0, save.ascensionPoints ?? 0);
-  const towerPts = getTowerTotalTalentPoints(save.towerCleared ?? 0);
-  const herbPts = sumTierRewards(save.herbCleared ?? 0, HERB_TALENT_REWARDS);
-  const swordPts = sumTierRewards(save.swordCleared ?? 0, SWORD_TALENT_REWARDS);
-  const huntPts = sumTierRewards(save.huntCleared ?? 0, HUNT_TALENT_REWARDS);
+  const ascPts = Math.max(0, Math.floor(save.ascensionPoints ?? 0));
   const migPts = Math.max(0, Math.floor(save.migrationTalentBonus ?? 0));
-  return levelPts + tribPts + ascPts + towerPts + herbPts + swordPts + huntPts + migPts;
+  return ascPts + migPts;
 }
 
 /** 汇总已激活星点的总道果点数消耗（距离中心越远单点消耗越高） */

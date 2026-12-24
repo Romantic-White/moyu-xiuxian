@@ -8,7 +8,6 @@ import {
   TOWER_STAGES,
 } from '../game/data';
 import type { GameEngine } from '../game/engine';
-import { getTowerTotalTalentPoints } from '../game/talents';
 import type { ChallengeMode } from '../game/types';
 import { formatNum } from './format';
 
@@ -57,8 +56,7 @@ export class TowerModal {
     let cardsHtml = '';
 
     if (this.activeMode === 'tower') {
-      const towerPts = getTowerTotalTalentPoints(towerCleared);
-      ruleBanner = `单挑镇压镇妖至尊（限时60秒）· 已获道果 +${towerPts} · 首通解锁专属被动心法与传说本命灵兽`;
+      ruleBanner = `单挑镇压镇妖至尊（限时60秒）· 首通解锁专属被动心法与传说本命灵兽`;
       if (towerCleared >= TOWER_STAGES.length) {
         const nextEndless = towerCleared + 1;
         const cfg = getTowerStageConfig(nextEndless);
@@ -67,7 +65,7 @@ export class TowerModal {
           <div class="tower-endless-bar">
             <div class="tower-endless-info">
               <strong class="serif" style="color:#ffe875">无尽镇妖已开启 · 第 ${nextEndless} 重【${cfg.name}】</strong>
-              <span class="mono">推荐 ${cfg.recommendedFloor}层 · 保底<em style="color:${dropMeta.color};font-style:normal">${dropMeta.name}</em> · 首通 +${cfg.talentReward} 道果</span>
+              <span class="mono">推荐 ${cfg.recommendedFloor}层 · 保底<em style="color:${dropMeta.color};font-style:normal">${dropMeta.name}</em></span>
             </div>
             <button class="act-btn gold" type="button" data-trial-go="tower:${nextEndless}">挑战第 ${nextEndless} 重</button>
           </div>
@@ -118,7 +116,7 @@ export class TowerModal {
               }
               <div class="tower-reward-row">
                 <span class="tower-reward-chip" style="color:${dropMeta.color};border-color:${dropMeta.border};background:${dropMeta.bgTint}">保底${dropMeta.name}</span>
-                <span class="tower-reward-chip gold">${isCleared ? `已斩 ${formatNum(kills)} 次` : `首通 +${cfg.talentReward}道果`}</span>
+                <span class="tower-reward-chip gold">${isCleared ? `已斩 ${formatNum(kills)} 次` : '首通解锁'}</span>
                 <button class="mini-act-btn ${isUnlocked && !isCurrent ? 'gold' : ''}" type="button"
                         data-trial-go="tower:${cfg.stage}" ${!isUnlocked || isCurrent ? 'disabled' : ''}>${btnLabel}</button>
               </div>
@@ -166,7 +164,7 @@ export class TowerModal {
               </div>
               <div class="tower-unlock-line ${isCleared ? 'done' : ''}">${isCleared ? '✓ 已解锁' : '★ 首通解锁'} ${cfg.unlockRewardText}</div>
               <div class="tower-reward-row">
-                <span class="tower-reward-chip gold">${isCleared ? '丹方已录' : `首通 +${cfg.talentReward}道果`}</span>
+                <span class="tower-reward-chip gold">${isCleared ? '丹方已录' : `首通 +${formatNum(cfg.herbReward)}灵草`}</span>
                 <button class="mini-act-btn ${isUnlocked && !isCurrent ? 'primary' : ''}" type="button"
                         data-trial-go="herb:${cfg.stage}" ${!isUnlocked || isCurrent ? 'disabled' : ''}>${btnLabel}</button>
               </div>
@@ -210,7 +208,7 @@ export class TowerModal {
               </div>
               <div class="tower-unlock-line ${isCleared ? 'done' : ''}">${isCleared ? '✓ 已领悟' : '★ 首通领悟'} ${cfg.unlockRewardText}</div>
               <div class="tower-reward-row">
-                <span class="tower-reward-chip gold">${isCleared ? '神通已悟' : `首通 +${cfg.talentReward}道果`}</span>
+                <span class="tower-reward-chip gold">${isCleared ? '神通已悟' : '首通领悟'}</span>
                 <button class="mini-act-btn ${isUnlocked && !isCurrent ? 'gold' : ''}" type="button"
                         data-trial-go="sword:${cfg.stage}" ${!isUnlocked || isCurrent ? 'disabled' : ''}>${btnLabel}</button>
               </div>
@@ -260,7 +258,7 @@ export class TowerModal {
               <div class="tower-unlock-line ${isCleared ? 'done' : ''}">${isCleared ? '✓ 已解锁' : '★ 首通解锁'} ${cfg.unlockRewardText}</div>
               <div class="tower-reward-row">
                 <span class="tower-reward-chip" style="color:${dropMeta.color};border-color:${dropMeta.border};background:${dropMeta.bgTint}">保底${dropMeta.name}</span>
-                <span class="tower-reward-chip gold">${isCleared ? '已通关' : `首通 +${cfg.talentReward}道果`}</span>
+                <span class="tower-reward-chip gold">${isCleared ? '已通关' : '首通解锁'}</span>
                 <button class="mini-act-btn ${isUnlocked && !isCurrent ? 'gold' : ''}" type="button"
                         data-trial-go="hunt:${cfg.stage}" ${!isUnlocked || isCurrent ? 'disabled' : ''}>${btnLabel}</button>
               </div>
