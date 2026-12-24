@@ -356,6 +356,7 @@ export interface RuntimeState {
   activeTowerStage: number | null;
   activeChallenge: ActiveChallengeState | null;
   recoveringTimer: number;
+  floorTransitionTimer?: number;
   bossTimer: number;
   dpsWindowDamage: number;
   dpsSample: number;

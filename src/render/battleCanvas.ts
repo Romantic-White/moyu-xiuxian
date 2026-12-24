@@ -836,7 +836,8 @@ export class BattleCanvas {
       this.drawEnemy(enemy, primary?.id === enemy.id);
     }
 
-    // 历练循环（如刷灵草）2s 复活等待提示牌
+    // 历练循环（如刷灵草）2s 复活等待 / 推图跨层 0.5s 过渡提示牌
+    const transTimer = this.engine.runtime.floorTransitionTimer ?? 0;
     if (ch && (ch.respawnTimer ?? 0) > 0) {
       const boxW = Math.min(260, w * 0.62);
       const boxH = 38;
@@ -855,6 +856,25 @@ export class BattleCanvas {
       ctx.textBaseline = 'middle';
       ctx.fillStyle = '#9ef5b8';
       ctx.fillText(`秘境妖王复活中 · ${(ch.respawnTimer ?? 0).toFixed(1)}s`, w / 2, by + boxH / 2);
+      ctx.restore();
+    } else if (!ch && transTimer > 0) {
+      const boxW = Math.min(230, w * 0.56);
+      const boxH = 34;
+      const bx = (w - boxW) / 2;
+      const by = h * 0.42 - boxH / 2;
+      ctx.save();
+      ctx.fillStyle = 'rgba(12, 18, 24, 0.78)';
+      ctx.strokeStyle = 'rgba(242, 193, 90, 0.55)';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.roundRect(bx, by, boxW, boxH, 8);
+      ctx.fill();
+      ctx.stroke();
+      ctx.font = '700 13.5px "JetBrains Mono", "PingFang SC", "Microsoft YaHei", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#ffe299';
+      ctx.fillText(`踏入第 ${this.engine.save.floor} 层`, w / 2, by + boxH / 2);
       ctx.restore();
     }
 

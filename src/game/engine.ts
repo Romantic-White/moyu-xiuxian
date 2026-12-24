@@ -123,6 +123,7 @@ export class GameEngine {
       activeTowerStage: null,
       activeChallenge: null,
       recoveringTimer: 0,
+      floorTransitionTimer: 0,
       bossTimer: 45,
       dpsWindowDamage: 0,
       dpsSample: 0,
@@ -1300,6 +1301,7 @@ export class GameEngine {
       return;
     }
     this.save.wave = 5;
+    this.runtime.floorTransitionTimer = 0;
     this.runtime.enemies = spawnWave(this.save.floor, true);
     this.runtime.bossTimer = 45;
     this.runtime.playerHp = this.stats.maxHp;
@@ -1330,6 +1332,7 @@ export class GameEngine {
   challengeTrial(mode: ChallengeMode, stage: number): boolean {
     const s = Math.max(1, Math.floor(stage));
     const wantRepeat = this.save.trialAutoRepeat !== false;
+    this.runtime.floorTransitionTimer = 0;
     if (mode === 'tower') {
       if (s > (this.save.towerCleared ?? 0) + 1) return false;
       const cfg = getTowerStageConfig(s);
@@ -1455,6 +1458,7 @@ export class GameEngine {
     this.runtime.activeTowerStage = null;
     this.runtime.activeChallenge = null;
     this.runtime.recoveringTimer = 0;
+    this.runtime.floorTransitionTimer = 0;
     this.runtime.enemies = spawnWave(this.save.floor, false);
     this.runtime.bossTimer = 45;
     this.runtime.playerHp = this.stats.maxHp;
@@ -1479,6 +1483,7 @@ export class GameEngine {
     this.runtime.activeChallenge = null;
     this.save.floor = target;
     this.save.wave = 1;
+    this.runtime.floorTransitionTimer = 0;
     this.runtime.enemies = spawnWave(target, false);
     this.runtime.recoveringTimer = 0;
     this.runtime.playerHp = this.stats.maxHp;
@@ -1503,6 +1508,7 @@ export class GameEngine {
     this.runtime.activeTowerStage = null;
     this.runtime.activeChallenge = null;
     this.runtime.recoveringTimer = 0;
+    this.runtime.floorTransitionTimer = 0;
     this.runtime.enemies = spawnWave(this.save.floor, false);
     this.runtime.pendingOfflineReport = null;
     writeSave(this.save);

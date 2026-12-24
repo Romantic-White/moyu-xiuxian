@@ -32,6 +32,7 @@ import type {
 const BOSS_TIME_LIMIT = 45;
 export const TOWER_TIME_LIMIT = 60;
 const RECOVER_DURATION = 2.8;
+const FLOOR_ADVANCE_DELAY = 0.5;
 const MUTANT_SPAWN_CHANCE = 0.08;
 let enemyUid = 1;
 
@@ -790,9 +791,13 @@ function handleWaveCleared(
       save.floor += 1;
       save.wave = 1;
       cb.onLog(`踏入第 ${save.floor} 层`, 'realm');
-    } else {
-      save.wave = 1;
+      runtime.playerHp = Math.min(stats.maxHp, runtime.playerHp + Math.round(stats.maxHp * 0.4));
+      runtime.enemies = [];
+      runtime.floorTransitionTimer = FLOOR_ADVANCE_DELAY;
+      runtime.bossTimer = BOSS_TIME_LIMIT;
+      return;
     }
+    save.wave = 1;
     runtime.playerHp = Math.min(stats.maxHp, runtime.playerHp + Math.round(stats.maxHp * 0.4));
     runtime.enemies = spawnWave(save.floor, false);
     runtime.bossTimer = BOSS_TIME_LIMIT;
@@ -1314,7 +1319,8 @@ export function stepCombat(
   if (runtime.activeChallenge && (runtime.activeChallenge.respawnTimer ?? 0) > 0) {
     const ch = runtime.activeChallenge;
     ch.respawnTimer = Math.max(0, (ch.respawnTimer ?? 0) - dt);
-    if (ch.respawnTimer <= 0) {
+    if (ch.respawnTimer <= 1e-4) {
+      ch.respawnTimer = 0;
       runtime.playerHp = stats.maxHp;
       runtime.playerShield = 0;
       if (ch.mode === 'tower') {
@@ -1331,6 +1337,17 @@ export function stepCombat(
         runtime.enemies = spawnHuntTrialWave(ch.stage);
         runtime.bossTimer = 60;
       }
+    }
+    return;
+  }
+
+  // 每推一层等待 0.5s 过渡后刷新新层首波妖兽
+  if (!runtime.activeChallenge && (runtime.floorTransitionTimer ?? 0) > 0) {
+    runtime.floorTransitionTimer = Math.max(0, (runtime.floorTransitionTimer ?? 0) - dt);
+    if (runtime.floorTransitionTimer <= 1e-4) {
+      runtime.floorTransitionTimer = 0;
+      runtime.enemies = spawnWave(save.floor, false);
+      runtime.bossTimer = BOSS_TIME_LIMIT;
     }
     return;
   }

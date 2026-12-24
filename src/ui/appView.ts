@@ -659,15 +659,18 @@ export class AppView {
       this.bossChallengeBtn.textContent = ch.autoRepeat ? '停止重刷' : '退出试炼';
     } else {
       const theme = getSecretRealmTheme(save.floor);
+      const isTransition = (runtime.floorTransitionTimer ?? 0) > 0;
       this.realmTitleEl.textContent = theme.name;
       this.floorTextEl.textContent = `第 ${save.floor} 层`;
-      this.waveBadgeEl.textContent = hasBoss
-        ? `妖王 · ${Math.ceil(runtime.bossTimer)}s`
-        : `波次 ${save.wave}/4 · 1v${alive.length}`;
-      this.waveBadgeEl.classList.toggle('is-boss', hasBoss);
+      this.waveBadgeEl.textContent = isTransition
+        ? `踏入新层 · ${(runtime.floorTransitionTimer ?? 0).toFixed(1)}s`
+        : hasBoss
+          ? `妖王 · ${Math.ceil(runtime.bossTimer)}s`
+          : `波次 ${save.wave}/4 · 1v${alive.length}`;
+      this.waveBadgeEl.classList.toggle('is-boss', hasBoss && !isTransition);
       this.floorPrevBtn.disabled = save.floor <= 1;
       this.floorNextBtn.disabled = save.floor >= save.maxFloor;
-      this.bossChallengeBtn.disabled = hasBoss || runtime.recoveringTimer > 0;
+      this.bossChallengeBtn.disabled = hasBoss || runtime.recoveringTimer > 0 || isTransition;
       this.bossChallengeBtn.textContent = '邀战妖王';
     }
     this.autoAdvBtn.classList.toggle('active', save.autoAdvance);
@@ -744,6 +747,13 @@ export class AppView {
       this.enemyNameEl.classList.remove('is-boss');
       this.enemySubEl.textContent = `${(ch.respawnTimer ?? 0).toFixed(1)}s 后刷新`;
       this.enemyHpTextEl.textContent = 'Boss复活等待';
+      this.enemyHpFillEl.style.width = '0%';
+    } else if (!ch && (runtime.floorTransitionTimer ?? 0) > 0) {
+      this.enemyNameEl.textContent = `踏入第 ${save.floor} 层`;
+      this.enemyNameEl.style.color = '#f4d38d';
+      this.enemyNameEl.classList.remove('is-boss');
+      this.enemySubEl.textContent = `${(runtime.floorTransitionTimer ?? 0).toFixed(1)}s 后遇敌`;
+      this.enemyHpTextEl.textContent = '御剑前行中';
       this.enemyHpFillEl.style.width = '0%';
     }
     this.dpsTextEl.textContent = `秒伤 ${formatNum(runtime.dpsSample)}`;
