@@ -803,7 +803,7 @@ export class TalentTreeModal {
       ctx.stroke();
     }
 
-    // 1. 六环星盘装饰圆环与阶梯费用标注
+    // 1. 六环星盘装饰圆环
     const rings = [268, 425, 620, 875, 1215, 1555, 1910];
     ctx.lineWidth = 1.4;
     for (let i = 0; i < rings.length; i += 1) {
@@ -816,24 +816,6 @@ export class TalentTreeModal {
       ctx.beginPath();
       ctx.arc(0, 0, rings[i], 0, Math.PI * 2);
       ctx.stroke();
-    }
-
-    // 六环费用刻度水印
-    const zoneLabels = [
-      { r: 225, txt: '一环·1~3点' },
-      { r: 515, txt: '二环·2~10点' },
-      { r: 775, txt: '三环·3~18点' },
-      { r: 1120, txt: '四环·5~26点' },
-      { r: 1460, txt: '五环·7~36点' },
-      { r: 1810, txt: '六环·10~50点' },
-    ];
-    ctx.font = '600 22px "JetBrains Mono", "PingFang SC", sans-serif';
-    ctx.fillStyle = 'rgba(170, 196, 224, 0.5)';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    const labelAng = (-126 * Math.PI) / 180;
-    for (const zl of zoneLabels) {
-      ctx.fillText(zl.txt, Math.cos(labelAng) * zl.r, Math.sin(labelAng) * zl.r);
     }
 
     const sectorAngles = [
