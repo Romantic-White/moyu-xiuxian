@@ -2824,6 +2824,27 @@ button:disabled {
   border-color: var(--accent-jade);
 }
 
+.talent-search-count {
+  padding: 5px 10px;
+  border-radius: 7px;
+  border: 1px solid rgba(242, 193, 90, 0.45);
+  background: rgba(242, 193, 90, 0.14);
+  color: #ffe299;
+  font-size: 13px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.talent-search-count.empty {
+  border-color: rgba(222, 99, 82, 0.42);
+  background: rgba(222, 99, 82, 0.14);
+  color: #ffaba0;
+}
+
+.talent-search-count.hidden {
+  display: none;
+}
+
 .talent-tools {
   display: flex;
   align-items: center;

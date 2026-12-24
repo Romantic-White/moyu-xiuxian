@@ -19,6 +19,7 @@ export class TalentTreeModal {
   private ptsBadgeEl: HTMLElement | null = null;
   private ascBtnEl: HTMLButtonElement | null = null;
   private searchInputEl: HTMLInputElement | null = null;
+  private searchCountEl: HTMLElement | null = null;
   private engine: GameEngine | null = null;
 
   private panX = 0;
@@ -34,7 +35,6 @@ export class TalentTreeModal {
   private hoveredId: string | null = null;
   private previewPath: string[] = [];
   private searchMatches: TalentNodeDef[] = [];
-  private searchCursor = 0;
   private rafId: number | null = null;
   private resizeObs: ResizeObserver | null = null;
   private width = 960;
@@ -47,7 +47,6 @@ export class TalentTreeModal {
     this.hoveredId = null;
     this.previewPath = [];
     this.searchMatches = [];
-    this.searchCursor = 0;
 
     host.innerHTML = `
       <div class="modal-backdrop talent-backdrop">
@@ -60,8 +59,7 @@ export class TalentTreeModal {
 
             <div class="talent-search-wrap">
               <input class="talent-search-input" type="text" placeholder="搜索名称、效果 或 #编号（如：出战槽、出战位、会心、#15）" data-t-search />
-              <button class="talent-mini-btn" type="button" data-t-prev title="上一个匹配">‹</button>
-              <button class="talent-mini-btn" type="button" data-t-next title="下一个匹配">›</button>
+              <span class="talent-search-count mono hidden" data-t-match-count></span>
             </div>
 
             <div class="talent-tools">
@@ -93,14 +91,12 @@ export class TalentTreeModal {
     this.ptsBadgeEl = host.querySelector<HTMLElement>('[data-t-pts]');
     this.ascBtnEl = host.querySelector<HTMLButtonElement>('[data-t-ascend]');
     this.searchInputEl = host.querySelector<HTMLInputElement>('[data-t-search]');
+    this.searchCountEl = host.querySelector<HTMLElement>('[data-t-match-count]');
 
     const stage = host.querySelector<HTMLElement>('[data-t-stage]');
     if (stage) {
       this.resizeCanvas(stage);
-      // 默认聚焦太初原点附近（清晰展示内/中环星点与中文名，避免一进门缩太小看不清）
-      this.panX = 0;
-      this.panY = 0;
-      this.zoom = 0.96;
+      this.fitOverview();
       this.resizeObs = new ResizeObserver(() => this.resizeCanvas(stage));
       this.resizeObs.observe(stage);
     }
@@ -141,8 +137,6 @@ export class TalentTreeModal {
     this.searchInputEl?.addEventListener('input', () => {
       this.updateSearch(this.searchInputEl?.value ?? '');
     });
-    host.querySelector('[data-t-prev]')?.addEventListener('click', () => this.jumpSearch(-1));
-    host.querySelector('[data-t-next]')?.addEventListener('click', () => this.jumpSearch(1));
 
     this.bindCanvasEvents();
     this.startLoop();
@@ -219,7 +213,10 @@ export class TalentTreeModal {
     const q = raw.trim().toLowerCase();
     if (!q) {
       this.searchMatches = [];
-      this.searchCursor = 0;
+      if (this.searchCountEl) {
+        this.searchCountEl.textContent = '';
+        this.searchCountEl.classList.add('hidden');
+      }
       return;
     }
     this.searchMatches = TALENT_TREE.nodes.filter((n) => {
@@ -232,23 +229,12 @@ export class TalentTreeModal {
         SECTOR_META[n.sector].name.toLowerCase().includes(q)
       );
     });
-    this.searchCursor = 0;
-    if (this.searchMatches.length > 0) {
-      this.focusNode(this.searchMatches[0]);
+    // 保持当前视角不动，直接以动态框选标注全部命中星点
+    if (this.searchCountEl) {
+      this.searchCountEl.textContent = `命中 ${this.searchMatches.length}`;
+      this.searchCountEl.classList.remove('hidden');
+      this.searchCountEl.classList.toggle('empty', this.searchMatches.length === 0);
     }
-  }
-
-  private jumpSearch(delta: number): void {
-    if (this.searchMatches.length === 0) return;
-    this.searchCursor =
-      (this.searchCursor + delta + this.searchMatches.length) % this.searchMatches.length;
-    this.focusNode(this.searchMatches[this.searchCursor]);
-  }
-
-  private focusNode(node: TalentNodeDef): void {
-    this.zoom = Math.max(1.08, this.zoom);
-    this.panX = -node.x * this.zoom;
-    this.panY = -node.y * this.zoom;
   }
 
   private bindCanvasEvents(): void {
@@ -422,7 +408,6 @@ export class TalentTreeModal {
     const allocated = new Set<string>(engine.save.talentNodes ?? ['origin']);
     allocated.add('origin');
     const previewSet = new Set<string>(this.previewPath);
-    const searchSet = new Set<string>(this.searchMatches.map((n) => n.id));
     const avail = getAvailableTalentPoints(engine.save);
     const previewCost = getPathTalentCost(this.previewPath);
     const previewAffordable = this.previewPath.length > 0 && previewCost <= avail;
@@ -451,7 +436,44 @@ export class TalentTreeModal {
     ctx.translate(w / 2 + this.panX, h / 2 + this.panY);
     ctx.scale(this.zoom, this.zoom);
 
-    // 1. 12 层同心星盘装饰圆环与 POE 阶梯环域标注（600 星巨型星座盘，离原点越远消耗越高）
+    // 0. 五大星域背景扇区渐变色块与边界星线（总览一眼区分五大流派方位）
+    const sectorWedges: Array<{
+      id: 'sword' | 'pet' | 'body' | 'fortune' | 'thunder';
+      deg: number;
+      rgb: string;
+    }> = [
+      { id: 'sword', deg: -90, rgb: '88, 224, 186' },
+      { id: 'pet', deg: -18, rgb: '120, 224, 143' },
+      { id: 'body', deg: 54, rgb: '240, 134, 101' },
+      { id: 'fortune', deg: 126, rgb: '242, 193, 90' },
+      { id: 'thunder', deg: 198, rgb: '182, 132, 232' },
+    ];
+    for (const sw of sectorWedges) {
+      const startRad = ((sw.deg - 36) * Math.PI) / 180;
+      const endRad = ((sw.deg + 36) * Math.PI) / 180;
+      const grad = ctx.createRadialGradient(0, 0, 80, 0, 0, 1880);
+      grad.addColorStop(0, `rgba(${sw.rgb}, 0.03)`);
+      grad.addColorStop(0.28, `rgba(${sw.rgb}, 0.11)`);
+      grad.addColorStop(0.68, `rgba(${sw.rgb}, 0.14)`);
+      grad.addColorStop(0.94, `rgba(${sw.rgb}, 0.08)`);
+      grad.addColorStop(1, `rgba(${sw.rgb}, 0)`);
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.arc(0, 0, 1880, startRad, endRad);
+      ctx.closePath();
+      ctx.fill();
+
+      // 扇区分界细线
+      ctx.strokeStyle = 'rgba(180, 206, 232, 0.14)';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(Math.cos(startRad) * 95, Math.sin(startRad) * 95);
+      ctx.lineTo(Math.cos(startRad) * 1820, Math.sin(startRad) * 1820);
+      ctx.stroke();
+    }
+
+    // 1. 12 层同心星盘装饰圆环与 POE 阶梯环域标注（离原点越远消耗越高）
     const rings = [125, 248, 355, 485, 605, 775, 925, 1045, 1262, 1368, 1595, 1720];
     ctx.lineWidth = 1.1;
     for (let i = 0; i < rings.length; i += 1) {
@@ -499,13 +521,17 @@ export class TalentTreeModal {
       ctx.lineTo(Math.cos(rad) * 1745, Math.sin(rad) * 1745);
       ctx.stroke();
 
-      // 星域外环水印标题
-      const lx = Math.cos(rad) * 1815;
-      const ly = Math.sin(rad) * 1815;
-      ctx.font = '700 28px "Noto Serif SC", "PingFang SC", sans-serif';
-      ctx.fillStyle = `${SECTOR_META[sa.id].color}bb`;
+      // 星域外环水印标题（总览下亦清晰可辨）
+      const lx = Math.cos(rad) * 1830;
+      const ly = Math.sin(rad) * 1830;
+      ctx.font = '700 44px "Noto Serif SC", "PingFang SC", sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
+      ctx.lineJoin = 'round';
+      ctx.lineWidth = 5;
+      ctx.strokeStyle = 'rgba(6, 10, 16, 0.88)';
+      ctx.strokeText(SECTOR_META[sa.id].name, lx, ly);
+      ctx.fillStyle = `${SECTOR_META[sa.id].color}dd`;
       ctx.fillText(SECTOR_META[sa.id].name, lx, ly);
     }
 
@@ -553,26 +579,16 @@ export class TalentTreeModal {
     }
 
     // 3. 绘制星辰节点（原点 / 小星 / 金色名宿 / 紫色六边形天道基石）
-    const pulse = 0.5 + 0.5 * Math.sin(t * 4);
     for (const n of TALENT_TREE.nodes) {
       if (n.x < minWX || n.x > maxWX || n.y < minWY || n.y > maxWY) continue;
       const isAlloc = allocated.has(n.id);
       const isReach = reachable.has(n.id);
       const isPrev = previewSet.has(n.id);
       const isHover = this.hoveredId === n.id;
-      const isMatch = searchSet.has(n.id);
       const secColor = SECTOR_META[n.sector].color;
 
       ctx.save();
       ctx.translate(n.x, n.y);
-
-      if (isMatch) {
-        ctx.strokeStyle = `rgba(242, 193, 90, ${0.55 + pulse * 0.45})`;
-        ctx.lineWidth = 2.5;
-        ctx.beginPath();
-        ctx.arc(0, 0, (n.tier === 'keystone' ? 30 : 20) + pulse * 4, 0, Math.PI * 2);
-        ctx.stroke();
-      }
 
       const canAffordSingle = avail >= n.cost;
       if (n.tier === 'origin') {
@@ -683,6 +699,84 @@ export class TalentTreeModal {
       }
 
       ctx.restore();
+    }
+
+    // 4. 搜索命中节点动态框选覆盖层（不移动视角，按屏幕像素自适应保证总览下同样一眼醒目）
+    if (this.searchMatches.length > 0) {
+      const invZ = 1 / Math.max(0.14, this.zoom);
+      const breath = Math.sin(t * 5.2) * (3.5 * invZ);
+      const ripplePhase = (t * 0.85) % 1;
+      const lw = Math.max(2.2, 2.4 * invZ);
+      const showMatchLabels = this.searchMatches.length <= 16;
+
+      for (const n of this.searchMatches) {
+        if (n.x < minWX || n.x > maxWX || n.y < minWY || n.y > maxWY) continue;
+        const baseHalf = Math.max(
+          n.tier === 'keystone' ? 32 : n.tier === 'notable' ? 24 : 18,
+          17 * invZ
+        );
+        const boxR = baseHalf + breath;
+        const arm = boxR * 0.44;
+
+        ctx.save();
+        ctx.translate(n.x, n.y);
+
+        // 柔和扩散雷达波纹
+        const rippleR = baseHalf * (0.9 + ripplePhase * 1.15);
+        ctx.strokeStyle = `rgba(255, 224, 102, ${(1 - ripplePhase) * 0.7})`;
+        ctx.lineWidth = Math.max(1.5, 1.8 * invZ);
+        ctx.beginPath();
+        ctx.arc(0, 0, rippleR, 0, Math.PI * 2);
+        ctx.stroke();
+
+        // 框内暖金聚光底
+        ctx.fillStyle = 'rgba(255, 214, 102, 0.15)';
+        ctx.fillRect(-boxR, -boxR, boxR * 2, boxR * 2);
+
+        // 四角动态狙击框选（先深色描边再鎏金亮边）
+        const drawBrackets = (color: string, width: number) => {
+          ctx.strokeStyle = color;
+          ctx.lineWidth = width;
+          ctx.lineCap = 'square';
+          ctx.beginPath();
+          // 左上
+          ctx.moveTo(-boxR, -boxR + arm);
+          ctx.lineTo(-boxR, -boxR);
+          ctx.lineTo(-boxR + arm, -boxR);
+          // 右上
+          ctx.moveTo(boxR - arm, -boxR);
+          ctx.lineTo(boxR, -boxR);
+          ctx.lineTo(boxR, -boxR + arm);
+          // 右下
+          ctx.moveTo(boxR, boxR - arm);
+          ctx.lineTo(boxR, boxR);
+          ctx.lineTo(boxR - arm, boxR);
+          // 左下
+          ctx.moveTo(-boxR + arm, boxR);
+          ctx.lineTo(-boxR, boxR);
+          ctx.lineTo(-boxR, boxR - arm);
+          ctx.stroke();
+        };
+        drawBrackets('rgba(6, 10, 16, 0.9)', lw + 2.4 * invZ);
+        drawBrackets('#ffe066', lw);
+
+        // 命中数量较少时，直接在框选下方以屏幕自适应清晰字号标出星名
+        if (showMatchLabels && this.zoom < 0.62) {
+          const fs = Math.round(13.5 * invZ);
+          ctx.font = `700 ${fs}px "PingFang SC", "Microsoft YaHei", sans-serif`;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'top';
+          ctx.lineJoin = 'round';
+          ctx.lineWidth = 3.2 * invZ;
+          ctx.strokeStyle = 'rgba(6, 10, 16, 0.94)';
+          const ly = boxR + 4 * invZ;
+          ctx.strokeText(n.name, 0, ly);
+          ctx.fillStyle = '#fff0a6';
+          ctx.fillText(n.name, 0, ly);
+        }
+
+        ctx.restore();
+      }
     }
 
     ctx.restore();
