@@ -92,6 +92,11 @@ export class AppView {
   private lastPanelSig = '';
   private lastLogSig = '';
   private lastModalSig = '';
+  private sidePointerDown = false;
+  private sideRenderDeferred = false;
+  private inSideClickAction = false;
+  private lastSideAutoRenderAt = 0;
+  private lastSideActAt = 0;
   private sideResizeObserver: ResizeObserver | null = null;
   private adjustRafId: number | null = null;
 
@@ -443,60 +448,88 @@ export class AppView {
       }
     });
 
+    const releaseSidePointer = (): void => {
+      if (!this.sidePointerDown) return;
+      window.setTimeout(() => {
+        this.sidePointerDown = false;
+        if (this.sideRenderDeferred) {
+          this.sideRenderDeferred = false;
+          this.syncAll(true);
+        }
+      }, 0);
+    };
+    this.sideBodyEl.addEventListener('pointerdown', (ev) => {
+      if ((ev.target as HTMLElement).closest('[data-act]')) {
+        this.sidePointerDown = true;
+      }
+    });
+    window.addEventListener('pointerup', releaseSidePointer);
+    window.addEventListener('pointercancel', releaseSidePointer);
+    window.addEventListener('blur', releaseSidePointer);
+
     this.sideBodyEl.addEventListener('click', (ev) => {
       const target = (ev.target as HTMLElement).closest<HTMLElement>('[data-act]');
       if (!target) return;
+      if ((target as HTMLButtonElement).disabled) return;
+      this.sidePointerDown = false;
+      this.sideRenderDeferred = false;
+      this.inSideClickAction = true;
+      this.lastSideActAt = performance.now();
       const act = target.dataset.act;
       const id = target.dataset.id ?? '';
-      if (act === 'equip') this.engine.equipItem(id);
-      else if (act === 'unequip') this.engine.unequipSlot(id as keyof GameEngine['save']['equipped']);
-      else if (act === 'lock') this.engine.toggleItemLock(id);
-      else if (act === 'unlock-all') this.engine.unlockAllBagItems();
-      else if (act === 'expand-bag') this.engine.expandBag();
-      else if (act === 'salvage') this.engine.salvageItem(id);
-      else if (act === 'equip-best') this.engine.equipBestAll();
-      else if (act === 'salvage-weaker') this.engine.salvageWeakerAll();
-      else if (act === 'forge') this.engine.forgeEquipment();
-      else if (act === 'toggle-salvage-popover') {
-        if (this.salvagePopoverOpen) {
-          this.closeSalvagePopover();
-        } else {
-          this.openSalvagePopover(target);
+      try {
+        if (act === 'equip') this.engine.equipItem(id);
+        else if (act === 'unequip') this.engine.unequipSlot(id as keyof GameEngine['save']['equipped']);
+        else if (act === 'lock') this.engine.toggleItemLock(id);
+        else if (act === 'unlock-all') this.engine.unlockAllBagItems();
+        else if (act === 'expand-bag') this.engine.expandBag();
+        else if (act === 'salvage') this.engine.salvageItem(id);
+        else if (act === 'equip-best') this.engine.equipBestAll();
+        else if (act === 'salvage-weaker') this.engine.salvageWeakerAll();
+        else if (act === 'forge') this.engine.forgeEquipment();
+        else if (act === 'toggle-salvage-popover') {
+          if (this.salvagePopoverOpen) {
+            this.closeSalvagePopover();
+          } else {
+            this.openSalvagePopover(target);
+          }
+        } else if (act === 'set-auto-salvage') this.engine.setAutoSalvageRarity(Number(id));
+        else if (act === 'set-bulk-mode') {
+          this.bulkMode = id as BulkMode;
+          this.lastPanelSig = '';
+          this.renderSidePanel();
+        } else if (act === 'set-skill-sub') {
+          this.skillSubTab = id as SkillSubTab;
+          this.lastPanelSig = '';
+          this.renderSidePanel();
+        } else if (act === 'set-cult-sub') {
+          this.cultivateSubTab = id as CultivateSubTab;
+          this.lastPanelSig = '';
+          this.renderSidePanel();
+        } else if (act === 'avg-equipped-skills') this.engine.upgradeEquippedSkillsAverage();
+        else if (act === 'avg-passives') this.engine.upgradePassivesAverage();
+        else if (act === 'avg-active-pets') this.engine.upgradeActivePetsAverage();
+        else if (act === 'avg-roots') this.engine.upgradeRootsAverage();
+        else if (act === 'avg-pills') this.engine.brewPillsAverage();
+        else if (act === 'avg-enhance') this.engine.enhanceSlotsAverage();
+        else if (act === 'upgrade-skill') this.engine.upgradeSkill(id as SkillId, this.bulkMode);
+        else if (act === 'toggle-skill-equip') this.engine.toggleEquipSkill(id as ActiveSkillId);
+        else if (act === 'enhance-slot') this.engine.enhanceSlot(id as keyof GameEngine['save']['slotEnhance'], this.bulkMode);
+        else if (act === 'upgrade-root') this.engine.upgradeRoot(id as ElementRootId, this.bulkMode);
+        else if (act === 'pet-upgrade') this.engine.upgradeOrUnlockPet(id as PetId, this.bulkMode);
+        else if (act === 'pet-activate') this.engine.setActivePet(id as PetId);
+        else if (act === 'brew-pill') this.engine.brewPill(id as PillId, this.bulkMode);
+        else if (act === 'bag-prev') {
+          this.bagPage = Math.max(0, this.bagPage - 1);
+          this.lastPanelSig = '';
+          this.renderSidePanel();
+        } else if (act === 'bag-next') {
+          this.bagPage += 1;
+          this.lastPanelSig = '';
+          this.renderSidePanel();
         }
-      } else if (act === 'set-auto-salvage') this.engine.setAutoSalvageRarity(Number(id));
-      else if (act === 'set-bulk-mode') {
-        this.bulkMode = id as BulkMode;
-        this.lastPanelSig = '';
-        this.renderSidePanel();
-      } else if (act === 'set-skill-sub') {
-        this.skillSubTab = id as SkillSubTab;
-        this.lastPanelSig = '';
-        this.renderSidePanel();
-      } else if (act === 'set-cult-sub') {
-        this.cultivateSubTab = id as CultivateSubTab;
-        this.lastPanelSig = '';
-        this.renderSidePanel();
-      } else if (act === 'avg-equipped-skills') this.engine.upgradeEquippedSkillsAverage();
-      else if (act === 'avg-passives') this.engine.upgradePassivesAverage();
-      else if (act === 'avg-active-pets') this.engine.upgradeActivePetsAverage();
-      else if (act === 'avg-roots') this.engine.upgradeRootsAverage();
-      else if (act === 'avg-pills') this.engine.brewPillsAverage();
-      else if (act === 'avg-enhance') this.engine.enhanceSlotsAverage();
-      else if (act === 'upgrade-skill') this.engine.upgradeSkill(id as SkillId, this.bulkMode);
-      else if (act === 'toggle-skill-equip') this.engine.toggleEquipSkill(id as ActiveSkillId);
-      else if (act === 'enhance-slot') this.engine.enhanceSlot(id as keyof GameEngine['save']['slotEnhance'], this.bulkMode);
-      else if (act === 'upgrade-root') this.engine.upgradeRoot(id as ElementRootId, this.bulkMode);
-      else if (act === 'pet-upgrade') this.engine.upgradeOrUnlockPet(id as PetId, this.bulkMode);
-      else if (act === 'pet-activate') this.engine.setActivePet(id as PetId);
-      else if (act === 'brew-pill') this.engine.brewPill(id as PillId, this.bulkMode);
-      else if (act === 'bag-prev') {
-        this.bagPage = Math.max(0, this.bagPage - 1);
-        this.lastPanelSig = '';
-        this.renderSidePanel();
-      } else if (act === 'bag-next') {
-        this.bagPage += 1;
-        this.lastPanelSig = '';
-        this.renderSidePanel();
+      } finally {
+        this.inSideClickAction = false;
       }
     });
 
@@ -712,11 +745,22 @@ export class AppView {
     this.renderLogs(force);
 
     const sig = this.computePanelSignature();
-    if (force || sig !== this.lastPanelSig) {
-      this.lastPanelSig = sig;
-      this.renderSidePanel();
-      if (this.activeTab === 'bag') {
-        this.scheduleBagFitCheck();
+    const immediate = force || this.inSideClickAction;
+    if (immediate || sig !== this.lastPanelSig) {
+      if (this.sidePointerDown && !immediate) {
+        this.sideRenderDeferred = true;
+      } else {
+        const now = performance.now();
+        const inRapidClickWindow = !immediate && now - this.lastSideActAt < 900;
+        const backgroundThrottled = !immediate && now - this.lastSideAutoRenderAt < 450;
+        if (immediate || (!inRapidClickWindow && !backgroundThrottled)) {
+          this.lastPanelSig = sig;
+          this.lastSideAutoRenderAt = now;
+          this.renderSidePanel();
+          if (this.activeTab === 'bag') {
+            this.scheduleBagFitCheck();
+          }
+        }
       }
     }
 
@@ -843,7 +887,7 @@ export class AppView {
       return `${lv}:${p.count}:${p.canAfford ? 1 : 0}`;
     }).join(',');
     const avgEnh = this.engine.previewAverageEnhance();
-    return `refine#${fmt}#${this.bulkMode}#${avgEnh}#${save.playerLevel}#${save.maxFloor}#${save.totalKills}#${this.engine.stats.combatPower}#${enhSig}`;
+    return `refine#${fmt}#${this.bulkMode}#${avgEnh}#${save.playerLevel}#${save.maxFloor}#${this.engine.stats.combatPower}#${enhSig}`;
   }
 
   private renderSidePanel(): void {

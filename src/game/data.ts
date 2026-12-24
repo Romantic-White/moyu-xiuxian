@@ -45,47 +45,46 @@ export function levelScale(lv: number): number {
 }
 
 /**
- * 妖兽「曲线 → 垂直阶梯跃迁 → 曲线 → 垂直阶梯跃迁」分段成长模型：
- * - 每 20 层（2 大秘境）为一个完整成长阶梯段：
- *   - 段内（pos = 0..19）：平滑曲线上升（1.00× → 1.55×）
- *   - 跨段（20→21, 40→41 ...）：垂直阶梯跃迁（立刻抬升 +15% ~ +52% 形成清晰门槛）
- *   - 每 100 层（100→101, 200→201 ...）：额外叠加大境断层垂直跃迁（×1.20 ~ ×1.55）
- * - 1 层 = 1.00×，600 层 ≈ 2.9e8×，万层无浮点 Infinity 溢出
+ * 阶梯式阈值难度曲线（「平缓刷宝平台 → 垂直阶梯瓶颈 → 破壁爽推」）：
+ * - 每 10 层一个秘境平台（段内平缓 1.00× → 1.18×，突破门槛后顺畅推本秘境）
+ * - 每 20 层中阶垂直阶梯（小门槛 ×1.52 ~ ×1.09，检验当前秘境装备与养成）
+ * - 每 50 层硬阈值断层（大瓶颈 ×2.95 ~ ×1.22，50 层精准对齐首次兵解飞升门槛）
+ * - 每 100 层大境天堑额外叠加垂直跃迁（×1.55 ~ ×1.14）
  */
 export function enemyPowerMult(floor: number): number {
   const f = Math.max(1, Math.floor(floor)) - 1;
-  const tier = Math.floor(f / 20);
-  const pos = f % 20;
+  const pos10 = f % 10;
 
-  // 段内平滑曲线：0 -> 1.00×, 10 -> 1.24×, 19 -> 1.55×
-  const intraCurve = 1 + 0.018 * pos + 0.00058 * pos * pos;
+  // 10 层秘境平台内平缓微升
+  const intra = 1 + 0.014 * pos10 + 0.0006 * pos10 * pos10;
 
-  // 跨 20 层阶梯垂直跃迁（随层段平滑递减倍率，防止后期溢出）
-  const t1 = Math.min(tier, 5); // 1..100 层（5 段）
-  const t2 = Math.max(0, Math.min(tier - 5, 15)); // 101..400 层（15 段）
-  const t3 = Math.max(0, Math.min(tier - 20, 40)); // 401..1200 层（40 段）
-  const t4 = Math.max(0, tier - 60); // 1201+ 层
+  // 早期平滑抬底（1 层保持轻快开局，10~49 层逐步抬升并自然衔接 50 层首道硬阈值）
+  const earlyRamp = 1 + Math.min(f, 49) * 0.56;
 
-  const tierStepBase =
-    Math.pow(2.35, t1) *
-    Math.pow(1.78, t2) *
-    Math.pow(1.62, t3) *
-    Math.pow(1.38, t4);
+  // 每 20 层中阶垂直阶梯（21, 41, 61 ...）
+  const s20 = Math.floor(f / 20);
+  const step20 =
+    Math.pow(1.52, Math.min(s20, 5)) *
+    Math.pow(1.32, Math.max(0, Math.min(s20 - 5, 10))) *
+    Math.pow(1.16, Math.max(0, Math.min(s20 - 15, 25))) *
+    Math.pow(1.09, Math.max(0, s20 - 40));
 
-  // 每 100 层大境断层垂直阶梯（101, 201, 301 ...）
-  const century = Math.floor(f / 100);
-  const c1 = Math.min(century, 1);
-  const c2 = Math.max(0, Math.min(century - 1, 3));
-  const c3 = Math.max(0, Math.min(century - 4, 8));
-  const c4 = Math.max(0, century - 12);
+  // 每 50 层硬阈值大瓶颈（51, 101, 151, 201 ...）
+  const s50 = Math.floor(f / 50);
+  const step50 =
+    Math.pow(2.95, Math.min(s50, 2)) *
+    Math.pow(1.75, Math.max(0, Math.min(s50 - 2, 4))) *
+    Math.pow(1.36, Math.max(0, Math.min(s50 - 6, 8))) *
+    Math.pow(1.22, Math.max(0, s50 - 14));
 
-  const centuryCliff =
-    Math.pow(1.55, c1) *
-    Math.pow(1.32, c2) *
-    Math.pow(1.28, c3) *
-    Math.pow(1.2, c4);
+  // 每 100 层大境天堑额外断层（101, 201, 301 ...）
+  const c100 = Math.floor(f / 100);
+  const cliff100 =
+    Math.pow(1.55, Math.min(c100, 3)) *
+    Math.pow(1.24, Math.max(0, Math.min(c100 - 3, 7))) *
+    Math.pow(1.14, Math.max(0, c100 - 10));
 
-  return tierStepBase * centuryCliff * intraCurve;
+  return earlyRamp * intra * step20 * step50 * cliff100;
 }
 
 /** 根据无限道行等级返回纯境界名：0~2699 每 100 级一小阶、每 300 级一大境，2700+ 统一为鸿蒙 */
@@ -513,11 +512,12 @@ export function getMaxActivePets(talentBonus = 0): number {
   return Math.min(5, 1 + Math.max(0, talentBonus));
 }
 
-/** 中后期平滑费用增长曲线：前期保持原有节奏，14级后平滑过渡为万层可达的多项式缩放 */
+/** 中后期平滑费用增长曲线：保持升级决策节奏，防止灵石充裕后瞬间点满百级 */
 function softExpScale(level: number, rate: number, pivot = 14): number {
   const lv = Math.max(0, level);
-  if (lv <= pivot) return Math.pow(rate, lv);
-  return Math.pow(rate, pivot) * Math.pow(1 + (lv - pivot) * 0.28, 2.35);
+  const effPivot = Math.min(18, pivot + 3);
+  if (lv <= effPivot) return Math.pow(rate, lv);
+  return Math.pow(rate, effPivot) * Math.pow(1 + (lv - effPivot) * 0.34, 2.75);
 }
 
 export const ACTIVE_SKILL_ORDER: ActiveSkillId[] = [

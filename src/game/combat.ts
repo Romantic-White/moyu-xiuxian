@@ -45,14 +45,15 @@ function createSingleEnemy(
   const theme = overrideTheme ?? getSecretRealmTheme(floor);
   const scale = levelScale(floor);
   const powerMult = enemyPowerMult(floor);
-  const atkMult = Math.pow(powerMult, 0.78);
+  const atkMult = Math.pow(powerMult, 0.76);
+  const defTier = 1 + Math.floor((floor - 1) / 50) * 0.25;
   const realmTierBump = 1 + Math.floor((floor - 1) / 10) * 0.14;
   const rewardScale = Math.pow(Math.max(1, floor), 1.38) * (1 + floor * 0.01);
 
   if (isBoss) {
     const tpl = theme.bosses[(floor - 1) % theme.bosses.length];
     const rMeta = MONSTER_RARITIES[tpl.rarity];
-    const maxHp = Math.round(1450 * scale * powerMult * realmTierBump * rMeta.hpMult);
+    const maxHp = Math.round(2200 * scale * powerMult * realmTierBump * rMeta.hpMult);
     return {
       id: enemyUid++,
       slotIndex,
@@ -64,8 +65,8 @@ function createSingleEnemy(
       level: floor + 2,
       maxHp,
       hp: maxHp,
-      atk: Math.round(40 * scale * atkMult * realmTierBump * (tpl.rarity === 'ancient' ? 1.12 : 1)),
-      def: Math.round(28 * scale * realmTierBump),
+      atk: Math.round(32 * scale * atkMult * realmTierBump * (tpl.rarity === 'ancient' ? 1.12 : 1)),
+      def: Math.round(52 * scale * defTier * realmTierBump),
       atkInterval: 1.65,
       atkTimer: 1.1,
       qiReward: Math.round(24 * rewardScale * rMeta.rewardMult),
@@ -88,7 +89,7 @@ function createSingleEnemy(
   const mutantHpMult = isMutant ? 1.85 : 1.0;
   const mutantRewardMult = isMutant ? 2.6 : 1.0;
   const maxHp = Math.round(
-    240 * scale * powerMult * realmTierBump * escortMult * rMeta.hpMult * mutantHpMult * (0.9 + Math.random() * 0.2)
+    220 * scale * powerMult * realmTierBump * escortMult * rMeta.hpMult * mutantHpMult * (0.9 + Math.random() * 0.2)
   );
   return {
     id: enemyUid++,
@@ -102,8 +103,8 @@ function createSingleEnemy(
     level: floor + (isMutant ? 2 : 0),
     maxHp,
     hp: maxHp,
-    atk: Math.round(18 * scale * atkMult * realmTierBump * (isEscort ? 0.8 : isMutant ? 1.22 : 1.0)),
-    def: Math.round(17 * scale * realmTierBump * escortMult * (isMutant ? 1.12 : 1.0)),
+    atk: Math.round(11 * scale * atkMult * realmTierBump * (isEscort ? 0.8 : isMutant ? 1.22 : 1.0)),
+    def: Math.round(28 * scale * defTier * realmTierBump * escortMult * (isMutant ? 1.15 : 1.0)),
     atkInterval: 1.85 + slotIndex * 0.2,
     atkTimer: 0.9 + slotIndex * 0.5,
     qiReward: Math.max(3, Math.round(4.5 * rewardScale * escortMult * rMeta.rewardMult * mutantRewardMult)),
@@ -125,11 +126,12 @@ export function spawnTowerWave(stage: number): EnemyState[] {
   const floor = cfg.powerScaleFloor;
   const scale = levelScale(floor);
   const powerMult = enemyPowerMult(floor);
-  const atkMult = Math.pow(powerMult, 0.78);
+  const atkMult = Math.pow(powerMult, 0.76);
+  const defTier = 1 + Math.floor((floor - 1) / 50) * 0.25;
   const realmTierBump = 1 + Math.floor((floor - 1) / 10) * 0.14;
   const rewardScale = Math.pow(Math.max(1, floor), 1.4) * (1 + floor * 0.012);
   const theme = getSecretRealmByIndex(cfg.realmIndex);
-  const maxHp = Math.round(2100 * scale * powerMult * realmTierBump);
+  const maxHp = Math.round(2800 * scale * powerMult * realmTierBump);
 
   const boss: EnemyState = {
     id: enemyUid++,
@@ -143,8 +145,8 @@ export function spawnTowerWave(stage: number): EnemyState[] {
     level: floor + 5,
     maxHp,
     hp: maxHp,
-    atk: Math.round(46 * scale * atkMult * realmTierBump),
-    def: Math.round(32 * scale * realmTierBump),
+    atk: Math.round(36 * scale * atkMult * realmTierBump),
+    def: Math.round(58 * scale * defTier * realmTierBump),
     atkInterval: 1.6,
     atkTimer: 1.05,
     qiReward: Math.round(65 * rewardScale),
@@ -202,10 +204,11 @@ export function spawnSwordTrialWave(stage: number): EnemyState[] {
   const floor = cfg.powerScaleFloor;
   const scale = levelScale(floor);
   const powerMult = enemyPowerMult(floor);
-  const atkMult = Math.pow(powerMult, 0.76);
+  const atkMult = Math.pow(powerMult, 0.74);
+  const defTier = 1 + Math.floor((floor - 1) / 50) * 0.25;
   const realmTierBump = 1 + Math.floor((floor - 1) / 10) * 0.14;
   const rewardScale = Math.pow(Math.max(1, floor), 1.38) * (1 + floor * 0.01);
-  const maxHp = Math.round(1350 * scale * powerMult * realmTierBump);
+  const maxHp = Math.round(1800 * scale * powerMult * realmTierBump);
   return [
     {
       id: enemyUid++,
@@ -220,8 +223,8 @@ export function spawnSwordTrialWave(stage: number): EnemyState[] {
       level: floor + 3,
       maxHp,
       hp: maxHp,
-      atk: Math.max(2, Math.round(6 * scale * atkMult * realmTierBump)),
-      def: Math.round(36 * scale * realmTierBump),
+      atk: Math.max(2, Math.round(5 * scale * atkMult * realmTierBump)),
+      def: Math.round(68 * scale * defTier * realmTierBump),
       atkInterval: 2.6,
       atkTimer: 2.0,
       qiReward: Math.round(45 * rewardScale),
@@ -244,7 +247,8 @@ export function spawnHuntTrialWave(stage: number): EnemyState[] {
   const floor = cfg.powerScaleFloor;
   const scale = levelScale(floor);
   const powerMult = enemyPowerMult(floor);
-  const atkMult = Math.pow(powerMult, 0.78);
+  const atkMult = Math.pow(powerMult, 0.76);
+  const defTier = 1 + Math.floor((floor - 1) / 50) * 0.25;
   const realmTierBump = 1 + Math.floor((floor - 1) / 10) * 0.14;
   const rewardScale = Math.pow(Math.max(1, floor), 1.4) * (1 + floor * 0.012);
   const makeTwin = (
@@ -252,7 +256,7 @@ export function spawnHuntTrialWave(stage: number): EnemyState[] {
     slotIndex: number,
     suffix: string
   ): EnemyState => {
-    const maxHp = Math.round(1450 * scale * powerMult * realmTierBump);
+    const maxHp = Math.round(2000 * scale * powerMult * realmTierBump);
     return {
       id: enemyUid++,
       slotIndex,
@@ -266,8 +270,8 @@ export function spawnHuntTrialWave(stage: number): EnemyState[] {
       level: floor + 4,
       maxHp,
       hp: maxHp,
-      atk: Math.round(38 * scale * atkMult * realmTierBump),
-      def: Math.round(30 * scale * realmTierBump),
+      atk: Math.round(30 * scale * atkMult * realmTierBump),
+      def: Math.round(54 * scale * defTier * realmTierBump),
       atkInterval: 1.8 + slotIndex * 0.12,
       atkTimer: 1.0 + slotIndex * 0.45,
       qiReward: Math.round(42 * rewardScale),
