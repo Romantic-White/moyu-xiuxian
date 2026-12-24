@@ -760,11 +760,11 @@ export class AppView {
           : transMode === 'wave'
             ? save.wave === 5
               ? '妖王现身中'
-              : `波次 ${save.wave}/4 · 集结`
+              : `波次 ${save.wave}/4`
             : `踏入新层 · ${(runtime.floorTransitionTimer ?? 0).toFixed(1)}s`
         : hasBoss
           ? `妖王 · ${Math.ceil(runtime.bossTimer)}s`
-          : `波次 ${save.wave}/4 · 1v${alive.length}`;
+          : `波次 ${save.wave}/4`;
       this.waveBadgeEl.classList.toggle('is-boss', (hasBoss && !isTransition) || (isTransition && transMode === 'wave' && save.wave === 5));
       this.floorPrevBtn.disabled = save.floor <= 1;
       this.floorNextBtn.disabled = save.floor >= save.maxFloor;
@@ -832,12 +832,11 @@ export class AppView {
         : `${tag}${primary.name} Lv.${primary.level}`;
       this.enemyNameEl.style.color = primary.isMutant ? '#74fff0' : primary.isBoss ? rMeta.color : '';
       this.enemyNameEl.classList.toggle('is-boss', primary.isBoss);
+      const debuffText =
+        primary.freezeTimer > 0 ? '冰封' : primary.debuffVulnTimer > 0 ? '易伤+30%' : '';
+      const countText = alive.length > 1 ? `余 ${alive.length} 只` : '';
       this.enemySubEl.textContent =
-        primary.freezeTimer > 0
-          ? `冰封 · 余${alive.length}`
-          : primary.debuffVulnTimer > 0
-            ? `易伤+30% · 余${alive.length}`
-            : `余 ${alive.length} 只`;
+        debuffText && countText ? `${debuffText} · ${countText}` : debuffText || countText;
       this.enemyHpTextEl.textContent = `${formatNum(primary.hp)} / ${formatNum(primary.maxHp)}`;
       this.enemyHpFillEl.style.width = `${eHpPct}%`;
     } else if (ch && (ch.respawnTimer ?? 0) > 0) {
@@ -921,8 +920,7 @@ export class AppView {
           if (!id) {
             return `
               <button class="skill-pill locked" type="button" disabled>
-                <span class="skill-pill-name">空神通槽</span>
-                <span class="skill-pill-meta">功法页装配</span>
+                <span class="skill-pill-name">空槽</span>
               </button>
             `;
           }
@@ -1614,7 +1612,7 @@ export class AppView {
               <strong style="color:${unlocked ? meta.color : 'var(--ink-muted)'}">${meta.name}</strong>
               ${!unlocked ? `<span class="skill-tag tower-tag">${meta.tag}</span>` : ''}
             </div>
-            <span class="mono pill-count">${eaten}/${meta.maxCount}</span>
+            <span class="mono pill-count">${meta.maxCount >= INFINITE_UPGRADE_CAP ? `${eaten}颗` : `${eaten}/${meta.maxCount}`}</span>
           </div>
           <div class="pill-desc">${meta.effectText(Math.max(1, eaten))}</div>
           <div class="pill-foot">
@@ -2080,14 +2078,14 @@ export class AppView {
 
         <div class="sal-pop-section">
           <div class="sal-pop-label-row">
-            <span class="sal-pop-label">品质条件（炼化 ≤ 所选品质）</span>
+            <span class="sal-pop-label">品质炼化</span>
             <button class="sal-clear-rarity ${cfg.maxRarity < 0 ? 'active' : ''}" type="button" data-pop-act="set-rarity" data-val="-1">不按品质</button>
           </div>
           <div class="sal-rarity-grid">${rarityGridHtml}</div>
         </div>
 
         <div class="sal-pop-section">
-          <div class="sal-pop-label">战力清除条件（命中即炼化，击穿品质与套装限制）</div>
+          <div class="sal-pop-label">战力清除</div>
           <button class="sal-cond-row warn-row ${cfg.salvageLowerPower ? 'on' : ''}" type="button" data-pop-act="toggle-salvage-lower">
             <div class="sal-cond-copy">
               <strong>清除更低战力</strong>
@@ -2098,7 +2096,7 @@ export class AppView {
         </div>
 
         <div class="sal-pop-section">
-          <div class="sal-pop-label">保护条件（未上锁装备的保留策略）</div>
+          <div class="sal-pop-label">保留保护</div>
           <button class="sal-cond-row ${cfg.keepSets ? 'on' : ''}" type="button" data-pop-act="toggle-keep-sets">
             <div class="sal-cond-copy">
               <strong>保留套装装备</strong>

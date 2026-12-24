@@ -317,7 +317,7 @@ export class TalentTreeModal {
     if (chaosLv > 0 || treeComplete || avail >= nextChaosCost) {
       sections.push(`
         <div class="tstat-sec chaos-infusion-box">
-          <div class="tstat-sec-title">无尽巅峰 · 混沌道果（洗点全返）</div>
+          <div class="tstat-sec-title">混沌道果</div>
           <div class="tstat-row">
             <span class="tstat-k">当前阶数</span>
             <strong class="tstat-v mono gold">Lv.${chaosLv}（攻血 ×${b.chaosInfusionMult.toFixed(2)}）</strong>

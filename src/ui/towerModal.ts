@@ -62,7 +62,7 @@ export class TowerModal {
     let cardsHtml = '';
 
     if (this.activeMode === 'tower') {
-      ruleBanner = `镇妖塔 50层起阶梯递增（无尽阶每阶+1000层）· 单挑镇压镇妖至尊（限时60秒），首通解锁被动心法与传说灵兽，每首通1阶（含无尽）永久叠加历练制霸独立乘区`;
+      ruleBanner = '限时60秒 · 镇压至尊与护法 · 首通解锁心法/灵兽并叠加历练制霸';
       if (towerCleared >= TOWER_STAGES.length) {
         const nextEndless = towerCleared + 1;
         const cfg = getTowerStageConfig(nextEndless);
@@ -134,7 +134,7 @@ export class TowerModal {
         `;
       }).join('');
     } else if (this.activeMode === 'herb') {
-      ruleBanner = `灵药秘境 80层起阶梯递增（无尽阶每阶+1000层）· 3波1v4妖潮连战（波间不回满血，限时75秒），首通解锁十阶古丹方并赐巨额灵草，每首通1阶（含无尽）永久叠加历练制霸独立乘区`;
+      ruleBanner = '限时75秒 · 3波妖潮连战 · 首通解锁古丹方并赐巨额灵草';
       if (herbCleared >= HERB_TRIALS.length) {
         const nextEndless = herbCleared + 1;
         const cfg = getHerbTrialConfig(nextEndless);
@@ -210,7 +210,7 @@ export class TowerModal {
         `;
       }).join('');
     } else if (this.activeMode === 'sword') {
-      ruleBanner = `古剑试炼 120层起阶梯递增（无尽阶每阶+1000层）· 20秒极速输出斩碑（高护甲低反伤），首通领悟高阶主动神通，每首通1碑（含无尽）永久叠加历练制霸独立乘区`;
+      ruleBanner = '限时20秒极速斩碑 · 首通领悟高阶主动神通';
       if (swordCleared >= SWORD_TRIALS.length) {
         const nextEndless = swordCleared + 1;
         const cfg = getSwordTrialConfig(nextEndless);
@@ -274,7 +274,7 @@ export class TowerModal {
         `;
       }).join('');
     } else {
-      ruleBanner = `洪荒猎场 200层起阶梯递增（无尽阶每阶+1000层）· 双古神1v2夹击（限时60秒），首通解锁猎场灵兽/被动与六阶终极全攻血+15%特权，每首通1阶（含无尽）永久叠加历练制霸独立乘区`;
+      ruleBanner = '限时60秒 · 双王夹击 · 首通解锁灵兽/被动与六阶全攻血+15%';
       if (huntCleared >= HUNT_TRIALS.length) {
         const nextEndless = huntCleared + 1;
         const cfg = getHuntTrialConfig(nextEndless);
