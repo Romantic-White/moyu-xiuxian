@@ -60,6 +60,7 @@ import {
   findShortestPathToNode,
   getAvailableTalentPoints,
   getPathTalentCost,
+  TALENT_TREE,
 } from './talents';
 import type {
   ActiveSkillId,
@@ -880,6 +881,77 @@ export class GameEngine {
     return true;
   }
 
+  /** 道果星图：规划从内到外一键加点（按环层 → 离原点半径 → 编号顺序严格连通扩展） */
+  private planAutoAllocateTalents(): { added: string[]; cost: number } {
+    const allocated = new Set<string>(this.save.talentNodes ?? ['origin']);
+    allocated.add('origin');
+    let avail = getAvailableTalentPoints(this.save);
+    const added: string[] = [];
+    let totalCost = 0;
+
+    while (avail > 0) {
+      let bestId: string | null = null;
+      let bestRing = Infinity;
+      let bestDist = Infinity;
+      let bestNum = Infinity;
+
+      const visitedCand = new Set<string>();
+      for (const id of allocated) {
+        for (const nb of TALENT_TREE.adj.get(id) ?? []) {
+          if (allocated.has(nb) || visitedCand.has(nb)) continue;
+          visitedCand.add(nb);
+          const node = TALENT_TREE.byId.get(nb);
+          if (!node || node.cost > avail) continue;
+          const dist = Math.hypot(node.x, node.y);
+          if (
+            node.ringTier < bestRing ||
+            (node.ringTier === bestRing && dist < bestDist - 0.5) ||
+            (node.ringTier === bestRing && Math.abs(dist - bestDist) <= 0.5 && node.num < bestNum)
+          ) {
+            bestId = nb;
+            bestRing = node.ringTier;
+            bestDist = dist;
+            bestNum = node.num;
+          }
+        }
+      }
+
+      if (!bestId) break;
+      const picked = TALENT_TREE.byId.get(bestId)!;
+      allocated.add(bestId);
+      added.push(bestId);
+      avail -= picked.cost;
+      totalCost += picked.cost;
+    }
+
+    return { added, cost: totalCost };
+  }
+
+  previewAutoAllocateTalents(): { count: number; cost: number } {
+    const plan = this.planAutoAllocateTalents();
+    return { count: plan.added.length, cost: plan.cost };
+  }
+
+  /** 道果星图：一键从内到外自动加点 */
+  autoAllocateTalents(): { count: number; cost: number } {
+    const plan = this.planAutoAllocateTalents();
+    if (plan.added.length === 0) return { count: 0, cost: 0 };
+    const allocated = new Set<string>(this.save.talentNodes ?? ['origin']);
+    allocated.add('origin');
+    for (const id of plan.added) {
+      allocated.add(id);
+    }
+    this.save.talentNodes = Array.from(allocated);
+    this.recomputeStatsPreserveHp();
+    this.pushLog(
+      `星图一键加点：从内到外点亮 ${plan.added.length} 颗星辰（消耗 ${plan.cost} 道果）`,
+      'realm'
+    );
+    writeSave(this.save);
+    this.emitState();
+    return { count: plan.added.length, cost: plan.cost };
+  }
+
   /** 道果星图：右键退点（保证剩余星图仍连通至原点，并自动对齐灵兽/神通出战槽上限） */
   refundTalentNode(nodeId: string): boolean {
     const allocated = new Set<string>(this.save.talentNodes ?? ['origin']);
@@ -1256,14 +1328,28 @@ export class GameEngine {
     if (mode === 'herb') {
       if (s > HERB_TRIALS.length || s > (this.save.herbCleared ?? 0) + 1) return false;
       const cfg = HERB_TRIALS[s - 1];
+      const isFarmRepeat = s <= (this.save.herbCleared ?? 0);
       this.runtime.activeTowerStage = null;
-      this.runtime.activeChallenge = { mode: 'herb', stage: s, wave: 1, totalWaves: cfg.waves };
+      this.runtime.activeChallenge = {
+        mode: 'herb',
+        stage: s,
+        wave: 1,
+        totalWaves: cfg.waves,
+        autoRepeat: isFarmRepeat,
+        respawnTimer: 0,
+        repeatCount: 0,
+      };
       this.runtime.recoveringTimer = 0;
       this.runtime.enemies = spawnHerbTrialWave(s, 1);
       this.runtime.bossTimer = 75;
       this.runtime.playerHp = this.stats.maxHp;
       this.runtime.playerShield = 0;
-      this.pushLog(`踏入【${cfg.title} · ${cfg.name}】（3 波妖潮连战）`, 'boss');
+      this.pushLog(
+        isFarmRepeat
+          ? `开启持续刷灵草【${cfg.title} · ${cfg.name}】（每轮结束 2s 后自动刷新，点「停止刷草」退出）`
+          : `踏入【${cfg.title} · ${cfg.name}】（3 波妖潮连战）`,
+        'boss'
+      );
       this.emitState();
       return true;
     }

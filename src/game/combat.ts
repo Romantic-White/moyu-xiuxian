@@ -630,6 +630,25 @@ function handleWaveCleared(
           `首通【${cfg.title}】！获 +${formatNum(herbGain)}灵草 +${cfg.talentReward}道果 · 解锁【${cfg.unlockRewardText}】`,
           'realm'
         );
+      } else if (ch.autoRepeat) {
+        ch.repeatCount = (ch.repeatCount ?? 0) + 1;
+        ch.wave = 1;
+        ch.respawnTimer = 2.0;
+        runtime.enemies = [];
+        runtime.playerHp = stats.maxHp;
+        runtime.playerShield = 0;
+        runtime.bossTimer = 75;
+        cb.onVisual({
+          type: 'loot_drop',
+          targetSlot: 0,
+          rarity: 4,
+          label: `+${formatNum(herbGain)}灵草`,
+        });
+        cb.onLog(
+          `刷草【${cfg.title}】第 ${ch.repeatCount} 轮完成！获 +${formatNum(herbGain)}灵草（2s 后刷新）`,
+          'loot'
+        );
+        return;
       } else {
         cb.onLog(`扫荡【${cfg.title}】成功！获 +${formatNum(herbGain)}灵草`, 'loot');
       }
@@ -1246,6 +1265,19 @@ export function stepCombat(
     if (runtime.skillCooldowns[key] > 0) {
       runtime.skillCooldowns[key] = Math.max(0, runtime.skillCooldowns[key] - dt);
     }
+  }
+
+  // 历练刷灵草等循环模式：击败秘境妖王后进入 2s 复活等待，到点自动开启下一轮
+  if (runtime.activeChallenge && (runtime.activeChallenge.respawnTimer ?? 0) > 0) {
+    const ch = runtime.activeChallenge;
+    ch.respawnTimer = Math.max(0, (ch.respawnTimer ?? 0) - dt);
+    if (ch.respawnTimer <= 0 && ch.mode === 'herb') {
+      runtime.enemies = spawnHerbTrialWave(ch.stage, ch.wave);
+      runtime.bossTimer = 75;
+      runtime.playerHp = stats.maxHp;
+      runtime.playerShield = 0;
+    }
+    return;
   }
 
   const aliveList = getAliveEnemies(runtime.enemies);

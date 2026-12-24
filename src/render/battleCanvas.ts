@@ -836,6 +836,28 @@ export class BattleCanvas {
       this.drawEnemy(enemy, primary?.id === enemy.id);
     }
 
+    // 历练循环（如刷灵草）2s 复活等待提示牌
+    if (ch && (ch.respawnTimer ?? 0) > 0) {
+      const boxW = Math.min(260, w * 0.62);
+      const boxH = 38;
+      const bx = (w - boxW) / 2;
+      const by = h * 0.42 - boxH / 2;
+      ctx.save();
+      ctx.fillStyle = 'rgba(10, 18, 22, 0.84)';
+      ctx.strokeStyle = 'rgba(130, 217, 155, 0.62)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.roundRect(bx, by, boxW, boxH, 9);
+      ctx.fill();
+      ctx.stroke();
+      ctx.font = '700 14px "JetBrains Mono", "PingFang SC", "Microsoft YaHei", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#9ef5b8';
+      ctx.fillText(`秘境妖王复活中 · ${(ch.respawnTimer ?? 0).toFixed(1)}s`, w / 2, by + boxH / 2);
+      ctx.restore();
+    }
+
     this.drawEffects();
 
     if (this.breakthroughFlash > 0) {

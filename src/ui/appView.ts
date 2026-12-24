@@ -591,8 +591,16 @@ export class AppView {
       } else if (ch.mode === 'herb') {
         const hCfg = HERB_TRIALS[Math.max(0, Math.min(HERB_TRIALS.length - 1, ch.stage - 1))];
         this.realmTitleEl.textContent = hCfg.title;
-        this.floorTextEl.textContent = `妖潮 ${ch.wave}/${ch.totalWaves}`;
-        this.waveBadgeEl.textContent = `护丹 · ${Math.ceil(runtime.bossTimer)}s`;
+        const roundIdx = (ch.repeatCount ?? 0) + 1;
+        if ((ch.respawnTimer ?? 0) > 0) {
+          this.floorTextEl.textContent = ch.autoRepeat ? `刷草第${roundIdx}轮` : `妖潮 ${ch.wave}/${ch.totalWaves}`;
+          this.waveBadgeEl.textContent = `Boss复活 · ${(ch.respawnTimer ?? 0).toFixed(1)}s`;
+        } else {
+          this.floorTextEl.textContent = ch.autoRepeat
+            ? `刷草#${roundIdx} · ${ch.wave}/${ch.totalWaves}`
+            : `妖潮 ${ch.wave}/${ch.totalWaves}`;
+          this.waveBadgeEl.textContent = `护丹 · ${Math.ceil(runtime.bossTimer)}s`;
+        }
       } else if (ch.mode === 'sword') {
         const sCfg = SWORD_TRIALS[Math.max(0, Math.min(SWORD_TRIALS.length - 1, ch.stage - 1))];
         this.realmTitleEl.textContent = sCfg.title;
@@ -608,7 +616,7 @@ export class AppView {
       this.floorPrevBtn.disabled = true;
       this.floorNextBtn.disabled = true;
       this.bossChallengeBtn.disabled = false;
-      this.bossChallengeBtn.textContent = '退出试炼';
+      this.bossChallengeBtn.textContent = ch.autoRepeat ? '停止刷草' : '退出试炼';
     } else {
       const theme = getSecretRealmTheme(save.floor);
       this.realmTitleEl.textContent = theme.name;
@@ -690,6 +698,13 @@ export class AppView {
             : `余 ${alive.length} 只`;
       this.enemyHpTextEl.textContent = `${formatNum(primary.hp)} / ${formatNum(primary.maxHp)}`;
       this.enemyHpFillEl.style.width = `${eHpPct}%`;
+    } else if (ch && (ch.respawnTimer ?? 0) > 0) {
+      this.enemyNameEl.textContent = '秘境妖潮重聚中';
+      this.enemyNameEl.style.color = '#82d99b';
+      this.enemyNameEl.classList.remove('is-boss');
+      this.enemySubEl.textContent = `${(ch.respawnTimer ?? 0).toFixed(1)}s 后刷新`;
+      this.enemyHpTextEl.textContent = 'Boss复活等待';
+      this.enemyHpFillEl.style.width = '0%';
     }
     this.dpsTextEl.textContent = `秒伤 ${formatNum(runtime.dpsSample)}`;
 

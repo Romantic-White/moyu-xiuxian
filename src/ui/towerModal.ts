@@ -127,7 +127,7 @@ export class TowerModal {
         `;
       }).join('');
     } else if (this.activeMode === 'herb') {
-      ruleBanner = `3 波密集 1v4 妖潮连战（波间不回满血，限时75秒）· 首通解锁古丹方并赐巨额灵草，可反复刷灵草`;
+      ruleBanner = `3 波密集 1v4 妖潮连战（波间不回满血，限时75秒）· 首通解锁古丹方并赐巨额灵草，已通关卡点「刷灵草」将持续自动刷取（每轮 Boss 复活 2s）`;
       cardsHtml = HERB_TRIALS.map((cfg) => {
         const isCleared = cfg.stage <= herbCleared;
         const isUnlocked = cfg.stage <= herbCleared + 1;
@@ -139,7 +139,15 @@ export class TowerModal {
             : isUnlocked
               ? `<span class="tower-badge next">可挑战</span>`
               : `<span class="tower-badge locked">药境${cfg.stage - 1}阶</span>`;
-        const btnLabel = isCurrent ? '激战中' : isCleared ? '刷灵草' : isUnlocked ? '挑战' : '未解锁';
+        const btnLabel = isCurrent
+          ? activeCh?.autoRepeat
+            ? '刷草中'
+            : '激战中'
+          : isCleared
+            ? '刷灵草'
+            : isUnlocked
+              ? '挑战'
+              : '未解锁';
 
         return `
           <article class="tower-card trial-herb-card ${isCleared ? 'cleared' : ''} ${!isUnlocked ? 'locked' : ''} ${isCurrent ? 'fighting' : ''}">

@@ -63,6 +63,9 @@ export interface ActiveChallengeState {
   stage: number;
   wave: number;
   totalWaves: number;
+  autoRepeat?: boolean;
+  respawnTimer?: number;
+  repeatCount?: number;
 }
 
 export type NumberFormatMode = 'zh' | 'en' | 'sci';

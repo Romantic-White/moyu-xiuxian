@@ -2,6 +2,7 @@ import type { GameEngine } from '../game/engine';
 import {
   calcAscensionPreview,
   canRefundTalentNode,
+  computeTalentBonuses,
   findShortestPathToNode,
   getAllocatedNodeCount,
   getAvailableTalentPoints,
@@ -18,6 +19,11 @@ export class TalentTreeModal {
   private tooltipEl: HTMLElement | null = null;
   private ptsBadgeEl: HTMLElement | null = null;
   private ascBtnEl: HTMLButtonElement | null = null;
+  private autoAllocBtnEl: HTMLButtonElement | null = null;
+  private statsBodyEl: HTMLElement | null = null;
+  private statsPanelEl: HTMLElement | null = null;
+  private statsToggleBtnEl: HTMLButtonElement | null = null;
+  private statsCollapsed = false;
   private searchInputEl: HTMLInputElement | null = null;
   private searchCountEl: HTMLElement | null = null;
   private engine: GameEngine | null = null;
@@ -63,6 +69,7 @@ export class TalentTreeModal {
             </div>
 
             <div class="talent-tools">
+              <button class="talent-mini-btn auto-alloc" type="button" data-t-auto-alloc>一键加点</button>
               <button class="talent-mini-btn" type="button" data-t-overview>总览</button>
               <button class="talent-mini-btn" type="button" data-t-center>起点</button>
               <button class="talent-mini-btn" type="button" data-t-reset>洗点</button>
@@ -73,6 +80,13 @@ export class TalentTreeModal {
 
           <div class="talent-stage" data-t-stage>
             <canvas class="talent-canvas" data-t-canvas></canvas>
+            <aside class="talent-stats-panel" data-t-stats-panel>
+              <div class="talent-stats-head">
+                <strong>星图属性总览</strong>
+                <button class="talent-stats-toggle" type="button" data-t-stats-toggle>收起</button>
+              </div>
+              <div class="talent-stats-body" data-t-stats-body></div>
+            </aside>
             <div class="talent-tooltip hidden" data-t-tip></div>
             <div class="talent-hint-bar">
               <span><kbd>悬停</kbd> 预览效果与路径</span>
@@ -90,8 +104,13 @@ export class TalentTreeModal {
     this.tooltipEl = host.querySelector<HTMLElement>('[data-t-tip]');
     this.ptsBadgeEl = host.querySelector<HTMLElement>('[data-t-pts]');
     this.ascBtnEl = host.querySelector<HTMLButtonElement>('[data-t-ascend]');
+    this.autoAllocBtnEl = host.querySelector<HTMLButtonElement>('[data-t-auto-alloc]');
+    this.statsPanelEl = host.querySelector<HTMLElement>('[data-t-stats-panel]');
+    this.statsBodyEl = host.querySelector<HTMLElement>('[data-t-stats-body]');
+    this.statsToggleBtnEl = host.querySelector<HTMLButtonElement>('[data-t-stats-toggle]');
     this.searchInputEl = host.querySelector<HTMLInputElement>('[data-t-search]');
     this.searchCountEl = host.querySelector<HTMLElement>('[data-t-match-count]');
+    this.statsCollapsed = false;
 
     const stage = host.querySelector<HTMLElement>('[data-t-stage]');
     if (stage) {
@@ -104,6 +123,23 @@ export class TalentTreeModal {
     this.syncHeaderMeta();
 
     host.querySelector('[data-t-close]')?.addEventListener('click', onClose);
+    this.autoAllocBtnEl?.addEventListener('click', () => {
+      if (!this.engine) return;
+      const res = this.engine.autoAllocateTalents();
+      if (res.count > 0) {
+        this.previewPath = [];
+        this.syncHeaderMeta();
+      }
+    });
+    this.statsToggleBtnEl?.addEventListener('click', () => {
+      this.statsCollapsed = !this.statsCollapsed;
+      this.statsPanelEl?.classList.toggle('collapsed', this.statsCollapsed);
+      if (this.statsToggleBtnEl) {
+        this.statsToggleBtnEl.textContent = this.statsCollapsed ? '展开' : '收起';
+      }
+    });
+    this.statsPanelEl?.addEventListener('mousedown', (ev) => ev.stopPropagation());
+    this.statsPanelEl?.addEventListener('wheel', (ev) => ev.stopPropagation());
     host.querySelector('[data-t-overview]')?.addEventListener('click', () => this.fitOverview());
     host.querySelector('[data-t-center]')?.addEventListener('click', () => {
       this.panX = 0;
@@ -150,6 +186,16 @@ export class TalentTreeModal {
     if (this.ptsBadgeEl) {
       this.ptsBadgeEl.innerHTML = `可用 <strong class="accent-jade">${avail}</strong> · 已耗 <span>${spent}</span>/${TALENT_TREE.totalCost}点 · ${nodeCnt}/${TALENT_TREE.nodes.length - 1}星`;
     }
+    if (this.autoAllocBtnEl) {
+      const plan = this.engine.previewAutoAllocateTalents();
+      this.autoAllocBtnEl.disabled = plan.count === 0;
+      this.autoAllocBtnEl.classList.toggle('ready', plan.count > 0);
+      this.autoAllocBtnEl.textContent = plan.count > 0 ? `一键加点 (+${plan.count}星)` : '一键加点';
+      this.autoAllocBtnEl.title =
+        plan.count > 0
+          ? `按从内到外顺序自动点亮 ${plan.count} 颗星辰（消耗 ${plan.cost} 点道果）`
+          : '当前可用道果不足以继续点亮相邻星辰';
+    }
     if (this.ascBtnEl) {
       const pv = calcAscensionPreview(this.engine.save);
       this.ascBtnEl.disabled = !pv.canAscend;
@@ -161,6 +207,74 @@ export class TalentTreeModal {
         ? `保留境界/装备/图鉴，重置层数并永久获 +${pv.pointsGain} 道果与轮回乘区 ×${pv.nextAscensionMult.toFixed(2)}`
         : `最高层数达到第 ${pv.minFloorRequired} 层即可兵解飞升`;
     }
+    this.renderStatsSummary();
+  }
+
+  private renderStatsSummary(): void {
+    if (!this.engine || !this.statsBodyEl) return;
+    const b = computeTalentBonuses(this.engine.save);
+    const pct = (v: number): string => {
+      const n = v * 100;
+      return `+${Math.abs(n - Math.round(n)) < 0.05 ? Math.round(n) : n.toFixed(1)}%`;
+    };
+
+    const multRows: Array<[string, string]> = [];
+    if (b.dmgMult > 1.0001) multRows.push(['攻击独立', pct(b.dmgMult - 1)]);
+    if (b.hpMult > 1.0001) multRows.push(['气血独立', pct(b.hpMult - 1)]);
+    if (b.resMult > 1.0001) multRows.push(['修石独立', pct(b.resMult - 1)]);
+    if (b.skillMult > 1.0001) multRows.push(['神通独立', pct(b.skillMult - 1)]);
+    if (b.petMult > 1.0001) multRows.push(['灵兽独立', pct(b.petMult - 1)]);
+
+    const statRows: Array<[string, string]> = [];
+    if (b.critChance > 0) statRows.push(['会心率', pct(b.critChance)]);
+    if (b.critMult > 0) statRows.push(['会心伤害', pct(b.critMult)]);
+    if (b.atkSpeed > 0) statRows.push(['攻速', pct(b.atkSpeed)]);
+    if (b.comboChance > 0) statRows.push(['飞剑连击', pct(b.comboChance)]);
+    if (b.penetration > 0) statRows.push(['破甲穿透', pct(b.penetration)]);
+    if (b.cdReduce > 0) statRows.push(['冷却缩减', `-${(b.cdReduce * 100).toFixed(1).replace(/\.0$/, '')}%`]);
+    if (b.dmgReduce > 0) statRows.push(['御伤减免', pct(b.dmgReduce)]);
+    if (b.dodgeChance > 0) statRows.push(['身法闪避', pct(b.dodgeChance)]);
+    if (b.lifesteal > 0) statRows.push(['气血吸取', pct(b.lifesteal)]);
+    if (b.petSpeedBoost > 0) statRows.push(['灵兽攻速', pct(b.petSpeedBoost)]);
+    if (b.dropLuck > 0) statRows.push(['气运掉宝', pct(b.dropLuck)]);
+
+    const mechRows: Array<[string, string]> = [];
+    if (b.maxSkillsBonus > 0) mechRows.push(['主动神通槽', `+${b.maxSkillsBonus} 槽`]);
+    if (b.maxPetsBonus > 0) mechRows.push(['灵兽出战位', `+${b.maxPetsBonus} 兽`]);
+    if (b.extraSlashChance > 0) mechRows.push(['普攻追击剑影', `${Math.round(b.extraSlashChance * 100)}%`]);
+    if (b.skillCdRefundChance > 0) mechRows.push(['神通返还45%冷却', `${Math.round(b.skillCdRefundChance * 100)}%`]);
+    if (b.hpToAtkRatio > 0) mechRows.push(['气血转化攻击', `${(b.hpToAtkRatio * 100).toFixed(1).replace(/\.0$/, '')}%`]);
+    if (b.offlineMult > 1.0001) mechRows.push(['离线收益倍率', pct(b.offlineMult - 1)]);
+    if (b.extraOfflineHours > 0) mechRows.push(['离线时长上限', `+${b.extraOfflineHours} 小时`]);
+
+    const renderPairs = (rows: Array<[string, string]>, tone: string): string =>
+      rows
+        .map(
+          ([k, v]) =>
+            `<div class="tstat-row"><span class="tstat-k">${k}</span><strong class="tstat-v mono ${tone}">${v}</strong></div>`
+        )
+        .join('');
+
+    const sections: string[] = [];
+    if (multRows.length > 0) {
+      sections.push(
+        `<div class="tstat-sec"><div class="tstat-sec-title">核心独立乘区</div><div class="tstat-grid">${renderPairs(multRows, 'gold')}</div></div>`
+      );
+    }
+    if (statRows.length > 0) {
+      sections.push(
+        `<div class="tstat-sec"><div class="tstat-sec-title">战斗与掉宝属性</div><div class="tstat-grid">${renderPairs(statRows, 'jade')}</div></div>`
+      );
+    }
+    if (mechRows.length > 0) {
+      sections.push(
+        `<div class="tstat-sec"><div class="tstat-sec-title">已激活基石机制</div><div class="tstat-mech-list">${renderPairs(mechRows, 'violet')}</div></div>`
+      );
+    }
+    this.statsBodyEl.innerHTML =
+      sections.length > 0
+        ? sections.join('')
+        : '<div class="tstat-empty">暂未点亮外围星点</div>';
   }
 
   private resizeCanvas(stage: HTMLElement): void {
