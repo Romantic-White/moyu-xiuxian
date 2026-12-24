@@ -1272,7 +1272,7 @@ function hitEnemy(
     target.hp / Math.max(1, target.maxHp) <= stats.bossExecutePct
   ) {
     target.executedOnce = true;
-    const execDmg = Math.min(Math.round(safeMul(stats.atk, 14, SAFE_STAT_CAP)), target.hp);
+    const execDmg = Math.min(Math.round(safeMul(stats.atk, 10, SAFE_STAT_CAP)), target.hp);
     if (execDmg > 0) {
       target.hp = Math.max(0, target.hp - execDmg);
       runtime.dpsWindowDamage = safeAdd(runtime.dpsWindowDamage, execDmg, SAFE_STAT_CAP);

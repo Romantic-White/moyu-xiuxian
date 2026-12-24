@@ -691,8 +691,8 @@ function computeStatsFromSnapshot(
     setPetMult *= 1 + 0.24 * setBonusScale;
     setResMult *= 1 + 0.3 * setBonusScale;
   }
-  const pctHpDmg = Math.min(0.18, talent.pctHpDmg + setPctHpDmg + pillPctHpDmg);
-  const skillCdRefundChance = Math.min(0.75, talent.skillCdRefundChance + setCdRefundBonus);
+  const pctHpDmg = Math.min(0.12, talent.pctHpDmg + setPctHpDmg + pillPctHpDmg);
+  const skillCdRefundChance = Math.min(0.55, talent.skillCdRefundChance + setCdRefundBonus);
 
   // 双曲平滑边际递减曲线 + 温和精通转化
   const rawCrit = base.critChance + flat.critChance;
@@ -765,7 +765,7 @@ function computeStatsFromSnapshot(
       )
     )
   );
-  const cappedHpToAtk = Math.min(0.08, talent.hpToAtkRatio);
+  const cappedHpToAtk = Math.min(0.06, talent.hpToAtkRatio);
   const hpBonusAtk = cappedHpToAtk > 0 ? Math.round(safeMul(maxHp, cappedHpToAtk, SAFE_STAT_CAP)) : 0;
   const atk = Math.max(5, Math.round(safeMul(rawAtk + hpBonusAtk, finalDmgMult, SAFE_STAT_CAP)));
   // 防御与总气血解耦（遵守防平方悬崖红线），补足修行池 0.55 次幂并与同量纲参考锚点匹配
@@ -864,7 +864,7 @@ function computeStatsFromSnapshot(
     synergySurvFactor = 1 + synParams.secondaryVal * 1.8;
   }
 
-  const totalReflectPct = Math.min(0.28, setReflectPct + talent.thornsReflectPct);
+  const totalReflectPct = Math.min(0.14, setReflectPct + talent.thornsReflectPct);
   const avgCritFactor = 1 + critChance * (critMult - 1);
   const comboFactor = 1 + comboChance * 0.75 + talent.extraSlashChance * 0.65;
   const penFactor = 1 + penetration * 0.55;
