@@ -26,7 +26,8 @@ export type StatKey =
   | 'stoneGainPct'
   | 'dropLuck'
   | 'skillPowerPct'
-  | 'petPowerPct';
+  | 'petPowerPct'
+  | 'finalDmgPct';
 
 export type GearSetId = 'qinglian' | 'jiuxiao' | 'xuanwu' | 'taixu';
 
@@ -181,6 +182,7 @@ export interface ComputedStats {
   dropLuck: number;
   skillPowerMult: number;
   petPowerMult: number;
+  finalDmgMult: number;
   cdReduce: number;
   activeSets: ActiveSetStatus[];
   combatPower: number;
@@ -228,6 +230,7 @@ export interface SaveData {
   wave: number;
   autoAdvance: boolean;
   autoBreakthrough: boolean;
+  trialAutoRepeat?: boolean;
   autoSalvageRarity: number;
   autoSalvage: AutoSalvageConfig;
   equipped: Record<EquipSlot, EquipmentItem | null>;

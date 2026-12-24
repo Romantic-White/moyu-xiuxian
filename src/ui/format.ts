@@ -103,6 +103,7 @@ const PERCENT_STATS: ReadonlySet<StatKey> = new Set([
   'dropLuck',
   'skillPowerPct',
   'petPowerPct',
+  'finalDmgPct',
 ]);
 
 export function formatModifier(mod: StatModifier): string {

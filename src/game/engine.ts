@@ -1308,27 +1308,60 @@ export class GameEngine {
     this.emitState();
   }
 
-  /** 通用四大历练试炼入口（镇妖塔 / 灵药秘境 / 古剑试炼 / 洪荒猎场） */
+  toggleTrialAutoRepeat(): void {
+    this.save.trialAutoRepeat = !(this.save.trialAutoRepeat !== false);
+    if (this.runtime.activeChallenge) {
+      const ch = this.runtime.activeChallenge;
+      const isCleared =
+        ch.mode === 'tower'
+          ? ch.stage <= (this.save.towerCleared ?? 0)
+          : ch.mode === 'herb'
+            ? ch.stage <= (this.save.herbCleared ?? 0)
+            : ch.mode === 'sword'
+              ? ch.stage <= (this.save.swordCleared ?? 0)
+              : ch.stage <= (this.save.huntCleared ?? 0);
+      ch.autoRepeat = isCleared && this.save.trialAutoRepeat;
+    }
+    writeSave(this.save);
+    this.emitState();
+  }
+
+  /** 通用四大历练试炼入口（镇妖塔 / 灵药秘境 / 古剑试炼 / 洪荒猎场，已通关关卡支持自动重刷） */
   challengeTrial(mode: ChallengeMode, stage: number): boolean {
     const s = Math.max(1, Math.floor(stage));
+    const wantRepeat = this.save.trialAutoRepeat !== false;
     if (mode === 'tower') {
       if (s > (this.save.towerCleared ?? 0) + 1) return false;
       const cfg = getTowerStageConfig(s);
+      const autoRepeat = wantRepeat && s <= (this.save.towerCleared ?? 0);
       this.runtime.activeTowerStage = s;
-      this.runtime.activeChallenge = { mode: 'tower', stage: s, wave: 1, totalWaves: 1 };
+      this.runtime.activeChallenge = {
+        mode: 'tower',
+        stage: s,
+        wave: 1,
+        totalWaves: 1,
+        autoRepeat,
+        respawnTimer: 0,
+        repeatCount: 0,
+      };
       this.runtime.recoveringTimer = 0;
       this.runtime.enemies = spawnTowerWave(s);
       this.runtime.bossTimer = TOWER_TIME_LIMIT;
       this.runtime.playerHp = this.stats.maxHp;
       this.runtime.playerShield = 0;
-      this.pushLog(`开启试炼【${cfg.title} · ${cfg.name}】`, 'boss');
+      this.pushLog(
+        autoRepeat
+          ? `开启自动重刷【${cfg.title} · ${cfg.name}】（Boss 复活 2s，点「停止重刷」退出）`
+          : `开启试炼【${cfg.title} · ${cfg.name}】`,
+        'boss'
+      );
       this.emitState();
       return true;
     }
     if (mode === 'herb') {
       if (s > HERB_TRIALS.length || s > (this.save.herbCleared ?? 0) + 1) return false;
       const cfg = HERB_TRIALS[s - 1];
-      const isFarmRepeat = s <= (this.save.herbCleared ?? 0);
+      const isFarmRepeat = wantRepeat && s <= (this.save.herbCleared ?? 0);
       this.runtime.activeTowerStage = null;
       this.runtime.activeChallenge = {
         mode: 'herb',
@@ -1346,7 +1379,7 @@ export class GameEngine {
       this.runtime.playerShield = 0;
       this.pushLog(
         isFarmRepeat
-          ? `开启持续刷灵草【${cfg.title} · ${cfg.name}】（每轮结束 2s 后自动刷新，点「停止刷草」退出）`
+          ? `开启持续刷灵草【${cfg.title} · ${cfg.name}】（每轮结束 2s 后自动刷新，点「停止重刷」退出）`
           : `踏入【${cfg.title} · ${cfg.name}】（3 波妖潮连战）`,
         'boss'
       );
@@ -1356,28 +1389,56 @@ export class GameEngine {
     if (mode === 'sword') {
       if (s > SWORD_TRIALS.length || s > (this.save.swordCleared ?? 0) + 1) return false;
       const cfg = SWORD_TRIALS[s - 1];
+      const autoRepeat = wantRepeat && s <= (this.save.swordCleared ?? 0);
       this.runtime.activeTowerStage = null;
-      this.runtime.activeChallenge = { mode: 'sword', stage: s, wave: 1, totalWaves: 1 };
+      this.runtime.activeChallenge = {
+        mode: 'sword',
+        stage: s,
+        wave: 1,
+        totalWaves: 1,
+        autoRepeat,
+        respawnTimer: 0,
+        repeatCount: 0,
+      };
       this.runtime.recoveringTimer = 0;
       this.runtime.enemies = spawnSwordTrialWave(s);
       this.runtime.bossTimer = cfg.timeLimitSec;
       this.runtime.playerHp = this.stats.maxHp;
       this.runtime.playerShield = 0;
-      this.pushLog(`开启【${cfg.title} · ${cfg.name}】（限时 ${cfg.timeLimitSec}s 极速输出）`, 'boss');
+      this.pushLog(
+        autoRepeat
+          ? `开启自动重刷【${cfg.title} · ${cfg.name}】（2s 重铸剑碑）`
+          : `开启【${cfg.title} · ${cfg.name}】（限时 ${cfg.timeLimitSec}s 极速输出）`,
+        'boss'
+      );
       this.emitState();
       return true;
     }
     if (mode === 'hunt') {
       if (s > HUNT_TRIALS.length || s > (this.save.huntCleared ?? 0) + 1) return false;
       const cfg = HUNT_TRIALS[s - 1];
+      const autoRepeat = wantRepeat && s <= (this.save.huntCleared ?? 0);
       this.runtime.activeTowerStage = null;
-      this.runtime.activeChallenge = { mode: 'hunt', stage: s, wave: 1, totalWaves: 1 };
+      this.runtime.activeChallenge = {
+        mode: 'hunt',
+        stage: s,
+        wave: 1,
+        totalWaves: 1,
+        autoRepeat,
+        respawnTimer: 0,
+        repeatCount: 0,
+      };
       this.runtime.recoveringTimer = 0;
       this.runtime.enemies = spawnHuntTrialWave(s);
       this.runtime.bossTimer = 60;
       this.runtime.playerHp = this.stats.maxHp;
       this.runtime.playerShield = 0;
-      this.pushLog(`开启【${cfg.title} · ${cfg.name}】（双王夹击）`, 'boss');
+      this.pushLog(
+        autoRepeat
+          ? `开启自动重刷【${cfg.title} · ${cfg.name}】（双王复活 2s，持续刷高品法宝）`
+          : `开启【${cfg.title} · ${cfg.name}】（双王夹击）`,
+        'boss'
+      );
       this.emitState();
       return true;
     }

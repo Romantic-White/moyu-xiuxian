@@ -38,6 +38,7 @@ export function createInitialSave(): SaveData {
     wave: 1,
     autoAdvance: true,
     autoBreakthrough: false,
+    trialAutoRepeat: true,
     autoSalvageRarity: -1,
     autoSalvage: {
       enabled: false,
@@ -354,6 +355,7 @@ function sanitizeSave(raw: unknown): SaveData {
     playerLevel,
     tribulationStage,
     bagCapacity: computedCap,
+    trialAutoRepeat: obj.trialAutoRepeat !== undefined ? Boolean(obj.trialAutoRepeat) : true,
     autoSalvage,
     autoSalvageRarity: autoSalvage.enabled ? autoSalvage.maxRarity : -1,
     equipped: {

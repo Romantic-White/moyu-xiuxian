@@ -498,6 +498,7 @@ export const STAT_LABELS: Record<StatKey, string> = {
   dropLuck: '气运掉宝',
   skillPowerPct: '神通威力',
   petPowerPct: '灵兽威力',
+  finalDmgPct: '最终伤害',
 };
 
 export const MAX_EQUIPPED_SKILLS = 4;
@@ -2533,15 +2534,15 @@ export function getTowerStageConfig(stage: number): TowerStageConfig {
   }
   const base = TOWER_STAGES[(s - 1) % TOWER_STAGES.length];
   const extra = s - TOWER_STAGES.length;
-  const powerScaleFloor = Math.round(2000 + extra * 500 + extra * extra * 60);
+  const recommendedFloor = 2000 + extra * 120;
   return {
     ...base,
     stage: s,
     title: `无尽镇妖 · 第${s}重`,
-    recommendedFloor: powerScaleFloor,
+    recommendedFloor,
     minDropRarity: (Math.min(11, 8 + Math.floor((extra + 1) / 2)) as RarityId),
-    powerScaleFloor,
-    talentReward: 4,
+    powerScaleFloor: 2000,
+    talentReward: 0,
     unlockRewardText: undefined,
   };
 }

@@ -124,14 +124,18 @@ function createSingleEnemy(
 export function spawnTowerWave(stage: number): EnemyState[] {
   const cfg = getTowerStageConfig(stage);
   const floor = cfg.powerScaleFloor;
+  const endlessExtra = Math.max(0, stage - 12);
+  const endlessHpMult = Math.pow(2.15, endlessExtra);
+  const endlessAtkMult = Math.pow(1.65, endlessExtra);
+  const endlessDefMult = 1 + endlessExtra * 0.18;
   const scale = levelScale(floor);
   const powerMult = enemyPowerMult(floor);
   const atkMult = Math.pow(powerMult, 0.76);
   const defTier = 1 + Math.floor((floor - 1) / 50) * 0.25;
   const realmTierBump = 1 + Math.floor((floor - 1) / 10) * 0.14;
-  const rewardScale = Math.pow(Math.max(1, floor), 1.4) * (1 + floor * 0.012);
+  const rewardScale = Math.pow(Math.max(1, cfg.recommendedFloor), 1.4) * (1 + cfg.recommendedFloor * 0.012);
   const theme = getSecretRealmByIndex(cfg.realmIndex);
-  const maxHp = Math.round(2800 * scale * powerMult * realmTierBump);
+  const maxHp = Math.round(2800 * scale * powerMult * realmTierBump * endlessHpMult);
 
   const boss: EnemyState = {
     id: enemyUid++,
@@ -142,11 +146,11 @@ export function spawnTowerWave(stage: number): EnemyState[] {
     isBoss: true,
     monsterRarity: 'sovereign',
     towerStage: cfg.stage,
-    level: floor + 5,
+    level: cfg.recommendedFloor + 5,
     maxHp,
     hp: maxHp,
-    atk: Math.round(36 * scale * atkMult * realmTierBump),
-    def: Math.round(58 * scale * defTier * realmTierBump),
+    atk: Math.round(36 * scale * atkMult * realmTierBump * endlessAtkMult),
+    def: Math.round(58 * scale * defTier * realmTierBump * endlessDefMult),
     atkInterval: 1.6,
     atkTimer: 1.05,
     qiReward: Math.round(65 * rewardScale),
@@ -606,6 +610,18 @@ function handleWaveCleared(
   if (runtime.activeChallenge) {
     const ch = runtime.activeChallenge;
     if (ch.mode === 'tower') {
+      if (ch.autoRepeat) {
+        const cfg = getTowerStageConfig(ch.stage);
+        ch.repeatCount = (ch.repeatCount ?? 0) + 1;
+        ch.wave = 1;
+        ch.respawnTimer = 2.0;
+        runtime.enemies = [];
+        runtime.playerHp = stats.maxHp;
+        runtime.playerShield = 0;
+        runtime.bossTimer = TOWER_TIME_LIMIT;
+        cb.onLog(`连刷【${cfg.title}】第 ${ch.repeatCount} 轮完成！（2s 后 Boss 复活）`, 'boss');
+        return;
+      }
       runtime.activeTowerStage = null;
       runtime.activeChallenge = null;
       runtime.playerHp = Math.min(stats.maxHp, runtime.playerHp + Math.round(stats.maxHp * 0.5));
@@ -684,6 +700,16 @@ function handleWaveCleared(
           `首通【${cfg.title}】！领悟【${cfg.unlockRewardText}】`,
           'realm'
         );
+      } else if (ch.autoRepeat) {
+        ch.repeatCount = (ch.repeatCount ?? 0) + 1;
+        ch.wave = 1;
+        ch.respawnTimer = 2.0;
+        runtime.enemies = [];
+        runtime.playerHp = stats.maxHp;
+        runtime.playerShield = 0;
+        runtime.bossTimer = cfg.timeLimitSec;
+        cb.onLog(`连刷【${cfg.title}】第 ${ch.repeatCount} 轮完成！（2s 后重铸剑碑）`, 'boss');
+        return;
       } else {
         cb.onLog(`再破【${cfg.name}】！剑意精进`, 'boss');
       }
@@ -723,6 +749,19 @@ function handleWaveCleared(
           `首通【${cfg.title} · ${cfg.name}】！获保底${RARITIES[cfg.minDropRarity].name}法宝 · 解锁【${cfg.unlockRewardText}】`,
           'realm'
         );
+      } else if (ch.autoRepeat) {
+        ch.repeatCount = (ch.repeatCount ?? 0) + 1;
+        ch.wave = 1;
+        ch.respawnTimer = 2.0;
+        runtime.enemies = [];
+        runtime.playerHp = stats.maxHp;
+        runtime.playerShield = 0;
+        runtime.bossTimer = 60;
+        cb.onLog(
+          `连刷【${cfg.title}】第 ${ch.repeatCount} 轮完成！获保底${RARITIES[cfg.minDropRarity].name}法宝（2s 后双王复活）`,
+          'boss'
+        );
+        return;
       } else {
         cb.onLog(`再斩【${cfg.name}】！获保底${RARITIES[cfg.minDropRarity].name}法宝`, 'boss');
       }
@@ -1271,15 +1310,27 @@ export function stepCombat(
     }
   }
 
-  // 历练刷灵草等循环模式：击败秘境妖王后进入 2s 复活等待，到点自动开启下一轮
+  // 历练副本自动重刷循环：击败副本 Boss 后进入 2s 复活等待，到点自动开启下一轮
   if (runtime.activeChallenge && (runtime.activeChallenge.respawnTimer ?? 0) > 0) {
     const ch = runtime.activeChallenge;
     ch.respawnTimer = Math.max(0, (ch.respawnTimer ?? 0) - dt);
-    if (ch.respawnTimer <= 0 && ch.mode === 'herb') {
-      runtime.enemies = spawnHerbTrialWave(ch.stage, ch.wave);
-      runtime.bossTimer = 75;
+    if (ch.respawnTimer <= 0) {
       runtime.playerHp = stats.maxHp;
       runtime.playerShield = 0;
+      if (ch.mode === 'tower') {
+        runtime.enemies = spawnTowerWave(ch.stage);
+        runtime.bossTimer = TOWER_TIME_LIMIT;
+      } else if (ch.mode === 'herb') {
+        runtime.enemies = spawnHerbTrialWave(ch.stage, ch.wave);
+        runtime.bossTimer = 75;
+      } else if (ch.mode === 'sword') {
+        const sCfg = SWORD_TRIALS[Math.max(0, Math.min(SWORD_TRIALS.length - 1, ch.stage - 1))];
+        runtime.enemies = spawnSwordTrialWave(ch.stage);
+        runtime.bossTimer = sCfg.timeLimitSec;
+      } else {
+        runtime.enemies = spawnHuntTrialWave(ch.stage);
+        runtime.bossTimer = 60;
+      }
     }
     return;
   }

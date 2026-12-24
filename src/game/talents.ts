@@ -18,6 +18,7 @@ export interface TalentEffects {
   dmgReduce?: number;
   lifesteal?: number;
   dodgeChance?: number;
+  finalDmgPct?: number; // 最终伤害百分比加成
   dropLuck?: number;
   offlineMultAdd?: number; // 离线收益倍率加成
   extraOfflineHours?: number; // 额外离线时长上限（小时）
@@ -129,8 +130,8 @@ const BLUEPRINTS: SectorBlueprint[] = [
     },
     outerKeystone: {
       name: '诛仙剑意',
-      desc: '【终极基石】主动神通出战槽 +1 · 攻击独立+85% · 会心伤害+120% · 普攻追击+15%',
-      fx: { maxSkillsBonus: 1, dmgMultAdd: 0.85, critMult: 1.2, extraSlashChance: 0.15 },
+      desc: '【终极基石】主动神通出战槽 +1 · 最终伤害+18% · 攻击独立+85% · 会心伤害+120% · 普攻追击+15%',
+      fx: { maxSkillsBonus: 1, finalDmgPct: 0.18, dmgMultAdd: 0.85, critMult: 1.2, extraSlashChance: 0.15 },
     },
   },
   {
@@ -204,8 +205,8 @@ const BLUEPRINTS: SectorBlueprint[] = [
     },
     midKeystone: {
       name: '不灭金身',
-      desc: '【基石】将最大气血的 6% 额外转化为攻击力，且气血独立+40%',
-      fx: { hpToAtkRatio: 0.06, hpMultAdd: 0.4 },
+      desc: '【基石】将最大气血的 6% 额外转化为攻击力 · 减伤+6% · 闪避+5% · 气血独立+40%',
+      fx: { hpToAtkRatio: 0.06, dmgReduce: 0.06, dodgeChance: 0.05, hpMultAdd: 0.4 },
     },
     leftCluster: {
       minors: [
@@ -233,8 +234,8 @@ const BLUEPRINTS: SectorBlueprint[] = [
     },
     outerKeystone: {
       name: '混沌道体',
-      desc: '【终极基石】气血独立+100% · 额外将 6% 最大气血转化为攻击力 · 减伤+12%',
-      fx: { hpMultAdd: 1.0, hpToAtkRatio: 0.06, dmgReduce: 0.12 },
+      desc: '【终极基石】气血独立+100% · 额外将 6% 最大气血转化为攻击力 · 减伤+16% · 闪避+10%',
+      fx: { hpMultAdd: 1.0, hpToAtkRatio: 0.06, dmgReduce: 0.16, dodgeChance: 0.1 },
     },
   },
   {
@@ -646,8 +647,8 @@ function buildConstellation(): {
   }> = [
     {
       name: '万古剑祖',
-      desc: '【至圣基石】攻击独立+140% · 会心伤害+180% · 攻速+25%',
-      fx: { dmgMultAdd: 1.4, critMult: 1.8, atkSpeed: 0.25 },
+      desc: '【至圣基石】最终伤害+25% · 攻击独立+140% · 会心伤害+180% · 攻速+25%',
+      fx: { finalDmgPct: 0.25, dmgMultAdd: 1.4, critMult: 1.8, atkSpeed: 0.25 },
       notL: { name: '剑斩星河', desc: '攻击独立+38% · 连击+10%', fx: { dmgMultAdd: 0.38, comboChance: 0.1 } },
       notC: { name: '剑道通玄', desc: '攻击独立+42% · 破甲+12%', fx: { dmgMultAdd: 0.42, penetration: 0.12 } },
       notR: { name: '一剑破万法', desc: '会心+10% · 会伤+85%', fx: { critChance: 0.1, critMult: 0.85 } },
@@ -958,8 +959,8 @@ function buildConstellation(): {
     {
       sec: 'sword',
       name: '开天剑道圣祖',
-      desc: '【太初神格】攻击独立+240% · 会心伤害+260% · 普攻追击剑影+25%',
-      fx: { dmgMultAdd: 2.4, critMult: 2.6, extraSlashChance: 0.25 },
+      desc: '【太初神格】最终伤害+40% · 攻击独立+240% · 会心伤害+260% · 普攻追击剑影+25%',
+      fx: { finalDmgPct: 0.4, dmgMultAdd: 2.4, critMult: 2.6, extraSlashChance: 0.25 },
     },
     {
       sec: 'pet',
@@ -970,8 +971,8 @@ function buildConstellation(): {
     {
       sec: 'body',
       name: '不灭混沌神躯',
-      desc: '【太初神格】气血独立+300% · 减伤+20% · 0.6%气血转化为攻击',
-      fx: { hpMultAdd: 3.0, dmgReduce: 0.2, hpToAtkRatio: 0.006 },
+      desc: '【太初神格】气血独立+300% · 减伤+25% · 闪避+15% · 0.6%气血转化为攻击',
+      fx: { hpMultAdd: 3.0, dmgReduce: 0.25, dodgeChance: 0.15, hpToAtkRatio: 0.006 },
     },
     {
       sec: 'fortune',
@@ -1404,6 +1405,7 @@ export interface AggregatedTalentBonus {
   dmgReduce: number;
   lifesteal: number;
   dodgeChance: number;
+  finalDmgPct: number;
   dropLuck: number;
   offlineMult: number;
   extraOfflineHours: number;
@@ -1433,6 +1435,7 @@ export function computeTalentBonuses(save: SaveData): AggregatedTalentBonus {
   let dmgReduce = 0;
   let lifesteal = 0;
   let dodgeChance = 0;
+  let finalDmgPct = 0;
   let dropLuck = 0;
   let offlineAdd = 0;
   let extraOfflineHours = 0;
@@ -1461,6 +1464,7 @@ export function computeTalentBonuses(save: SaveData): AggregatedTalentBonus {
     dmgReduce += fx.dmgReduce ?? 0;
     lifesteal += fx.lifesteal ?? 0;
     dodgeChance += fx.dodgeChance ?? 0;
+    finalDmgPct += fx.finalDmgPct ?? 0;
     dropLuck += fx.dropLuck ?? 0;
     offlineAdd += fx.offlineMultAdd ?? 0;
     extraOfflineHours += fx.extraOfflineHours ?? 0;
@@ -1487,6 +1491,7 @@ export function computeTalentBonuses(save: SaveData): AggregatedTalentBonus {
     dmgReduce,
     lifesteal,
     dodgeChance,
+    finalDmgPct,
     dropLuck,
     offlineMult: 1 + offlineAdd,
     extraOfflineHours,

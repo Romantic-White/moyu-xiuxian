@@ -221,6 +221,7 @@ export class TalentTreeModal {
 
     const multRows: Array<[string, string]> = [];
     if (b.dmgMult > 1.0001) multRows.push(['攻击独立', pct(b.dmgMult - 1)]);
+    if (b.finalDmgPct > 0) multRows.push(['最终伤害', pct(b.finalDmgPct)]);
     if (b.hpMult > 1.0001) multRows.push(['气血独立', pct(b.hpMult - 1)]);
     if (b.resMult > 1.0001) multRows.push(['修石独立', pct(b.resMult - 1)]);
     if (b.skillMult > 1.0001) multRows.push(['神通独立', pct(b.skillMult - 1)]);

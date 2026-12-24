@@ -90,12 +90,17 @@ const AFFIX_POOL: AffixTemplate[] = [
   {
     stat: 'dodgeChance',
     kind: 'flat',
-    roll: (_lv, rm) => Number((randRange(0.014, 0.03) * Math.pow(rm, 0.32)).toFixed(3)),
+    roll: (_lv, rm) => Number((randRange(0.022, 0.048) * Math.pow(rm, 0.35)).toFixed(3)),
   },
   {
     stat: 'dmgReduce',
     kind: 'flat',
-    roll: (_lv, rm) => Number((randRange(0.014, 0.032) * Math.pow(rm, 0.32)).toFixed(3)),
+    roll: (_lv, rm) => Number((randRange(0.024, 0.052) * Math.pow(rm, 0.35)).toFixed(3)),
+  },
+  {
+    stat: 'finalDmgPct',
+    kind: 'flat',
+    roll: (_lv, rm) => Number((randRange(0.04, 0.105) * Math.pow(rm, 0.38)).toFixed(3)),
   },
   {
     stat: 'skillPowerPct',

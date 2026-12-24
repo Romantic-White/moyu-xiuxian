@@ -270,6 +270,7 @@ export class TowerModal {
 
     const totalCleared = Math.min(12, towerCleared) + herbCleared + swordCleared + huntCleared;
     const totalStages = 12 + HERB_TRIALS.length + SWORD_TRIALS.length + HUNT_TRIALS.length;
+    const autoRepeatOn = save.trialAutoRepeat !== false;
 
     host.innerHTML = `
       <div class="modal-backdrop">
@@ -280,9 +281,13 @@ export class TowerModal {
               <span class="version-tag mono">总进度 ${totalCleared}/${totalStages}</span>
             </div>
             <div class="tower-head-actions">
+              <button class="act-btn ${autoRepeatOn ? 'primary' : ''}" type="button" data-trial-auto-repeat
+                      title="开启后，挑战任意已通关试炼将持续自动重刷（每轮 Boss 复活 2s）">
+                自动重刷：${autoRepeatOn ? '开' : '关'}
+              </button>
               ${
                 activeCh !== null
-                  ? `<button class="act-btn danger-btn" type="button" data-tower-exit>退出试炼</button>`
+                  ? `<button class="act-btn danger-btn" type="button" data-tower-exit>${activeCh.autoRepeat ? '停止重刷' : '退出试炼'}</button>`
                   : ''
               }
               <button class="act-btn" type="button" data-tower-close>关闭</button>
@@ -299,6 +304,10 @@ export class TowerModal {
     `;
 
     host.querySelector('[data-tower-close]')?.addEventListener('click', onClose);
+    host.querySelector('[data-trial-auto-repeat]')?.addEventListener('click', () => {
+      engine.toggleTrialAutoRepeat();
+      this.render(host, engine, onClose, onStartTrial);
+    });
     host.querySelector('[data-tower-exit]')?.addEventListener('click', () => {
       engine.exitChallenge();
       onClose();

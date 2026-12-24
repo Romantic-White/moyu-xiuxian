@@ -40,6 +40,7 @@ function createZeroRecord(): Record<StatKey, number> {
     dropLuck: 0,
     skillPowerPct: 0,
     petPowerPct: 0,
+    finalDmgPct: 0,
   };
 }
 
@@ -86,6 +87,7 @@ export function computePlayerStats(
     dropLuck: 0,
     skillPowerPct: 0,
     petPowerPct: 0,
+    finalDmgPct: 0,
   };
 
   const flat = createZeroRecord();
@@ -393,6 +395,7 @@ export function computePlayerStats(
   flat.dmgReduce += talent.dmgReduce;
   flat.lifesteal += talent.lifesteal;
   flat.dodgeChance += talent.dodgeChance;
+  flat.finalDmgPct += talent.finalDmgPct;
   flat.dropLuck += talent.dropLuck + bestiary.dropLuckBonus;
 
   // 8. 属性溢出软收敛转化（撞上限仍有持续收益，避免无限线性放大撑爆战力）
@@ -412,14 +415,14 @@ export function computePlayerStats(
   const overflowComboDmg = Math.max(0, rawCombo - 0.72) * 1.2;
 
   const rawDodge = base.dodgeChance + flat.dodgeChance;
-  const dodgeChance = clamp(rawDodge, 0, 0.55);
-  const overflowDodgeDmg = Math.max(0, rawDodge - 0.55) * 1.1;
+  const dodgeChance = clamp(rawDodge, 0, 0.72);
+  const overflowDodgeDmg = Math.max(0, rawDodge - 0.72) * 1.1;
 
   const overflowDmgMult = 1 + Math.log1p((overflowPenDmg + overflowComboDmg + overflowDodgeDmg) * 2.5) * 0.35;
 
   const rawDmgReduce = base.dmgReduce + flat.dmgReduce;
-  const dmgReduce = clamp(rawDmgReduce, 0, 0.62);
-  const overflowDrHp = Math.max(0, rawDmgReduce - 0.62) * 1.6;
+  const dmgReduce = clamp(rawDmgReduce, 0, 0.78);
+  const overflowDrHp = Math.max(0, rawDmgReduce - 0.78) * 1.6;
 
   const rawLifesteal = base.lifesteal + flat.lifesteal;
   const lifesteal = clamp(rawLifesteal, 0, 0.38);
@@ -454,9 +457,10 @@ export function computePlayerStats(
     50,
     Math.round((base.maxHp + flat.maxHp) * (1 + softCapPct(pct.maxHp)) * totalHpMult)
   );
+  const finalDmgMult = 1 + softCapPct(base.finalDmgPct + flat.finalDmgPct);
   const rawAtk = Math.max(
     5,
-    Math.round((base.atk + flat.atk) * (1 + softCapPct(pct.atk)) * totalDmgMult)
+    Math.round((base.atk + flat.atk) * (1 + softCapPct(pct.atk)) * totalDmgMult * finalDmgMult)
   );
   const hpBonusAtk = talent.hpToAtkRatio > 0 ? Math.round(maxHp * talent.hpToAtkRatio) : 0;
   const atk = rawAtk + hpBonusAtk;
@@ -519,6 +523,7 @@ export function computePlayerStats(
     dropLuck,
     skillPowerMult,
     petPowerMult,
+    finalDmgMult,
     cdReduce,
     activeSets,
     combatPower,
@@ -571,6 +576,8 @@ export function evaluateItemScore(item: Pick<EquipmentItem, 'baseMod' | 'affixes
         return m.value * 420;
       case 'petPowerPct':
         return m.value * 310;
+      case 'finalDmgPct':
+        return m.value * 920;
       case 'qiGainPct':
         return m.value * 220;
       case 'stoneGainPct':

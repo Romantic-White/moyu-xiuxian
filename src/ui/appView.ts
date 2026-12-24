@@ -616,16 +616,19 @@ export class AppView {
     const ch = runtime.activeChallenge;
 
     if (ch !== null) {
+      const roundIdx = (ch.repeatCount ?? 0) + 1;
+      const isRespawning = (ch.respawnTimer ?? 0) > 0;
       if (ch.mode === 'tower') {
         const tCfg = getTowerStageConfig(ch.stage);
         this.realmTitleEl.textContent = tCfg.title;
-        this.floorTextEl.textContent = '至尊试炼';
-        this.waveBadgeEl.textContent = `镇妖 · ${Math.ceil(runtime.bossTimer)}s`;
+        this.floorTextEl.textContent = ch.autoRepeat ? `连刷#${roundIdx}` : '至尊试炼';
+        this.waveBadgeEl.textContent = isRespawning
+          ? `Boss复活 · ${(ch.respawnTimer ?? 0).toFixed(1)}s`
+          : `镇妖 · ${Math.ceil(runtime.bossTimer)}s`;
       } else if (ch.mode === 'herb') {
         const hCfg = HERB_TRIALS[Math.max(0, Math.min(HERB_TRIALS.length - 1, ch.stage - 1))];
         this.realmTitleEl.textContent = hCfg.title;
-        const roundIdx = (ch.repeatCount ?? 0) + 1;
-        if ((ch.respawnTimer ?? 0) > 0) {
+        if (isRespawning) {
           this.floorTextEl.textContent = ch.autoRepeat ? `刷草第${roundIdx}轮` : `妖潮 ${ch.wave}/${ch.totalWaves}`;
           this.waveBadgeEl.textContent = `Boss复活 · ${(ch.respawnTimer ?? 0).toFixed(1)}s`;
         } else {
@@ -637,19 +640,23 @@ export class AppView {
       } else if (ch.mode === 'sword') {
         const sCfg = SWORD_TRIALS[Math.max(0, Math.min(SWORD_TRIALS.length - 1, ch.stage - 1))];
         this.realmTitleEl.textContent = sCfg.title;
-        this.floorTextEl.textContent = '20s斩碑';
-        this.waveBadgeEl.textContent = `竞速 · ${Math.ceil(runtime.bossTimer)}s`;
+        this.floorTextEl.textContent = ch.autoRepeat ? `连刷#${roundIdx}` : '20s斩碑';
+        this.waveBadgeEl.textContent = isRespawning
+          ? `剑碑重铸 · ${(ch.respawnTimer ?? 0).toFixed(1)}s`
+          : `竞速 · ${Math.ceil(runtime.bossTimer)}s`;
       } else {
         const uCfg = HUNT_TRIALS[Math.max(0, Math.min(HUNT_TRIALS.length - 1, ch.stage - 1))];
         this.realmTitleEl.textContent = uCfg.title;
-        this.floorTextEl.textContent = '双王绝境';
-        this.waveBadgeEl.textContent = `围猎 · ${Math.ceil(runtime.bossTimer)}s`;
+        this.floorTextEl.textContent = ch.autoRepeat ? `连刷#${roundIdx}` : '双王绝境';
+        this.waveBadgeEl.textContent = isRespawning
+          ? `双王复活 · ${(ch.respawnTimer ?? 0).toFixed(1)}s`
+          : `围猎 · ${Math.ceil(runtime.bossTimer)}s`;
       }
       this.waveBadgeEl.classList.toggle('is-boss', true);
       this.floorPrevBtn.disabled = true;
       this.floorNextBtn.disabled = true;
       this.bossChallengeBtn.disabled = false;
-      this.bossChallengeBtn.textContent = ch.autoRepeat ? '停止刷草' : '退出试炼';
+      this.bossChallengeBtn.textContent = ch.autoRepeat ? '停止重刷' : '退出试炼';
     } else {
       const theme = getSecretRealmTheme(save.floor);
       this.realmTitleEl.textContent = theme.name;
@@ -1319,8 +1326,12 @@ export class AppView {
         const meta = ELEMENT_ROOTS[id];
         const lv = save.roots[id] ?? 0;
         const plan = calcBulkUpgrade(lv, 9999, save.stones, this.bulkMode, getRootUpgradeCost);
-        const label =
-          plan.count > 1 ? `温养${plan.count}·${formatNum(plan.cost)}` : `温养·${formatNum(plan.cost)}`;
+        const maxed = plan.count <= 0;
+        const label = maxed
+          ? '满级'
+          : plan.count > 1
+            ? `温养${plan.count}·${formatNum(plan.cost)}`
+            : `温养·${formatNum(plan.cost)}`;
         return `
           <div class="root-row">
             <span class="root-glyph serif" style="color:${meta.color};border-color:${meta.color}66;background:${meta.color}18">${meta.glyph}</span>
@@ -1414,7 +1425,12 @@ export class AppView {
       const meta = SLOTS[slot];
       const lv = save.slotEnhance[slot] ?? 0;
       const plan = calcBulkUpgrade(lv, 9999, save.stones, this.bulkMode, getSlotEnhanceCost);
-      const label = plan.count > 1 ? `淬${plan.count}·${formatNum(plan.cost)}` : `淬炼·${formatNum(plan.cost)}`;
+      const maxed = plan.count <= 0;
+      const label = maxed
+        ? '满级'
+        : plan.count > 1
+          ? `淬${plan.count}·${formatNum(plan.cost)}`
+          : `淬炼·${formatNum(plan.cost)}`;
       return `
         <div class="refine-row">
           <div class="refine-info">
@@ -1433,6 +1449,7 @@ export class AppView {
       ['最大气血', formatNum(stats.maxHp)],
       ['护体防御', formatNum(stats.def)],
       ['攻击速度', `${stats.atkSpeed.toFixed(2)}/s`],
+      ['最终伤害', `+${Math.round((stats.finalDmgMult - 1) * 100)}%`],
       ['会心率', formatPct(stats.critChance)],
       ['会心伤害', `${Math.round(stats.critMult * 100)}%`],
       ['破甲穿透', formatPct(stats.penetration)],
