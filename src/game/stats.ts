@@ -73,10 +73,10 @@ export function computePlayerStats(
   const stage = Math.max(0, save.tribulationStage);
   const majorRealmCount = Math.floor(stage / 3);
 
-  // 独立乘区 1：大境界与渡劫质变乘区（每小阶 ×1.13，每大境额外 ×1.22；鸿蒙境每 500 级额外 ×1.28 鸿蒙跃迁）
-  const hongmengTier = Math.max(0, Math.floor((lv - 2700) / 500));
+  // 独立乘区 1：大境界与渡劫质变乘区（每小阶 ×1.13，每大境额外 ×1.22；鸿蒙境每 300 级额外 ×1.24 鸿蒙跃迁）
+  const hongmengTier = Math.max(0, Math.floor((lv - 2700) / 300));
   const realmBreakMult =
-    Math.pow(1.13, stage) * Math.pow(1.22, majorRealmCount) * Math.pow(1.28, hongmengTier);
+    Math.pow(1.13, stage) * Math.pow(1.22, majorRealmCount) * Math.pow(1.24, hongmengTier);
 
   const base: Record<StatKey, number> = {
     maxHp: Math.round(145 * scale),
@@ -191,7 +191,7 @@ export function computePlayerStats(
   flat.dmgReduce += (roots.earth ?? 0) * 0.01;
   flat.stoneGainPct += (roots.earth ?? 0) * 0.04;
 
-  // 4. 永久丹药（10 味丹方） + 丹道独立乘区
+  // 4. 永久丹药（14 味丹方） + 丹道独立乘区
   const pills = save.pills;
   const nPeiyuan = pills.peiyuan ?? 0;
   const nJuqi = pills.juqi ?? 0;
@@ -203,6 +203,10 @@ export function computePlayerStats(
   const nNiepan = pills.niepan ?? 0;
   const nTaixuPill = pills.taixu_pill ?? 0;
   const nHongmengPill = pills.hongmeng_pill ?? 0;
+  const nTC = pills.taichu_dan ?? 0;
+  const nDD = pills.dadao_dan ?? 0;
+  const nHY = pills.hundun_yan ?? 0;
+  const nWJ = pills.wanjie_dan ?? 0;
   const totalPills =
     nPeiyuan +
     nJuqi +
@@ -213,10 +217,24 @@ export function computePlayerStats(
     nZixiao +
     nNiepan +
     nTaixuPill +
-    nHongmengPill;
-  const pillMult =
+    nHongmengPill +
+    nTC +
+    nDD +
+    nHY +
+    nWJ;
+  const tcMult = Math.pow(1.035, Math.min(60, nTC)) * (1 + Math.max(0, nTC - 60) * 0.04);
+  const ddMult = Math.pow(1.035, Math.min(60, nDD)) * (1 + Math.max(0, nDD - 60) * 0.04);
+  const hyMult = Math.pow(1.04, Math.min(60, nHY)) * (1 + Math.max(0, nHY - 60) * 0.045);
+  const wjMult = Math.pow(1.045, Math.min(60, nWJ)) * (1 + Math.max(0, nWJ - 60) * 0.05);
+  const pillMult = Math.min(
+    1e120,
     (1 + Math.pow(totalPills, 0.7) * 0.07 + nHongmengPill * 0.02) *
-    Math.pow(1.07, Math.floor(totalPills / 100));
+      Math.pow(1.07, Math.floor(totalPills / 100)) *
+      tcMult *
+      ddMult *
+      hyMult *
+      wjMult
+  );
 
   flat.maxHp += nPeiyuan * 60;
   pct.maxHp += nPeiyuan * 0.02;
@@ -255,6 +273,19 @@ export function computePlayerStats(
   pct.atkSpeed += nTaixuPill * 0.015;
 
   flat.dropLuck += nHongmengPill * 0.03;
+
+  flat.penetration += nTC * 0.015;
+  flat.critChance += nTC * 0.012;
+
+  flat.skillPowerPct += nDD * 0.14;
+  flat.petPowerPct += nDD * 0.14;
+  rawCdReduce += nDD * 0.012;
+
+  flat.finalDmgPct += nHY * 0.035;
+  const pillPctHpDmg = Math.min(0.03, nHY * 0.0012);
+
+  flat.dmgReduce += nWJ * 0.015;
+  flat.dodgeChance += nWJ * 0.012;
 
   // 5. 本命灵兽常驻光环 + 灵兽共鸣独立乘区（支持 10 只灵兽与多灵兽同屏出战）
   const pets = save.pets;
@@ -429,7 +460,7 @@ export function computePlayerStats(
     setResMult *= 1 + 0.45 * setBonusScale;
     setPctHpDmg += 0.016 * setBonusScale;
   }
-  const pctHpDmg = Math.min(0.18, talent.pctHpDmg + setPctHpDmg);
+  const pctHpDmg = Math.min(0.18, talent.pctHpDmg + setPctHpDmg + pillPctHpDmg);
   const skillCdRefundChance = Math.min(0.75, talent.skillCdRefundChance + setCdRefundBonus);
 
   flat.critChance += talent.critChance;
@@ -471,8 +502,15 @@ export function computePlayerStats(
 
   const overflowHpMult = 1 + Math.log1p(Math.max(0, rawDr + rawLs - 1.0)) * 0.18;
 
-  // 9. 汇总五大收敛独立乘区（境界 / 日常修为养成融合池 / 收集探索 / 星图轮回 / 精通微增）
+  // 9. 汇总五大收敛独立乘区（境界 / 日常修为养成融合池 / 收集探索 / 星图轮回 / 历练统御 / 精通微增）
   const huntApexMult = (save.huntCleared ?? 0) >= 6 ? 1.25 : 1;
+  const trialDominationMult = Math.min(
+    1e120,
+    Math.pow(1.10, save.towerCleared ?? 0) *
+      Math.pow(1.08, save.herbCleared ?? 0) *
+      Math.pow(1.09, save.swordCleared ?? 0) *
+      Math.pow(1.10, save.huntCleared ?? 0)
+  );
   const cultivationMult =
     (1 + (rootMult - 1) + (pillMult - 1) + (petAuraMult - 1)) * daoPassiveMult;
 
@@ -482,6 +520,7 @@ export function computePlayerStats(
     bestiary.hpMult *
     talent.hpMult *
     ascensionMult *
+    trialDominationMult *
     setHpMult *
     huntApexMult *
     overflowHpMult;
@@ -492,6 +531,7 @@ export function computePlayerStats(
     bestiary.dmgMult *
     talent.dmgMult *
     ascensionMult *
+    trialDominationMult *
     setDmgMult *
     huntApexMult *
     overflowDmgMult;
@@ -595,6 +635,7 @@ export function computePlayerStats(
     bestiaryDmgMult: bestiary.dmgMult,
     talentDmgMult: talent.dmgMult,
     ascensionMult,
+    trialDominationMult,
     overflowDmgMult,
     overflowHpMult,
     overflowCritBonus,

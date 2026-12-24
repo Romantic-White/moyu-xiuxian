@@ -576,43 +576,55 @@ export class GameEngine {
 
   equipBestAll(): number {
     let swapped = 0;
-    let autoSalvaged = 0;
-    let salvagedStones = 0;
-    const salvageReplaced = this.save.autoSalvage.salvageReplacedOnEquip !== false;
-    for (const slot of SLOT_ORDER) {
-      let bestIdx = -1;
-      let bestDelta = 0;
-      for (let i = 0; i < this.save.bag.length; i += 1) {
-        const it = this.save.bag[i];
-        if (it.slot !== slot || !canEquipItem(this.save, it)) continue;
-        const delta = getEquipPowerDelta(this.save, it);
-        if (delta > bestDelta) {
-          bestDelta = delta;
-          bestIdx = i;
+    for (let pass = 0; pass < 6; pass += 1) {
+      let passSwapped = 0;
+      for (const slot of SLOT_ORDER) {
+        let bestIdx = -1;
+        let bestDelta = 0;
+        for (let i = 0; i < this.save.bag.length; i += 1) {
+          const it = this.save.bag[i];
+          if (it.slot !== slot || !canEquipItem(this.save, it)) continue;
+          const delta = getEquipPowerDelta(this.save, it);
+          if (delta > bestDelta) {
+            bestDelta = delta;
+            bestIdx = i;
+          }
+        }
+        if (bestIdx >= 0) {
+          const chosen = this.save.bag.splice(bestIdx, 1)[0];
+          const prev = this.save.equipped[slot];
+          this.save.equipped[slot] = chosen;
+          if (prev) {
+            this.save.bag.push(prev);
+          }
+          swapped += 1;
+          passSwapped += 1;
         }
       }
-      if (bestIdx >= 0) {
-        const chosen = this.save.bag.splice(bestIdx, 1)[0];
-        const prev = this.save.equipped[slot];
-        this.save.equipped[slot] = chosen;
-        if (prev) {
-          if (salvageReplaced && !prev.locked) {
-            const val = getSalvageValue(prev);
+      if (passSwapped === 0) break;
+    }
+
+    if (swapped > 0) {
+      this.recomputeStatsPreserveHp();
+      let autoSalvaged = 0;
+      let salvagedStones = 0;
+      if (this.save.autoSalvage.salvageReplacedOnEquip !== false) {
+        const kept: EquipmentItem[] = [];
+        for (const it of this.save.bag) {
+          if (!it.locked && getEquipPowerDelta(this.save, it) <= 0) {
+            const val = getSalvageValue(it);
             this.save.stones += val;
             salvagedStones += val;
             autoSalvaged += 1;
           } else {
-            this.save.bag.push(prev);
+            kept.push(it);
           }
         }
-        swapped += 1;
+        this.save.bag = kept;
       }
-    }
-    if (swapped > 0) {
-      this.recomputeStatsPreserveHp();
       this.pushLog(
         autoSalvaged > 0
-          ? `换装 ${swapped} 件，自动炼化旧装 ${autoSalvaged} 件 +${formatNum(salvagedStones)}灵石`
+          ? `换装 ${swapped} 件，顺手炼化低战 ${autoSalvaged} 件 +${formatNum(salvagedStones)}灵石`
           : `换装 ${swapped} 件`,
         'loot'
       );

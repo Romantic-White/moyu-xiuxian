@@ -55,7 +55,11 @@ export type PillId =
   | 'zixiao'
   | 'niepan'
   | 'taixu_pill'
-  | 'hongmeng_pill';
+  | 'hongmeng_pill'
+  | 'taichu_dan'
+  | 'dadao_dan'
+  | 'hundun_yan'
+  | 'wanjie_dan';
 
 export type ChallengeMode = 'tower' | 'herb' | 'sword' | 'hunt';
 
@@ -197,6 +201,7 @@ export interface ComputedStats {
   bestiaryDmgMult: number;
   talentDmgMult: number;
   ascensionMult: number;
+  trialDominationMult: number;
   overflowDmgMult: number;
   overflowHpMult: number;
   overflowCritBonus: number;

@@ -695,6 +695,7 @@ function handleWaveCleared(
           type: 'breakthrough',
           label: `药境第${ch.stage}阶首通`,
         });
+        cb.onStatsDirty?.();
         const unlockTip = cfg.unlockRewardText ? ` · 解锁【${cfg.unlockRewardText}】` : '';
         cb.onLog(
           `首通【${cfg.title}】！获 +${formatNum(herbGain)}灵草${unlockTip}`,
@@ -1233,7 +1234,7 @@ export function tryCastSkill(
 
   if (skillId === 'void_cleave') {
     const target = alive[0];
-    const mult = (4.2 + level * 0.42) * stats.skillPowerMult;
+    const mult = (5.8 + level * 0.48) * stats.skillPowerMult;
     const vuln = target.debuffVulnTimer > 0 ? 0.3 : 0;
     const hit = calculateDamage(
       stats.atk * mult,
@@ -1256,7 +1257,7 @@ export function tryCastSkill(
   }
 
   if (skillId === 'nether_flames') {
-    const mult = (2.6 + level * 0.3) * stats.skillPowerMult;
+    const mult = (4.0 + level * 0.38) * stats.skillPowerMult;
     const slots = alive.map((e) => e.slotIndex);
     cb.onVisual({ type: 'skill_flame', targetSlots: slots });
     cb.onVisual({ type: 'skill_thunder', targetSlots: slots.slice(0, 3) });
@@ -1294,14 +1295,14 @@ export function tryCastSkill(
   }
 
   if (skillId === 'dao_aegis') {
-    const healAmt = Math.round(stats.maxHp * 0.2);
-    const shieldAmt = Math.round(stats.maxHp * 0.26);
+    const healAmt = Math.round(stats.maxHp * 0.25);
+    const shieldAmt = Math.round(stats.maxHp * 0.32);
     runtime.playerHp = Math.min(stats.maxHp, runtime.playerHp + healAmt);
     runtime.playerShield = Math.min(stats.maxHp * 0.85, runtime.playerShield + shieldAmt);
     const slots = alive.map((e) => e.slotIndex);
     cb.onVisual({ type: 'skill_lotus', value: healAmt, label: `护道+${formatNum(healAmt)}` });
     cb.onVisual({ type: 'skill_myriad', targetSlots: slots });
-    const mult = (2.2 + level * 0.26) * stats.skillPowerMult;
+    const mult = (3.6 + level * 0.34) * stats.skillPowerMult;
     alive.forEach((enemy, idx) => {
       const vuln = enemy.debuffVulnTimer > 0 ? 0.3 : 0;
       const hit = calculateDamage(
@@ -1331,7 +1332,7 @@ export function tryCastSkill(
   }
 
   if (skillId === 'heaven_tribulation') {
-    const mult = (3.5 + level * 0.4) * stats.skillPowerMult;
+    const mult = (5.5 + level * 0.46) * stats.skillPowerMult;
     const slots = alive.map((e) => e.slotIndex);
     cb.onVisual({ type: 'skill_thunder', targetSlots: slots });
     cb.onVisual({ type: 'skill_frost', targetSlots: slots });
@@ -1366,7 +1367,7 @@ export function tryCastSkill(
   }
 
   if (skillId === 'beast_roar') {
-    const mult = (3.0 + level * 0.35) * stats.skillPowerMult * Math.min(4.5, stats.petPowerMult);
+    const mult = (4.8 + level * 0.44) * stats.skillPowerMult * Math.min(4.5, stats.petPowerMult);
     const slots = alive.map((e) => e.slotIndex);
     runtime.petAtkTimer = 0; // 立即重置灵兽攻冷，触发连携爆发
     cb.onVisual({ type: 'skill_myriad', targetSlots: slots });
@@ -1399,7 +1400,7 @@ export function tryCastSkill(
   }
 
   if (skillId === 'primordial_slash') {
-    const mult = (5.2 + level * 0.55) * stats.skillPowerMult;
+    const mult = (7.8 + level * 0.65) * stats.skillPowerMult;
     const slots = alive.map((e) => e.slotIndex);
     cb.onVisual({ type: 'skill_star', targetSlots: slots });
     cb.onVisual({ type: 'skill_myriad', targetSlots: slots });

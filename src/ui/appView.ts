@@ -1572,7 +1572,7 @@ export class AppView {
       ['万妖图鉴', `×${stats.bestiaryDmgMult.toFixed(2)}`],
       ['道果星图', `×${stats.talentDmgMult.toFixed(2)}`],
       ['套装独立', activeSetMultText],
-      ['溢出转化', `×${stats.overflowDmgMult.toFixed(2)}`],
+      ['历练制霸', `×${stats.trialDominationMult.toFixed(2)}`],
       ['轮回飞升', `×${stats.ascensionMult.toFixed(2)}`],
     ];
 
@@ -1771,7 +1771,7 @@ export class AppView {
           <div class="modal-card">
             <div class="modal-head-row">
               <h2 class="serif">设置</h2>
-              <span class="version-tag mono">V0.5.0</span>
+              <span class="version-tag mono">V0.6.0</span>
             </div>
 
             <div class="setting-row">
@@ -1964,8 +1964,8 @@ export class AppView {
           </button>
           <button class="sal-cond-row ${cfg.salvageReplacedOnEquip !== false ? 'on' : ''}" type="button" data-pop-act="toggle-salvage-replaced">
             <div class="sal-cond-copy">
-              <strong>换装自动炼化旧装</strong>
-              <small>点「一键换装」时，被换下的未上锁旧装备直接炼化为灵石</small>
+              <strong>换装自动清低战</strong>
+              <small>点「一键换装」后自动扫描行囊，将全部未上锁低战装备炼化为灵石</small>
             </div>
             <span class="sal-cond-pill">${cfg.salvageReplacedOnEquip !== false ? '✓ 开启' : '关闭'}</span>
           </button>
