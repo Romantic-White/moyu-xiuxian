@@ -112,6 +112,7 @@ export function createInitialSave(): SaveData {
       fire: 0,
       earth: 0,
     },
+    mainRoot: 'metal',
     pets: {
       crane: 0,
       fox: 0,
@@ -457,6 +458,15 @@ function sanitizeSave(raw: unknown): SaveData {
   merged.qi = Math.max(0, Number(merged.qi) || 0);
   merged.stones = Math.max(0, Math.floor(Number(merged.stones) || 0));
   merged.herbs = Math.max(0, Math.floor(Number(merged.herbs ?? fresh.herbs) || 0));
+  const rawMainRoot = obj.mainRoot;
+  merged.mainRoot =
+    rawMainRoot === 'metal' ||
+    rawMainRoot === 'wood' ||
+    rawMainRoot === 'water' ||
+    rawMainRoot === 'fire' ||
+    rawMainRoot === 'earth'
+      ? rawMainRoot
+      : 'metal';
   merged.numberFormat =
     obj.numberFormat === 'en' || obj.numberFormat === 'sci' || obj.numberFormat === 'zh'
       ? obj.numberFormat

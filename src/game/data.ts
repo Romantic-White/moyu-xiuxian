@@ -1278,41 +1278,143 @@ export interface ElementRootMeta {
 
 export const ELEMENT_ROOT_ORDER: ElementRootId[] = ['metal', 'wood', 'water', 'fire', 'earth'];
 
+export interface ElementSynergyMeta {
+  main: ElementRootId;
+  sub: ElementRootId;
+  pairLabel: string;
+  name: string;
+  color: string;
+  /** 根据相生重数 min(主脉, 辅脉) 计算精准实战参数（100% 与战斗公式同源） */
+  getParams: (synergyLv: number) => {
+    primaryVal: number;
+    secondaryVal: number;
+    desc: string;
+  };
+}
+
+export const ELEMENT_SYNERGY_MAP: Record<ElementRootId, ElementSynergyMeta> = {
+  metal: {
+    main: 'metal',
+    sub: 'water',
+    pairLabel: '金生水',
+    name: '断流剑阵',
+    color: '#6ad8f5',
+    getParams: (lv) => {
+      const s = Math.max(0, lv);
+      const cdCut = Number((0.25 + Math.min(0.75, Math.pow(s, 0.65) * 0.045)).toFixed(2));
+      const waveMult = Number((0.65 + Math.min(0.85, Math.pow(s, 0.58) * 0.055)).toFixed(2));
+      return {
+        primaryVal: cdCut,
+        secondaryVal: waveMult,
+        desc: `连击/剑影触发：缩减全神通冷却 ${cdCut}s 并追加 ${Math.round(waveMult * 100)}% 攻水剑气`,
+      };
+    },
+  },
+  water: {
+    main: 'water',
+    sub: 'wood',
+    pairLabel: '水生木',
+    name: '灵泉润生',
+    color: '#63e3a6',
+    getParams: (lv) => {
+      const s = Math.max(0, lv);
+      const healPct = Number((0.05 + Math.min(0.08, Math.pow(s, 0.55) * 0.005)).toFixed(3));
+      const petAmp = Number((0.55 + Math.min(0.95, Math.pow(s, 0.58) * 0.06)).toFixed(2));
+      return {
+        primaryVal: healPct,
+        secondaryVal: petAmp,
+        desc: `闪避或放神通触发：回血 ${(healPct * 100).toFixed(1)}% 并使灵兽下次攻击增伤 +${Math.round(petAmp * 100)}%`,
+      };
+    },
+  },
+  wood: {
+    main: 'wood',
+    sub: 'fire',
+    pairLabel: '木生火',
+    name: '燃木焚天',
+    color: '#ff8a5c',
+    getParams: (lv) => {
+      const s = Math.max(0, lv);
+      const burstMult = Number((0.95 + Math.min(1.55, Math.pow(s, 0.58) * 0.095)).toFixed(2));
+      const targets = s >= 40 ? 3 : 2;
+      return {
+        primaryVal: burstMult,
+        secondaryVal: targets,
+        desc: `灵兽挂「灼魂印」，人物命中引爆造成 ${targets} 体 ${Math.round(burstMult * 100)}% 攻范围火伤`,
+      };
+    },
+  },
+  fire: {
+    main: 'fire',
+    sub: 'earth',
+    pairLabel: '火生土',
+    name: '熔岩铸甲',
+    color: '#f5b85d',
+    getParams: (lv) => {
+      const s = Math.max(0, lv);
+      const shieldPct = Number((0.06 + Math.min(0.11, Math.pow(s, 0.55) * 0.007)).toFixed(3));
+      const dmgBonus = Number((0.14 + Math.min(0.3, Math.pow(s, 0.55) * 0.02)).toFixed(2));
+      return {
+        primaryVal: shieldPct,
+        secondaryVal: dmgBonus,
+        desc: `会心凝聚 ${(shieldPct * 100).toFixed(1)}% 气血熔岩护盾（0.6s冷），持盾时全伤害 +${Math.round(dmgBonus * 100)}%`,
+      };
+    },
+  },
+  earth: {
+    main: 'earth',
+    sub: 'metal',
+    pairLabel: '土生金',
+    name: '山岳淬锋',
+    color: '#f2d06b',
+    getParams: (lv) => {
+      const s = Math.max(0, lv);
+      const atkMult = Number((1.1 + Math.min(1.7, Math.pow(s, 0.58) * 0.105)).toFixed(2));
+      const hpRatio = Number((0.025 + Math.min(0.035, Math.pow(s, 0.52) * 0.0022)).toFixed(3));
+      return {
+        primaryVal: atkMult,
+        secondaryVal: hpRatio,
+        desc: `受击或闪避回敬必中破甲80%金锋反斩：${Math.round(atkMult * 100)}% 攻 + ${(hpRatio * 100).toFixed(1)}% 气血`,
+      };
+    },
+  },
+};
+
 export const ELEMENT_ROOTS: Record<ElementRootId, ElementRootMeta> = {
   metal: {
     id: 'metal',
     name: '庚金灵根',
     glyph: '金',
     color: '#e5be67',
-    summary: (lv) => `攻击+${lv * 4}% · 破甲值+${(lv * 1.4).toFixed(1)}% · 连击值+${(lv * 1.0).toFixed(1)}%`,
+    summary: (lv) => `基础攻击 +${lv * 5}% · 破甲穿透 +${(lv * 1.4).toFixed(1)}%`,
   },
   wood: {
     id: 'wood',
     name: '青木灵根',
     glyph: '木',
     color: '#5ec28f',
-    summary: (lv) => `气血+${lv * 5}% · 吸血值+${(lv * 0.6).toFixed(1)}% · 灵兽+${lv * 5}%`,
+    summary: (lv) => `最大气血 +${lv * 6}% · 灵兽威力 +${lv * 6}%`,
   },
   water: {
     id: 'water',
     name: '玄水灵根',
     glyph: '水',
     color: '#5ca9e6',
-    summary: (lv) => `修为+${lv * 5}% · 冷却值+${(lv * 1.2).toFixed(1)}% · 闪避值+${(lv * 0.8).toFixed(1)}%`,
+    summary: (lv) => `冷却缩减 -${(lv * 1.2).toFixed(1)}% · 悟性修为 +${lv * 5}%`,
   },
   fire: {
     id: 'fire',
     name: '离火灵根',
     glyph: '火',
     color: '#eb7863',
-    summary: (lv) => `神通+${lv * 5}% · 会心值+${(lv * 1.0).toFixed(1)}% · 会伤+${lv * 4}%`,
+    summary: (lv) => `神通威力 +${lv * 6}% · 会心伤害 +${lv * 5}%`,
   },
   earth: {
     id: 'earth',
     name: '厚土灵根',
     glyph: '土',
     color: '#c49d72',
-    summary: (lv) => `护体+${lv * 6}% · 减伤值+${(lv * 1.0).toFixed(1)}% · 财运+${lv * 4}%`,
+    summary: (lv) => `护体防御 +${lv * 7}% · 御伤减免 +${(lv * 1.1).toFixed(1)}%`,
   },
 };
 

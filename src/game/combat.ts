@@ -1,5 +1,6 @@
 import { formatNum } from '../ui/format';
 import {
+  ELEMENT_SYNERGY_MAP,
   enemyPowerMult,
   floorEconScale,
   getEarlyHpRamp,
@@ -962,6 +963,106 @@ function handleWaveCleared(
   runtime.bossTimer = BOSS_TIME_LIMIT;
 }
 
+/** 五行相生·金生水【断流剑阵】：连击/剑影缩减全神通冷却并追加水剑气 */
+function triggerMetalWaterFlow(
+  save: SaveData,
+  runtime: RuntimeState,
+  stats: ComputedStats,
+  cb: TickCallbacks
+): void {
+  if (stats.mainRoot !== 'metal') return;
+  const { primaryVal: cdCut, secondaryVal: waveMult } = ELEMENT_SYNERGY_MAP.metal.getParams(stats.rootSynergyLv);
+  for (const key of Object.keys(runtime.skillCooldowns) as SkillId[]) {
+    if (runtime.skillCooldowns[key] > 0) {
+      runtime.skillCooldowns[key] = Math.max(0, Number((runtime.skillCooldowns[key] - cdCut).toFixed(2)));
+    }
+  }
+  const target = getPrimaryEnemy(runtime.enemies);
+  if (!target) return;
+  const playerArmorK = getArmorKMult(getActiveCombatFloor(save, runtime));
+  const hit = calculateDamage(
+    stats.atk * waveMult,
+    target.def,
+    save.playerLevel,
+    stats.critChance,
+    stats.critMult,
+    target.debuffVulnTimer > 0 ? 0.3 : 0,
+    Math.min(0.92, stats.penetration + 0.15),
+    playerArmorK
+  );
+  hitEnemy(
+    target,
+    save,
+    runtime,
+    stats,
+    hit.damage,
+    hit.isCrit,
+    'player_combo',
+    `金生水 ${formatNum(hit.damage)}`,
+    '#6ad8f5',
+    cb,
+    { allowProcs: false }
+  );
+}
+
+/** 五行相生·水生木【灵泉润生】：闪避或放神通回血并强化灵兽下次攻击 */
+function triggerWaterWoodSpring(
+  runtime: RuntimeState,
+  stats: ComputedStats,
+  cb: TickCallbacks
+): void {
+  if (stats.mainRoot !== 'water') return;
+  const { primaryVal: healPct } = ELEMENT_SYNERGY_MAP.water.getParams(stats.rootSynergyLv);
+  const heal = Math.max(1, Math.round(stats.maxHp * healPct));
+  const overflow = Math.max(0, runtime.playerHp + heal - stats.maxHp);
+  runtime.playerHp = Math.min(stats.maxHp, runtime.playerHp + heal);
+  if (overflow > 0 && stats.overhealShieldRatio > 0) {
+    runtime.playerShield = Math.min(
+      Math.round(stats.maxHp * 1.5),
+      runtime.playerShield + Math.round(overflow * stats.overhealShieldRatio)
+    );
+  }
+  runtime.waterSpringBuff = true;
+  cb.onVisual({ type: 'player_recover', label: `水生木 +${formatNum(heal)}`, color: '#63e3a6' });
+}
+
+/** 五行相生·土生金【山岳淬锋】：受击或闪避回敬必中破甲80%金锋反斩 */
+function triggerEarthMetalCounter(
+  enemy: EnemyState,
+  save: SaveData,
+  runtime: RuntimeState,
+  stats: ComputedStats,
+  cb: TickCallbacks
+): void {
+  if (stats.mainRoot !== 'earth' || enemy.hp <= 0 || runtime.playerHp <= 0) return;
+  const { primaryVal: atkMult, secondaryVal: hpRatio } = ELEMENT_SYNERGY_MAP.earth.getParams(stats.rootSynergyLv);
+  const hpExtra = Math.min(stats.atk * 6, stats.maxHp * hpRatio);
+  const playerArmorK = getArmorKMult(getActiveCombatFloor(save, runtime));
+  const hit = calculateDamage(
+    stats.atk * atkMult + hpExtra,
+    enemy.def,
+    save.playerLevel,
+    stats.critChance,
+    stats.critMult,
+    enemy.debuffVulnTimer > 0 ? 0.3 : 0,
+    0.8,
+    playerArmorK
+  );
+  hitEnemy(
+    enemy,
+    save,
+    runtime,
+    stats,
+    hit.damage,
+    hit.isCrit,
+    'player_combo',
+    `土生金·反斩 ${formatNum(hit.damage)}`,
+    '#f2d06b',
+    cb,
+    { allowProcs: false }
+  );
+}
+
 function executeActivePetsAttack(
   save: SaveData,
   runtime: RuntimeState,
@@ -978,6 +1079,16 @@ function executeActivePetsAttack(
         : [];
   if (activePetList.length === 0) return false;
   if (getAliveEnemies(runtime.enemies).length === 0) return false;
+
+  // 五行相生·水生木：消耗灵泉加持，大幅强化本次全灵兽攻击
+  let springBoost = 1;
+  let effectivePrefix = tagPrefix;
+  if (stats.mainRoot === 'water' && runtime.waterSpringBuff) {
+    const { secondaryVal: petAmp } = ELEMENT_SYNERGY_MAP.water.getParams(stats.rootSynergyLv);
+    springBoost = 1 + petAmp;
+    runtime.waterSpringBuff = false;
+    effectivePrefix = effectivePrefix ? `${effectivePrefix}·灵泉` : '灵泉';
+  }
 
   const playerArmorK = getArmorKMult(getActiveCombatFloor(save, runtime));
   for (const pid of activePetList) {
@@ -999,7 +1110,8 @@ function executeActivePetsAttack(
     }
     chosen.forEach((t, idx) => {
       const vuln = t.debuffVulnTimer > 0 ? 0.3 : 0;
-      const petRaw = stats.atk * petMeta.attackMult(softActionScale(petLv)) * stats.petPowerMult * dmgScale;
+      const petRaw =
+        stats.atk * petMeta.attackMult(softActionScale(petLv)) * stats.petPowerMult * dmgScale * springBoost;
       const petHit = calculateDamage(
         petRaw,
         t.def,
@@ -1010,12 +1122,17 @@ function executeActivePetsAttack(
         stats.penetration,
         playerArmorK
       );
+      // 五行相生·木生火：灵兽击中为敌人挂 6s「灼魂木印」
+      if (stats.mainRoot === 'wood' && t.hp > 0) {
+        t.woodMarkTimer = 6.0;
+      }
       const label =
         idx === 0
-          ? `${tagPrefix ? `${tagPrefix}·` : ''}${petMeta.skillLabel} ${formatNum(petHit.damage)}`
+          ? `${effectivePrefix ? `${effectivePrefix}·` : ''}${petMeta.skillLabel} ${formatNum(petHit.damage)}`
           : formatNum(petHit.damage);
       hitEnemy(t, save, runtime, stats, petHit.damage, petHit.isCrit, 'pet_attack', label, petMeta.color, cb, {
         allowProcs: dmgScale >= 1,
+        isPetHit: true,
       });
     });
   }
@@ -1042,16 +1159,22 @@ function hitEnemy(
   label: string | undefined,
   color: string | undefined,
   cb: TickCallbacks,
-  options?: { allowProcs?: boolean; isSwordHit?: boolean }
+  options?: { allowProcs?: boolean; isSwordHit?: boolean; isPetHit?: boolean }
 ): void {
   if (target.hp <= 0) return;
   let finalDamage = damage;
   let displayLabel = label;
   let displayColor = color;
 
-  // 炼体星域【金身镇威】：持有护盾时全伤害增幅
-  if (stats.shieldDmgBonus > 0 && runtime.playerShield > 0) {
-    finalDamage = Math.round(finalDamage * (1 + stats.shieldDmgBonus));
+  // 炼体星域【金身镇威】+ 五行相生·火生土【熔岩铸甲】：持有护盾时全伤害增幅
+  if (runtime.playerShield > 0) {
+    let shieldAmp = stats.shieldDmgBonus;
+    if (stats.mainRoot === 'fire') {
+      shieldAmp += ELEMENT_SYNERGY_MAP.fire.getParams(stats.rootSynergyLv).secondaryVal;
+    }
+    if (shieldAmp > 0) {
+      finalDamage = Math.round(finalDamage * (1 + shieldAmp));
+    }
   }
   // 剑道星域【首领特攻】：对妖王/历练首领专属增伤
   if (target.isBoss && stats.bossDmgBonus > 0) {
@@ -1137,6 +1260,61 @@ function hitEnemy(
     handleSingleEnemyKill(target, save, runtime, stats, cb);
   }
 
+  // 五行相生·火生土【熔岩铸甲】：打出会心凝聚熔岩护盾（内置 0.6s 冷却）
+  if (
+    isCrit &&
+    options?.allowProcs !== false &&
+    stats.mainRoot === 'fire' &&
+    (runtime.fireShieldCd ?? 0) <= 0
+  ) {
+    const { primaryVal: shieldPct } = ELEMENT_SYNERGY_MAP.fire.getParams(stats.rootSynergyLv);
+    const addShield = Math.max(1, Math.round(stats.maxHp * shieldPct));
+    runtime.playerShield = Math.min(Math.round(stats.maxHp * 1.5), runtime.playerShield + addShield);
+    runtime.fireShieldCd = 0.6;
+    cb.onVisual({ type: 'player_recover', label: `火生土 +${formatNum(addShield)}盾`, color: '#f5b85d' });
+  }
+
+  // 五行相生·木生火【燃木焚天】：人物命中带「灼魂印」目标立即引爆范围火伤
+  if (
+    options?.allowProcs !== false &&
+    !options?.isPetHit &&
+    stats.mainRoot === 'wood' &&
+    (target.woodMarkTimer ?? 0) > 0
+  ) {
+    target.woodMarkTimer = 0;
+    const { primaryVal: burstMult, secondaryVal: maxTargets } = ELEMENT_SYNERGY_MAP.wood.getParams(stats.rootSynergyLv);
+    const fireTargets = getAliveEnemies(runtime.enemies).slice(0, maxTargets);
+    if (fireTargets.length > 0) {
+      const playerArmorK = getArmorKMult(getActiveCombatFloor(save, runtime));
+      cb.onVisual({ type: 'skill_flame', targetSlots: fireTargets.map((e) => e.slotIndex) });
+      fireTargets.forEach((e, idx) => {
+        const fHit = calculateDamage(
+          stats.atk * burstMult,
+          e.def,
+          save.playerLevel,
+          stats.critChance,
+          stats.critMult,
+          e.debuffVulnTimer > 0 ? 0.3 : 0,
+          Math.min(0.92, stats.penetration + 0.15),
+          playerArmorK
+        );
+        hitEnemy(
+          e,
+          save,
+          runtime,
+          stats,
+          fHit.damage,
+          fHit.isCrit,
+          'damage_pop',
+          idx === 0 ? `木生火·引爆 ${formatNum(fHit.damage)}` : formatNum(fHit.damage),
+          '#ff8a5c',
+          cb,
+          { allowProcs: false }
+        );
+      });
+    }
+  }
+
   // 雷法星域【会心引雷】：会心概率引落连锁天雷轰击最多 2 名存活敌人（非递归防死循环）
   if (
     isCrit &&
@@ -1220,6 +1398,11 @@ export function tryCastSkill(
         );
       });
     }
+  }
+
+  // 五行相生·水生木【灵泉润生】：释放主动神通触发回血与灵兽增伤
+  if (stats.mainRoot === 'water') {
+    triggerWaterWoodSpring(runtime, stats, cb);
   }
 
   // 御兽星域【人兽合击】：释放主动神通概率触发出战灵兽协同追加扑击
@@ -1754,9 +1937,14 @@ export function stepCombat(
     return;
   }
 
+  if ((runtime.fireShieldCd ?? 0) > 0) {
+    runtime.fireShieldCd = Math.max(0, (runtime.fireShieldCd ?? 0) - dt);
+  }
+
   for (const e of aliveList) {
     if (e.debuffVulnTimer > 0) e.debuffVulnTimer = Math.max(0, e.debuffVulnTimer - dt);
     if (e.freezeTimer > 0) e.freezeTimer = Math.max(0, e.freezeTimer - dt);
+    if ((e.woodMarkTimer ?? 0) > 0) e.woodMarkTimer = Math.max(0, (e.woodMarkTimer ?? 0) - dt);
   }
 
   const hasBoss = aliveList.some((e) => e.isBoss);
@@ -1860,6 +2048,7 @@ export function stepCombat(
         cb,
         { isSwordHit: true }
       );
+      triggerMetalWaterFlow(save, runtime, stats, cb);
     }
 
     // 道果星图基石【剑影分光】：普攻概率额外追击飞剑
@@ -1889,6 +2078,7 @@ export function stepCombat(
         cb,
         { isSwordHit: true }
       );
+      triggerMetalWaterFlow(save, runtime, stats, cb);
     }
   }
 
@@ -1916,6 +2106,8 @@ export function stepCombat(
       enemy.atkTimer = enemy.atkInterval;
       if (Math.random() < stats.dodgeChance) {
         cb.onVisual({ type: 'player_dodge', targetSlot: enemy.slotIndex, label: '闪避' });
+        triggerWaterWoodSpring(runtime, stats, cb);
+        triggerEarthMetalCounter(enemy, save, runtime, stats, cb);
         continue;
       }
 
@@ -1958,6 +2150,9 @@ export function stepCombat(
         isCrit: hit.isCrit || isHeavyBossBlow,
         label: isHeavyBossBlow ? `重击 -${formatNum(remaining)}` : undefined,
       });
+
+      // 五行相生·土生金【山岳淬锋】：受击回敬必中破甲金锋反斩
+      triggerEarthMetalCounter(enemy, save, runtime, stats, cb);
 
       if (stats.setReflectPct > 0 && runtime.playerHp > 0 && enemy.hp > 0) {
         const refDmg = Math.min(

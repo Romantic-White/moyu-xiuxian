@@ -4,6 +4,7 @@ import {
   calcCombatPowerScore,
   CLASSIC_REALM_LEVEL_CAP,
   ELEMENT_ROOT_ORDER,
+  ELEMENT_SYNERGY_MAP,
   GEAR_SET_ORDER,
   GEAR_SETS,
   getCultivationStaircaseInfo,
@@ -19,6 +20,7 @@ import type { AggregatedTalentBonus } from './talents';
 import type {
   ActiveSetStatus,
   ComputedStats,
+  ElementRootId,
   EquipSlot,
   EquipmentItem,
   GearSetId,
@@ -78,6 +80,10 @@ interface NonEquipSnapshot {
   rawCdReduce: number;
   realmBreakMult: number;
   rootMult: number;
+  mainRoot: ElementRootId;
+  subRoot: ElementRootId;
+  rootSynergyLv: number;
+  rootHarmonyMult: number;
   pillMult: number;
   petAuraMult: number;
   cultivationMult: number;
@@ -136,33 +142,41 @@ function buildNonEquipSnapshot(save: SaveData): NonEquipSnapshot {
   const flat = createZeroRecord();
   const pct = createZeroRecord();
 
-  // 1. 五行灵根（归入桶 2B 修行养成累加池 + 阶梯质变共鸣）
+  // 1. 五行灵根（每条专精 2 项属性 + 主辅定脉相生 + 五行圆满均衡加成）
   const roots = save.roots;
+  const mainRoot: ElementRootId = save.mainRoot ?? 'metal';
+  const subRoot: ElementRootId = ELEMENT_SYNERGY_MAP[mainRoot].sub;
+  const rootSynergyLv = Math.min(roots[mainRoot] ?? 0, roots[subRoot] ?? 0);
+  const minRootLv = Math.min(
+    roots.metal ?? 0,
+    roots.wood ?? 0,
+    roots.water ?? 0,
+    roots.fire ?? 0,
+    roots.earth ?? 0
+  );
+  const rootHarmonyMult = 1 + Math.min(0.6, Math.floor(minRootLv / 10) * 0.04);
   const totalRootLv = ELEMENT_ROOT_ORDER.reduce((acc, id) => acc + (roots[id] ?? 0), 0);
   const rootTier = getCultivationStaircaseInfo(totalRootLv);
   const rootBonus =
-    (Math.pow(totalRootLv, 0.65) * 0.08 + Math.floor(totalRootLv / 10) * 0.03) * rootTier.mult;
+    (Math.pow(totalRootLv, 0.65) * 0.08 + Math.floor(totalRootLv / 10) * 0.03) *
+    rootTier.mult *
+    rootHarmonyMult;
   const rootMult = 1 + rootBonus;
 
-  pct.atk += (roots.metal ?? 0) * 0.04;
+  pct.atk += (roots.metal ?? 0) * 0.05;
   flat.penetration += (roots.metal ?? 0) * 0.014;
-  flat.comboChance += (roots.metal ?? 0) * 0.01;
 
-  pct.maxHp += (roots.wood ?? 0) * 0.05;
-  flat.lifesteal += (roots.wood ?? 0) * 0.006;
-  flat.petPowerPct += (roots.wood ?? 0) * 0.05;
+  pct.maxHp += (roots.wood ?? 0) * 0.06;
+  flat.petPowerPct += (roots.wood ?? 0) * 0.06;
 
-  flat.qiGainPct += (roots.water ?? 0) * 0.05;
-  flat.dodgeChance += (roots.water ?? 0) * 0.008;
   let rawCdReduce = (roots.water ?? 0) * 0.012;
+  flat.qiGainPct += (roots.water ?? 0) * 0.05;
 
-  flat.skillPowerPct += (roots.fire ?? 0) * 0.05;
-  flat.critChance += (roots.fire ?? 0) * 0.01;
-  flat.critMult += (roots.fire ?? 0) * 0.04;
+  flat.skillPowerPct += (roots.fire ?? 0) * 0.06;
+  flat.critMult += (roots.fire ?? 0) * 0.05;
 
-  pct.def += (roots.earth ?? 0) * 0.06;
-  flat.dmgReduce += (roots.earth ?? 0) * 0.01;
-  flat.stoneGainPct += (roots.earth ?? 0) * 0.04;
+  pct.def += (roots.earth ?? 0) * 0.07;
+  flat.dmgReduce += (roots.earth ?? 0) * 0.011;
 
   // 2. 永久丹药（14 味丹方，归入桶 2B 修行养成累加池）
   const pills = save.pills;
@@ -480,6 +494,10 @@ function buildNonEquipSnapshot(save: SaveData): NonEquipSnapshot {
     rawCdReduce,
     realmBreakMult,
     rootMult,
+    mainRoot,
+    subRoot,
+    rootSynergyLv,
+    rootHarmonyMult,
     pillMult,
     petAuraMult,
     cultivationMult,
@@ -507,6 +525,10 @@ function computeStatsFromSnapshot(
     rawCdReduce,
     realmBreakMult,
     rootMult,
+    mainRoot,
+    subRoot,
+    rootSynergyLv,
+    rootHarmonyMult,
     pillMult,
     petAuraMult,
     cultivationMult,
@@ -827,6 +849,10 @@ function computeStatsFromSnapshot(
       setBonusScale,
       setReflectPct: totalReflectPct,
       setShieldOnHitPct,
+      mainRoot,
+      subRoot,
+      rootSynergyLv,
+      rootHarmonyMult,
       swordIntentPerStack: talent.swordIntentPerStack,
       bossDmgBonus: talent.bossDmgBonus,
       bossExecutePct: talent.bossExecutePct,

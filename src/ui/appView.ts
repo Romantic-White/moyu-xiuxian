@@ -7,6 +7,7 @@ import {
   calcBulkUpgrade,
   ELEMENT_ROOT_ORDER,
   ELEMENT_ROOTS,
+  ELEMENT_SYNERGY_MAP,
   GEAR_SETS,
   getBagExpandCost,
   getBreakthroughConfig,
@@ -545,6 +546,7 @@ export class AppView {
         else if (act === 'toggle-skill-equip') this.engine.toggleEquipSkill(id as ActiveSkillId);
         else if (act === 'enhance-slot') this.engine.enhanceSlot(id as keyof GameEngine['save']['slotEnhance'], this.bulkMode);
         else if (act === 'upgrade-root') this.engine.upgradeRoot(id as ElementRootId, this.bulkMode);
+        else if (act === 'set-main-root') this.engine.setMainRoot(id as ElementRootId);
         else if (act === 'pet-upgrade') this.engine.upgradeOrUnlockPet(id as PetId, this.bulkMode);
         else if (act === 'pet-activate') this.engine.setActivePet(id as PetId);
         else if (act === 'brew-pill') this.engine.brewPill(id as PillId, this.bulkMode);
@@ -1041,7 +1043,7 @@ export class AppView {
         }).join(',');
         avgCnt = this.engine.previewAveragePills();
       }
-      return `cultivate#${this.cultivateSubTab}#${fmt}#${this.bulkMode}#${save.playerLevel}#${save.herbCleared}#${avgCnt}#${listSig}`;
+      return `cultivate#${this.cultivateSubTab}#${fmt}#${this.bulkMode}#${save.playerLevel}#${save.herbCleared}#${save.mainRoot ?? 'metal'}#${avgCnt}#${listSig}`;
     }
     const enhSig = SLOT_ORDER.map((s) => {
       const lv = save.slotEnhance[s];
@@ -1502,6 +1504,24 @@ export class AppView {
 
     if (this.cultivateSubTab === 'roots') {
       const avgRoots = this.engine.previewAverageRoots();
+      const mainRoot: ElementRootId = save.mainRoot ?? 'metal';
+      const activeSyn = ELEMENT_SYNERGY_MAP[mainRoot];
+      const subRoot = activeSyn.sub;
+      const synLv = Math.min(save.roots[mainRoot] ?? 0, save.roots[subRoot] ?? 0);
+      const synParams = activeSyn.getParams(synLv);
+      const harmonyMult = this.engine.stats.rootHarmonyMult;
+      const synPillsHtml = ELEMENT_ROOT_ORDER.map((rid) => {
+        const syn = ELEMENT_SYNERGY_MAP[rid];
+        const isOn = rid === mainRoot;
+        return `
+          <button class="syn-chip ${isOn ? 'active' : ''}" type="button" data-act="set-main-root" data-id="${rid}" style="${
+            isOn ? `border-color:${syn.color};color:${syn.color};background:${syn.color}1e` : ''
+          }">
+            ${syn.pairLabel}
+          </button>
+        `;
+      }).join('');
+
       const rootsHtml = ELEMENT_ROOT_ORDER.map((id) => {
         const meta = ELEMENT_ROOTS[id];
         const lv = save.roots[id] ?? 0;
@@ -1512,13 +1532,20 @@ export class AppView {
           : plan.count > 1
             ? `温养${plan.count}·${formatNum(plan.cost)}`
             : `温养·${formatNum(plan.cost)}`;
+        const roleTag =
+          id === mainRoot
+            ? `<span class="root-role-tag main">主脉</span>`
+            : id === subRoot
+              ? `<span class="root-role-tag sub">相生</span>`
+              : '';
         return `
-          <div class="root-row">
+          <div class="root-row ${id === mainRoot ? 'is-main' : id === subRoot ? 'is-sub' : ''}">
             <span class="root-glyph serif" style="color:${meta.color};border-color:${meta.color}66;background:${meta.color}18">${meta.glyph}</span>
             <div class="root-info">
               <div class="root-title-line">
                 <strong style="color:${meta.color}">${meta.name}</strong>
                 <span class="mono root-lv">${lv}重</span>
+                ${roleTag}
               </div>
               <div class="root-desc">${meta.summary(lv)}</div>
             </div>
@@ -1533,12 +1560,23 @@ export class AppView {
         ${subTabsHtml}
         <div class="panel-section-head">
           <div class="panel-head-left">
-            <span class="resonance-badge mono">${rootTier.tierName} ×${rootTier.mult.toFixed(2)} · 差${rootTier.toNext}重破阶</span>
+            <span class="resonance-badge mono">${rootTier.tierName} ×${rootTier.mult.toFixed(2)} · 差${rootTier.toNext}重破阶${
+              harmonyMult > 1.001 ? ` · 圆满×${harmonyMult.toFixed(2)}` : ''
+            }</span>
             <button class="avg-upg-btn ${avgRoots > 0 ? 'ready' : ''}" type="button" data-act="avg-roots" ${avgRoots <= 0 ? 'disabled' : ''}>
               一键均温养${avgRoots > 0 ? ` +${avgRoots}` : ''}
             </button>
           </div>
           ${this.renderBulkBarHtml()}
+        </div>
+        <div class="root-synergy-card" style="border-color:${activeSyn.color}55">
+          <div class="root-synergy-top">
+            <div class="root-synergy-chips">${synPillsHtml}</div>
+            <span class="mono root-synergy-lv" style="color:${activeSyn.color}">相生 ${synLv}重</span>
+          </div>
+          <div class="root-synergy-desc">
+            <strong style="color:${activeSyn.color}">【${activeSyn.pairLabel}·${activeSyn.name}】</strong>${synParams.desc}
+          </div>
         </div>
         <div class="subpanel-scroll">
           <div class="root-list">${rootsHtml}</div>

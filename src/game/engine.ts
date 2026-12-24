@@ -22,6 +22,7 @@ import {
   calcBulkUpgrade,
   ELEMENT_ROOT_ORDER,
   ELEMENT_ROOTS,
+  ELEMENT_SYNERGY_MAP,
   getBagExpandCost,
   getBreakthroughConfig,
   getForgeCost,
@@ -894,6 +895,18 @@ export class GameEngine {
     this.scheduleSave();
     this.emitState();
     return true;
+  }
+
+  /** 随时免费切换五行灵根「主脉」，立即激活对应五行相生绝技 */
+  setMainRoot(rootId: ElementRootId): void {
+    if (this.save.mainRoot === rootId) return;
+    this.save.mainRoot = rootId;
+    this.runtime.waterSpringBuff = false;
+    this.recomputeStatsPreserveHp();
+    const syn = ELEMENT_SYNERGY_MAP[rootId];
+    this.pushLog(`灵根定脉切换 → 【${syn.pairLabel} · ${syn.name}】`, 'realm');
+    this.scheduleSave();
+    this.emitState();
   }
 
   upgradeOrUnlockPet(petId: PetId, mode: BulkMode = '1'): boolean {

@@ -236,6 +236,11 @@ export interface ComputedStats {
   setBonusScale: number; // 星图套装共鸣增幅倍率
   setReflectPct: number; // 反震自身最大气血%（玄武4件+星图金刚反震）
   setShieldOnHitPct: number; // 玄武4件受击免伤转盾比例
+  // 五行灵根主辅定脉与相生机制
+  mainRoot: ElementRootId;
+  subRoot: ElementRootId;
+  rootSynergyLv: number; // min(主脉, 辅脉) 相生重数
+  rootHarmonyMult: number; // 五行圆满均衡倍率
   // 星图 5 大星域深度战斗联动机制（纯正向质变）
   swordIntentPerStack: number; // 剑意叠层每层增伤（最高 10 层，满层触发剑意爆发）
   bossDmgBonus: number; // 对妖王/首领专属增伤
@@ -287,6 +292,7 @@ export interface SaveData {
   skills: Record<SkillId, number>;
   equippedSkills: ActiveSkillId[];
   roots: Record<ElementRootId, number>;
+  mainRoot?: ElementRootId;
   pets: Record<PetId, number>;
   activePet: PetId | null;
   activePets: PetId[];
@@ -338,6 +344,7 @@ export interface EnemyState {
   paletteSat?: number;
   debuffVulnTimer: number;
   freezeTimer: number;
+  woodMarkTimer?: number; // 木生火「灼魂木印」持续时间（秒）
 }
 
 export interface CombatLogEntry {
@@ -409,6 +416,8 @@ export interface RuntimeState {
   floorTransitionMode?: 'advance' | 'repeat' | 'wave';
   bossTimer: number;
   swordIntentStacks?: number; // 剑道星域「剑意」当前层数（0~10）
+  waterSpringBuff?: boolean; // 水生木「灵泉加持」：下一次灵兽攻击伤害大幅提升
+  fireShieldCd?: number; // 火生土「熔岩铸甲」内置冷却（0.6s）
   dpsWindowDamage: number;
   dpsSample: number;
   logs: CombatLogEntry[];
