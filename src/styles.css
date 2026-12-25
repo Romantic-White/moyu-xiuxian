@@ -1562,14 +1562,103 @@ button:disabled {
 
 .bag-sets-box {
   flex: 0 0 auto;
-  padding: 6px 9px;
+  padding: 5px 8px;
   border-radius: 8px;
   border: 1px solid var(--border-subtle);
-  background: rgba(14, 22, 25, 0.45);
+  background: rgba(14, 22, 25, 0.48);
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 5px;
   font-size: 12px;
+}
+
+.bag-sets-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.bag-sets-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 5px;
+  min-width: 0;
+}
+
+.bag-sets-label {
+  font-size: 11px;
+  color: var(--ink-muted);
+  white-space: nowrap;
+}
+
+.bag-set-res-pill {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #f4d68c;
+  padding: 1px 5px;
+  border-radius: 4px;
+  border: 1px solid rgba(242, 193, 90, 0.42);
+  background: rgba(242, 193, 90, 0.12);
+  white-space: nowrap;
+}
+
+.bag-set-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 6px;
+  border-radius: 5px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(12, 20, 24, 0.65);
+  font-size: 11px;
+  color: var(--ink-secondary);
+  white-space: nowrap;
+}
+
+.bag-set-chip strong {
+  color: var(--set-col, var(--ink-primary));
+  font-weight: 700;
+}
+
+.bag-set-chip.active {
+  border-color: color-mix(in srgb, var(--set-col, #68d9bb) 55%, transparent);
+  background: color-mix(in srgb, var(--set-col, #68d9bb) 12%, rgba(12, 20, 24, 0.72));
+}
+
+.bag-set-chip em {
+  font-style: normal;
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--accent-jade-bright);
+  padding-left: 2px;
+}
+
+.bag-sets-toggle {
+  flex: 0 0 auto;
+  font-size: 11px;
+  color: var(--accent-jade);
+  white-space: nowrap;
+  padding: 1px 4px;
+  border-radius: 4px;
+}
+
+.bag-sets-head:hover .bag-sets-toggle {
+  color: var(--accent-jade-bright);
+  background: rgba(78, 184, 157, 0.12);
+}
+
+.bag-sets-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-top: 5px;
+  border-top: 1px dashed rgba(116, 224, 188, 0.18);
+  max-height: 150px;
+  overflow-y: auto;
 }
 
 .bag-sets-empty {

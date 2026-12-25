@@ -108,6 +108,7 @@ export class AppView {
   private wishPopoverOpen = false;
   private wishPopoverAnchor: { top: number; right: number } | null = null;
   private inspectedEquipSlot: EquipSlot | null = null;
+  private setsExpanded = false;
   private logExpanded = false;
   private bestiaryModal = new BestiaryModal();
   private talentModal = new TalentTreeModal();
@@ -718,6 +719,11 @@ export class AppView {
           this.scheduleBagFitCheck();
         } else if (act === 'close-equip-detail') {
           this.inspectedEquipSlot = null;
+          this.renderSidePanel();
+          this.lastPanelSig = this.computePanelSignature();
+          this.scheduleBagFitCheck();
+        } else if (act === 'toggle-sets-expand') {
+          this.setsExpanded = !this.setsExpanded;
           this.renderSidePanel();
           this.lastPanelSig = this.computePanelSignature();
           this.scheduleBagFitCheck();
@@ -1407,7 +1413,7 @@ export class AppView {
       const bagSig = save.bag.map((it) => `${it.id}:${it.locked ? 1 : 0}`).join(',');
       const sal = save.autoSalvage;
       const salSig = `${sal.enabled ? 1 : 0}:${sal.maxRarity}:${sal.salvageLowerPower ? 1 : 0}:${sal.keepSets ? 1 : 0}:${sal.keepHigherPower ? 1 : 0}:${sal.salvageReplacedOnEquip !== false ? 1 : 0}`;
-      return `bag#${fmt}#${this.bagPage}#${this.bagPageSize}#${this.inspectedEquipSlot ?? '-'}#${save.playerLevel}#${save.bagCapacity}#${canExpand}#${save.forgeWishSet ?? 'none'}#${salSig}#${canForge}:${canForge10}#${eqSig}#${bagSig}`;
+      return `bag#${fmt}#${this.bagPage}#${this.bagPageSize}#${this.inspectedEquipSlot ?? '-'}#${this.setsExpanded ? 1 : 0}#${save.playerLevel}#${save.bagCapacity}#${canExpand}#${save.forgeWishSet ?? 'none'}#${salSig}#${canForge}:${canForge10}#${eqSig}#${bagSig}`;
     }
     if (this.activeTab === 'skills') {
       let listSig = '';
@@ -1576,27 +1582,63 @@ export class AppView {
       ? this.renderEquipDetailPanel(this.inspectedEquipSlot, baseUrl)
       : '';
 
-    const setResTag =
+    const setResPill =
       stats.setBonusScale > 1.001
-        ? `<div class="bag-set-line"><strong style="color:#f2c15a">星图套装共鸣</strong><span class="set-on">套装效果 ×${stats.setBonusScale.toFixed(2)}</span></div>`
+        ? `<span class="bag-set-res-pill mono" data-tip="星图套装共鸣\n所有已激活的套装效果放大 ×${stats.setBonusScale.toFixed(2)}">共鸣×${stats.setBonusScale.toFixed(2)}</span>`
         : '';
     const setsHtml =
       stats.activeSets.length === 0
         ? `<div class="bag-sets-empty">套装：暂无${stats.setBonusScale > 1.001 ? `（星图共鸣 ×${stats.setBonusScale.toFixed(2)}）` : ''}</div>`
-        : setResTag +
-          stats.activeSets
-            .map((s) => {
-              const col = GEAR_SETS[s.id].color;
-              return `
-                <div class="bag-set-line">
-                  <strong style="color:${col}">${s.name} ${s.count}/6</strong>
-                  <span class="${s.tier2Active ? 'set-on' : 'set-off'}">${s.tier2Active ? '✓' : '○'}2件 ${s.bonus2Text}</span>
-                  <span class="${s.tier4Active ? 'set-on' : 'set-off'}">${s.tier4Active ? '✓' : '○'}4件 ${s.bonus4Text}</span>
-                  <span class="${s.tier6Active ? 'set-on' : 'set-off'}">${s.tier6Active ? '✓' : '○'}6件 ${s.bonus6Text}</span>
+        : (() => {
+            const summaryPills = stats.activeSets
+              .map((s) => {
+                const col = GEAR_SETS[s.id].color;
+                const activeTier = s.tier6Active ? '6件' : s.tier4Active ? '4件' : s.tier2Active ? '2件' : '';
+                const tipText = [
+                  `${s.name}（${s.count}/6）`,
+                  `${s.tier2Active ? '✓' : '○'} 2件：${s.bonus2Text}`,
+                  `${s.tier4Active ? '✓' : '○'} 4件：${s.bonus4Text}`,
+                  `${s.tier6Active ? '✓' : '○'} 6件：${s.bonus6Text}`,
+                ].join('\n');
+                return `<span class="bag-set-chip ${activeTier ? 'active' : ''}" style="--set-col:${col}" data-tip="${tipText}"><strong>${GEAR_SETS[s.id].tag}</strong><span class="mono">${s.count}/6</span>${activeTier ? `<em>${activeTier}</em>` : ''}</span>`;
+              })
+              .join('');
+
+            const detailHtml = this.setsExpanded
+              ? `<div class="bag-sets-detail">
+                  ${
+                    stats.setBonusScale > 1.001
+                      ? `<div class="bag-set-line"><strong style="color:#f2c15a">星图套装共鸣</strong><span class="set-on">套装效果 ×${stats.setBonusScale.toFixed(2)}</span></div>`
+                      : ''
+                  }
+                  ${stats.activeSets
+                    .map((s) => {
+                      const col = GEAR_SETS[s.id].color;
+                      return `
+                        <div class="bag-set-line">
+                          <strong style="color:${col}">${s.name} ${s.count}/6</strong>
+                          <span class="${s.tier2Active ? 'set-on' : 'set-off'}">${s.tier2Active ? '✓' : '○'}2件 ${s.bonus2Text}</span>
+                          <span class="${s.tier4Active ? 'set-on' : 'set-off'}">${s.tier4Active ? '✓' : '○'}4件 ${s.bonus4Text}</span>
+                          <span class="${s.tier6Active ? 'set-on' : 'set-off'}">${s.tier6Active ? '✓' : '○'}6件 ${s.bonus6Text}</span>
+                        </div>
+                      `;
+                    })
+                    .join('')}
+                </div>`
+              : '';
+
+            return `
+              <div class="bag-sets-head" data-act="toggle-sets-expand" data-tip="${this.setsExpanded ? '点击收起套装详细词条' : '点击展开查看全部 2/4/6 件套装效果'}">
+                <div class="bag-sets-chips">
+                  <span class="bag-sets-label">套装</span>
+                  ${setResPill}
+                  ${summaryPills}
                 </div>
-              `;
-            })
-            .join('');
+                <span class="bag-sets-toggle">${this.setsExpanded ? '收起 ▴' : '展开 ▾'}</span>
+              </div>
+              ${detailHtml}
+            `;
+          })();
 
     const sortedBag = [...save.bag].sort((a, b) => {
       const ca = canEquipItem(save, a);
