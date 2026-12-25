@@ -290,6 +290,8 @@ export interface SaveData {
   bagCapacity: number;
   totalKills: number;
   totalBossKills: number;
+  totalSalvaged?: number;
+  totalForged?: number;
   floor: number;
   maxFloor: number;
   wave: number;

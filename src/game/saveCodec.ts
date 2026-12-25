@@ -297,6 +297,51 @@ function decodeTalentBitset(str: string): string[] {
   return ids;
 }
 
+/** 将成就列表打包为 6-bit Base64url 位图（无上限扩容，不突破 JS 53 位精度，尾零自动裁剪） */
+function encodeAchievementBitset(achIds: string[]): string {
+  const achSet = new Set(achIds);
+  const sextets = new Uint8Array(Math.ceil(ACHIEVEMENT_ORDER.length / 6));
+  for (let i = 0; i < ACHIEVEMENT_ORDER.length; i += 1) {
+    if (achSet.has(ACHIEVEMENT_ORDER[i])) {
+      sextets[Math.floor(i / 6)] |= 1 << (i % 6);
+    }
+  }
+  let end = sextets.length;
+  while (end > 0 && sextets[end - 1] === 0) end -= 1;
+  let out = '';
+  for (let i = 0; i < end; i += 1) {
+    out += B64URL[sextets[i]];
+  }
+  return out;
+}
+
+/** 兼容解析新格式 Base64url 成就位图与历史 MOYU6 数值位掩码 */
+function decodeAchievementBitset(raw: unknown): string[] {
+  const achs: string[] = [];
+  if (typeof raw === 'string') {
+    for (let i = 0; i < raw.length; i += 1) {
+      const bits = B64URL_REV[raw.charAt(i)];
+      if (bits === undefined) continue;
+      for (let b = 0; b < 6; b += 1) {
+        if ((bits & (1 << b)) !== 0) {
+          const id = ACHIEVEMENT_ORDER[i * 6 + b];
+          if (id) achs.push(id);
+        }
+      }
+    }
+    return achs;
+  }
+  const mask = Number(raw) || 0;
+  if (Number.isFinite(mask) && mask > 0) {
+    ACHIEVEMENT_ORDER.forEach((id, i) => {
+      if (i < 53 && Math.floor(mask / 2 ** i) % 2 === 1) {
+        achs.push(id);
+      }
+    });
+  }
+  return achs;
+}
+
 function trimTrailingZeros(arr: number[]): number[] {
   let end = arr.length;
   while (end > 0 && arr[end - 1] === 0) end -= 1;
@@ -440,6 +485,8 @@ export function encodeCompactSaveV6(save: SaveData): string {
     save.pityHigh ?? 0,
     Math.floor((save.lastSavedAt || Date.now()) / 1000),
     Math.floor((save.createdAt || Date.now()) / 1000),
+    save.totalSalvaged ?? 0,
+    save.totalForged ?? 0,
   ];
 
   const slotEnh = trimTrailingZeros(SLOT_ORDER.map((s) => save.slotEnhance[s] ?? 0));
@@ -472,15 +519,11 @@ export function encodeCompactSaveV6(save: SaveData): string {
   PLAYER_SKIN_ORDER.forEach((id, i) => {
     if (unlockedSkinSet.has(id)) unlockedSkinMask += 2 ** i;
   });
-  const achSet = new Set<string>(save.achievements ?? []);
-  let achievementMask = 0;
-  ACHIEVEMENT_ORDER.forEach((id, i) => {
-    if (achSet.has(id)) achievementMask += 2 ** i;
-  });
-  const skinAchTuple: [number, number, number] = [
+  const achievementBits = encodeAchievementBitset(save.achievements ?? []);
+  const skinAchTuple: [number, number, string] = [
     activeSkinIdx,
     unlockedSkinMask,
-    achievementMask,
+    achievementBits,
   ];
 
   const payload = [
@@ -609,16 +652,7 @@ export function decodeCompactSaveV6(codeBody: string): Record<string, unknown> |
         });
         unlockedSkins = skins;
       }
-      const achMask = Number(skinAchTuple[2]) || 0;
-      if (Number.isFinite(achMask) && achMask > 0) {
-        const achs: string[] = [];
-        ACHIEVEMENT_ORDER.forEach((id, i) => {
-          if (Math.floor(achMask / 2 ** i) % 2 === 1) {
-            achs.push(id);
-          }
-        });
-        achievements = achs;
-      }
+      achievements = decodeAchievementBitset((skinAchTuple as unknown[])[2]);
     }
 
     const lastSavedSec = Number(core[30]) || Math.floor(Date.now() / 1000);
@@ -635,6 +669,8 @@ export function decodeCompactSaveV6(codeBody: string): Record<string, unknown> |
       bagCapacity: Number(core[6]) || 24,
       totalKills: Number(core[7]) || 0,
       totalBossKills: Number(core[8]) || 0,
+      totalSalvaged: Number(core[32]) || 0,
+      totalForged: Number(core[33]) || 0,
       floor: Number(core[9]) || 1,
       maxFloor: Number(core[10]) || 1,
       wave: Number(core[11]) || 1,

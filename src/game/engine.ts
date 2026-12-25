@@ -829,6 +829,7 @@ export class GameEngine {
           this.save.stones = safeAdd(this.save.stones, val, SAFE_RESOURCE_CAP);
           salvagedStones = safeAdd(salvagedStones, val, SAFE_RESOURCE_CAP);
           autoSalvaged += 1;
+          this.save.totalSalvaged = (this.save.totalSalvaged ?? 0) + 1;
         } else {
           kept.push(it);
         }
@@ -888,6 +889,8 @@ export class GameEngine {
     const item = this.save.bag.splice(idx, 1)[0];
     const stones = getSalvageValue(item);
     this.save.stones = safeAdd(this.save.stones, stones, SAFE_RESOURCE_CAP);
+    this.save.totalSalvaged = (this.save.totalSalvaged ?? 0) + 1;
+    this.checkAchievements(false);
     this.scheduleSave();
     this.emitState();
   }
@@ -913,7 +916,9 @@ export class GameEngine {
     if (count > 0) {
       this.save.bag = kept;
       this.save.stones = safeAdd(this.save.stones, stones, SAFE_RESOURCE_CAP);
+      this.save.totalSalvaged = (this.save.totalSalvaged ?? 0) + count;
       this.pushLog(`炼化 ${count} 件 +${formatNum(stones)}灵石`, 'normal');
+      this.checkAchievements(false);
       this.scheduleSave();
       this.emitState();
     }
@@ -966,7 +971,9 @@ export class GameEngine {
     if (res.count <= 0) return { count: 0, stones: 0 };
     this.save.bag = this.save.bag.filter((item) => !res.matchedIds.has(item.id));
     this.save.stones = safeAdd(this.save.stones, res.stones, SAFE_RESOURCE_CAP);
+    this.save.totalSalvaged = (this.save.totalSalvaged ?? 0) + res.count;
     this.pushLog(`按自动炼化规则清理 ${res.count} 件 +${formatNum(res.stones)}灵石`, 'normal');
+    this.checkAchievements(false);
     this.scheduleSave();
     this.emitState();
     return { count: res.count, stones: res.stones };
@@ -1002,6 +1009,7 @@ export class GameEngine {
     const cost = getForgeCost(forgeFloor);
     if (this.save.stones < cost) return null;
     this.save.stones = safeSub(this.save.stones, cost);
+    this.save.totalForged = (this.save.totalForged ?? 0) + 1;
     const item = generateEquipment(
       this.save,
       forgeFloor,
@@ -1019,6 +1027,7 @@ export class GameEngine {
     } else {
       this.pushLog(`炼出 ${RARITIES[item.rarity].name} Lv.${item.itemLevel}【${item.name}】`, 'loot');
     }
+    this.checkAchievements(false);
     this.scheduleSave();
     this.emitState();
     return item;

@@ -65,6 +65,8 @@ export function createInitialSave(): SaveData {
     bagCapacity: BASE_BAG_CAPACITY,
     totalKills: 0,
     totalBossKills: 0,
+    totalSalvaged: 0,
+    totalForged: 0,
     floor: 1,
     maxFloor: 1,
     wave: 1,
@@ -634,6 +636,8 @@ function sanitizeSave(raw: unknown): SaveData {
   merged.wave = safeInt(merged.wave, 1, 1, 5);
   merged.totalKills = safeInt(merged.totalKills, 0, 0, 1e14);
   merged.totalBossKills = safeInt(merged.totalBossKills, 0, 0, 1e14);
+  merged.totalSalvaged = safeInt(merged.totalSalvaged, 0, 0, 1e14);
+  merged.totalForged = safeInt(merged.totalForged, 0, 0, 1e14);
 
   // 兜底校验：确保已消耗点数（星点 + 混沌道果）绝不超总可用点数
   if (getSpentTalentPoints(merged) > getTotalTalentPoints(merged)) {

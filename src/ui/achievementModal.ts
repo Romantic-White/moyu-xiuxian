@@ -20,6 +20,7 @@ const CATEGORY_TABS: Array<{ id: AchCategoryFilter; label: string }> = [
   { id: 'bestiary', label: '图鉴' },
   { id: 'talent', label: '星图' },
   { id: 'slay', label: '斩妖' },
+  { id: 'cultivate', label: '养成' },
 ];
 
 const CATEGORY_LABELS: Record<AchievementCategory, string> = {
@@ -29,6 +30,7 @@ const CATEGORY_LABELS: Record<AchievementCategory, string> = {
   bestiary: '图鉴',
   talent: '星图',
   slay: '斩妖',
+  cultivate: '养成',
 };
 
 export class AchievementModal {

@@ -200,7 +200,7 @@ export const PLAYER_SKINS: Record<PlayerSkinId, PlayerSkinDef> = {
   },
 };
 
-export type AchievementCategory = 'realm' | 'floor' | 'trial' | 'bestiary' | 'talent' | 'slay';
+export type AchievementCategory = 'realm' | 'floor' | 'trial' | 'bestiary' | 'talent' | 'slay' | 'cultivate';
 
 export interface AchievementDef {
   id: string;
@@ -216,59 +216,129 @@ function countUnlockedBestiary(save: SaveData): number {
   return computeBestiarySummary(save).unlockedCount;
 }
 
+function countMasteredBestiary(save: SaveData, killThreshold = 100): number {
+  let count = 0;
+  for (const val of Object.values(save.bestiary ?? {})) {
+    if ((val ?? 0) >= killThreshold) count += 1;
+  }
+  return count;
+}
+
+function sumValues(record?: Record<string, number> | null): number {
+  if (!record) return 0;
+  let total = 0;
+  for (const val of Object.values(record)) {
+    if (Number.isFinite(val) && val > 0) total += val;
+  }
+  return total;
+}
+
+function countUnlockedPets(save: SaveData): number {
+  let count = 0;
+  for (const lv of Object.values(save.pets ?? {})) {
+    if ((lv ?? 0) > 0) count += 1;
+  }
+  return count;
+}
+
 function bestEverFloor(save: SaveData): number {
   return Math.max(save.maxFloor, save.ascensionBestFloor ?? 0);
 }
 
 export const ACHIEVEMENTS: AchievementDef[] = [
-  // 境界与道行
+  // 境界与道行（10项）
   { id: 'ach_lv_50', name: '带薪摸鱼', category: 'realm', desc: '道行等级达到 Lv.50（上班挂机第一天）', target: 50, getCurrent: (s) => s.playerLevel },
   { id: 'ach_lv_200', name: '道行二百', category: 'realm', desc: '道行等级达到 Lv.200', target: 200, getCurrent: (s) => s.playerLevel, rewardSkinId: 'jindan_dao' },
+  { id: 'ach_lv_500', name: '摸鱼老油条', category: 'realm', desc: '道行等级达到 Lv.500（熟能生巧，键盘敲得飞起）', target: 500, getCurrent: (s) => s.playerLevel },
   { id: 'ach_lv_900', name: '筑基大成', category: 'realm', desc: '道行等级达到 Lv.900（踏入筑基境）', target: 900, getCurrent: (s) => s.playerLevel },
+  { id: 'ach_lv_1800', name: '元婴出窍', category: 'realm', desc: '道行等级达到 Lv.1800（肉身工位坐，元神已飞天）', target: 1800, getCurrent: (s) => s.playerLevel },
   { id: 'ach_lv_3600', name: '上班成仙', category: 'realm', desc: '道行等级达到 Lv.3600（老板以为你在做报表）', target: 3600, getCurrent: (s) => s.playerLevel },
+  { id: 'ach_lv_10000', name: '万载道祖', category: 'realm', desc: '道行等级达到 Lv.10000（一代道祖，全服仰望）', target: 10000, getCurrent: (s) => s.playerLevel },
+  { id: 'ach_lv_50000', name: '岁月史书', category: 'realm', desc: '道行等级达到 Lv.50000（凡尘沧海桑田，唯我长存）', target: 50000, getCurrent: (s) => s.playerLevel },
+  { id: 'ach_trib_10', name: '避雷针本针', category: 'realm', desc: '累计成功渡过 10 次天劫突破', target: 10, getCurrent: (s) => s.tribulationStage ?? 0 },
+  { id: 'ach_trib_50', name: '天雷当搓澡', category: 'realm', desc: '累计成功渡过 50 次天劫突破（雷劫来了都不带躲的）', target: 50, getCurrent: (s) => s.tribulationStage ?? 0 },
 
-  // 推层探索（取当前最高层与飞升历史最高层较大值，避免兵解重置进度条与旧档漏发）
+  // 推层探索（9项，取当前最高层与飞升历史最高层较大值，避免兵解重置进度条与旧档漏发）
   { id: 'ach_floor_50', name: '踏破五十重', category: 'floor', desc: '秘境最高抵达第 50 层', target: 50, getCurrent: bestEverFloor },
+  { id: 'ach_floor_150', name: '秘境常客', category: 'floor', desc: '秘境最高抵达第 150 层', target: 150, getCurrent: bestEverFloor },
   { id: 'ach_floor_280', name: '公费旅游', category: 'floor', desc: '秘境最高抵达第 280 层（遍览二十八大秘境）', target: 280, getCurrent: bestEverFloor },
+  { id: 'ach_floor_500', name: '五百重天', category: 'floor', desc: '秘境最高抵达第 500 层', target: 500, getCurrent: bestEverFloor },
   { id: 'ach_floor_1000', name: '千层问道', category: 'floor', desc: '秘境最高抵达第 1000 层', target: 1000, getCurrent: bestEverFloor },
   { id: 'ach_floor_1500', name: '登临千五', category: 'floor', desc: '秘境最高抵达第 1500 层', target: 1500, getCurrent: bestEverFloor },
+  { id: 'ach_floor_3000', name: '三千大世界', category: 'floor', desc: '秘境最高抵达第 3000 层', target: 3000, getCurrent: bestEverFloor },
   { id: 'ach_floor_5000', name: '山顶洞人', category: 'floor', desc: '秘境最高抵达第 5000 层（上面风好大）', target: 5000, getCurrent: bestEverFloor },
+  { id: 'ach_floor_10000', name: '万层通天', category: 'floor', desc: '秘境最高抵达第 10000 层（直破苍穹）', target: 10000, getCurrent: bestEverFloor },
 
-  // 四大历练
+  // 四大历练（13项）
   { id: 'ach_tower_1', name: '初登镇妖塔', category: 'trial', desc: '通关镇妖塔第 1 重', target: 1, getCurrent: (s) => s.towerCleared ?? 0 },
   { id: 'ach_tower_6', name: '镇妖六重', category: 'trial', desc: '通关镇妖塔第 6 重', target: 6, getCurrent: (s) => s.towerCleared ?? 0, rewardSkinId: 'tower_slayer' },
   { id: 'ach_tower_12', name: '妖塔包租公', category: 'trial', desc: '通关镇妖塔全部 12 重', target: 12, getCurrent: (s) => s.towerCleared ?? 0 },
+  { id: 'ach_tower_25', name: '无尽镇妖尊', category: 'trial', desc: '通关无尽镇妖塔第 25 重', target: 25, getCurrent: (s) => s.towerCleared ?? 0 },
+  { id: 'ach_herb_1', name: '采药小童', category: 'trial', desc: '通关灵药秘境第 1 阶', target: 1, getCurrent: (s) => s.herbCleared ?? 0 },
   { id: 'ach_herb_5', name: '当饭磕丹', category: 'trial', desc: '通关灵药秘境第 5 阶', target: 5, getCurrent: (s) => s.herbCleared ?? 0 },
+  { id: 'ach_herb_12', name: '百草药仙', category: 'trial', desc: '通关灵药秘境第 12 阶（全仙界灵草都被你薅秃了）', target: 12, getCurrent: (s) => s.herbCleared ?? 0 },
+  { id: 'ach_sword_1', name: '初试剑碑', category: 'trial', desc: '通关古剑试炼第 1 碑', target: 1, getCurrent: (s) => s.swordCleared ?? 0 },
   { id: 'ach_sword_4', name: '四碑留名', category: 'trial', desc: '通关古剑试炼第 4 碑', target: 4, getCurrent: (s) => s.swordCleared ?? 0, rewardSkinId: 'sword_ancestor' },
+  { id: 'ach_sword_12', name: '万剑问心', category: 'trial', desc: '通关古剑试炼第 12 碑', target: 12, getCurrent: (s) => s.swordCleared ?? 0 },
+  { id: 'ach_hunt_1', name: '初入洪荒', category: 'trial', desc: '通关洪荒猎场第 1 阶', target: 1, getCurrent: (s) => s.huntCleared ?? 0 },
   { id: 'ach_hunt_3', name: '洪荒三阶', category: 'trial', desc: '通关洪荒猎场第 3 阶', target: 3, getCurrent: (s) => s.huntCleared ?? 0, rewardSkinId: 'hunt_warlord' },
+  { id: 'ach_hunt_12', name: '洪荒狩神', category: 'trial', desc: '通关洪荒猎场第 12 阶', target: 12, getCurrent: (s) => s.huntCleared ?? 0 },
 
-  // 万妖图鉴
+  // 万妖图鉴（7项）
+  { id: 'ach_bestiary_15', name: '妖界萌新', category: 'bestiary', desc: '万妖图鉴收录 15 种妖兽', target: 15, getCurrent: countUnlockedBestiary },
   { id: 'ach_bestiary_30', name: '山海见闻', category: 'bestiary', desc: '万妖图鉴收录 30 种妖兽', target: 30, getCurrent: countUnlockedBestiary },
+  { id: 'ach_bestiary_60', name: '博物道人', category: 'bestiary', desc: '万妖图鉴收录 60 种妖兽', target: 60, getCurrent: countUnlockedBestiary },
   { id: 'ach_bestiary_100', name: '百妖图录', category: 'bestiary', desc: '万妖图鉴收录 100 种妖兽', target: 100, getCurrent: countUnlockedBestiary, rewardSkinId: 'beast_sovereign' },
   { id: 'ach_bestiary_175', name: '山海经作者', category: 'bestiary', desc: '万妖图鉴收录 175 种妖兽', target: 175, getCurrent: countUnlockedBestiary },
+  { id: 'ach_bestiary_master_10', name: '熟面孔了', category: 'bestiary', desc: '10 种不同妖兽各自累计斩杀满 100 只', target: 10, getCurrent: (s) => countMasteredBestiary(s, 100) },
+  { id: 'ach_bestiary_master_40', name: '妖族档案员', category: 'bestiary', desc: '40 种不同妖兽各自累计斩杀满 100 只', target: 40, getCurrent: (s) => countMasteredBestiary(s, 100) },
 
-  // 道果星图与兵解
+  // 道果星图与兵解（9项）
   { id: 'ach_ascend_1', name: '飞升是骗局', category: 'talent', desc: '完成首次兵解飞升（怎么从第 1 层重新开始了？）', target: 1, getCurrent: (s) => s.ascensionCount ?? 0 },
+  { id: 'ach_primordial_path', name: '梅开三度', category: 'talent', desc: '完成 3 次兵解飞升（明知是坑还要跳）', target: 3, getCurrent: (s) => s.ascensionCount ?? 0, rewardSkinId: 'primordial_lord' },
+  { id: 'ach_ascend_10', name: '轮回常客', category: 'talent', desc: '累计完成 10 次兵解飞升（孟婆都给你办了 VIP 卡）', target: 10, getCurrent: (s) => s.ascensionCount ?? 0 },
+  { id: 'ach_ascend_25', name: '专业重开', category: 'talent', desc: '累计完成 25 次兵解飞升（重生之我在仙界刷星图）', target: 25, getCurrent: (s) => s.ascensionCount ?? 0 },
+  { id: 'ach_stars_30', name: '初窥星海', category: 'talent', desc: '道果星图累计点亮 30 颗星辰', target: 30, getCurrent: (s) => getAllocatedNodeCount(s) },
   { id: 'ach_stars_120', name: '星海百宿', category: 'talent', desc: '道果星图累计点亮 120 颗星辰', target: 120, getCurrent: (s) => getAllocatedNodeCount(s), rewardSkinId: 'astral_monarch' },
   { id: 'ach_stars_300', name: '强迫症福音', category: 'talent', desc: '道果星图累计点亮 300 颗星辰', target: 300, getCurrent: (s) => getAllocatedNodeCount(s) },
-  {
-    id: 'ach_primordial_path',
-    name: '梅开三度',
-    category: 'talent',
-    desc: '完成 3 次兵解飞升（明知是坑还要跳）',
-    target: 3,
-    getCurrent: (s) => s.ascensionCount ?? 0,
-    rewardSkinId: 'primordial_lord',
-  },
+  { id: 'ach_stars_600', name: '半壁星河', category: 'talent', desc: '道果星图累计点亮 600 颗星辰', target: 600, getCurrent: (s) => getAllocatedNodeCount(s) },
+  { id: 'ach_stars_900', name: '满天繁星', category: 'talent', desc: '道果星图累计点亮 900 颗星辰（九环星海尽入囊中）', target: 900, getCurrent: (s) => getAllocatedNodeCount(s) },
 
-  // 斩妖除魔
+  // 斩妖除魔（11项）
+  { id: 'ach_kills_100', name: '小试牛刀', category: 'slay', desc: '累计斩杀 100 只妖兽', target: 100, getCurrent: (s) => s.totalKills },
   { id: 'ach_kills_1k', name: '斩妖千数', category: 'slay', desc: '累计斩杀 1,000 只妖兽', target: 1000, getCurrent: (s) => s.totalKills },
   { id: 'ach_kills_10k', name: '妖界公敌', category: 'slay', desc: '累计斩杀 10,000 只妖兽', target: 10000, getCurrent: (s) => s.totalKills, rewardSkinId: 'asura_blood' },
+  { id: 'ach_kills_50k', name: '杀妖如割草', category: 'slay', desc: '累计斩杀 50,000 只妖兽', target: 50000, getCurrent: (s) => s.totalKills },
+  { id: 'ach_kills_200k', name: '十里坡剑神', category: 'slay', desc: '累计斩杀 200,000 只妖兽（妖兽见你绕道走）', target: 200000, getCurrent: (s) => s.totalKills },
+  { id: 'ach_kills_1m', name: '百万斩妖尊', category: 'slay', desc: '累计斩杀 1,000,000 只妖兽', target: 1000000, getCurrent: (s) => s.totalKills },
+  { id: 'ach_boss_30', name: '初斩妖王', category: 'slay', desc: '累计斩杀 30 尊妖王与首领', target: 30, getCurrent: (s) => s.totalBossKills },
+  { id: 'ach_boss_150', name: '妖王克星', category: 'slay', desc: '累计斩杀 150 尊妖王与首领', target: 150, getCurrent: (s) => s.totalBossKills },
   { id: 'ach_boss_500', name: '妖王质检员', category: 'slay', desc: '累计斩杀 500 尊妖王与首领', target: 500, getCurrent: (s) => s.totalBossKills },
+  { id: 'ach_boss_2k', name: '斩王两千', category: 'slay', desc: '累计斩杀 2,000 尊妖王与首领', target: 2000, getCurrent: (s) => s.totalBossKills },
+  { id: 'ach_boss_10k', name: '万王陨落', category: 'slay', desc: '累计斩杀 10,000 尊妖王与首领', target: 10000, getCurrent: (s) => s.totalBossKills },
+
+  // 仙途养成（16项：丹药、灵根、淬炼、神通、灵兽、炼化、炼宝）
+  { id: 'ach_pill_20', name: '丹药当糖豆', category: 'cultivate', desc: '累计炼服 20 枚各类仙丹', target: 20, getCurrent: (s) => sumValues(s.pills) },
+  { id: 'ach_pill_200', name: '丹毒免疫', category: 'cultivate', desc: '累计炼服 200 枚各类仙丹（是药三分毒，但我全免疫）', target: 200, getCurrent: (s) => sumValues(s.pills) },
+  { id: 'ach_pill_1000', name: '人形丹炉', category: 'cultivate', desc: '累计炼服 1,000 枚各类仙丹', target: 1000, getCurrent: (s) => sumValues(s.pills) },
+  { id: 'ach_root_100', name: '灵根初成', category: 'cultivate', desc: '五行灵根总重数达到 100 重', target: 100, getCurrent: (s) => sumValues(s.roots) },
+  { id: 'ach_root_1000', name: '五行流转', category: 'cultivate', desc: '五行灵根总重数达到 1,000 重', target: 1000, getCurrent: (s) => sumValues(s.roots) },
+  { id: 'ach_root_10000', name: '先天道体', category: 'cultivate', desc: '五行灵根总重数达到 10,000 重', target: 10000, getCurrent: (s) => sumValues(s.roots) },
+  { id: 'ach_enh_60', name: '打铁少年', category: 'cultivate', desc: '六大装备槽位总淬炼等级达到 +60', target: 60, getCurrent: (s) => sumValues(s.slotEnhance) },
+  { id: 'ach_enh_600', name: '百炼神兵', category: 'cultivate', desc: '六大装备槽位总淬炼等级达到 +600', target: 600, getCurrent: (s) => sumValues(s.slotEnhance) },
+  { id: 'ach_enh_5000', name: '千锤万凿', category: 'cultivate', desc: '六大装备槽位总淬炼等级达到 +5,000', target: 5000, getCurrent: (s) => sumValues(s.slotEnhance) },
+  { id: 'ach_skill_300', name: '神通广大', category: 'cultivate', desc: '全部主动与被动功法总等级达到 300 级', target: 300, getCurrent: (s) => sumValues(s.skills) },
+  { id: 'ach_pet_5', name: '灵兽饲养员', category: 'cultivate', desc: '累计解锁 5 只本命灵兽', target: 5, getCurrent: countUnlockedPets },
+  { id: 'ach_pet_10', name: '御兽万灵主', category: 'cultivate', desc: '集齐全部 10 只本命灵兽（洞府快成动物园了）', target: 10, getCurrent: countUnlockedPets },
+  { id: 'ach_salvage_100', name: '废品回收站', category: 'cultivate', desc: '累计炼化 100 件法宝装备', target: 100, getCurrent: (s) => s.totalSalvaged ?? 0 },
+  { id: 'ach_salvage_2000', name: '破铜烂铁王', category: 'cultivate', desc: '累计炼化 2,000 件法宝装备（万物皆可化灵石）', target: 2000, getCurrent: (s) => s.totalSalvaged ?? 0 },
+  { id: 'ach_forge_30', name: '炼宝学徒', category: 'cultivate', desc: '累计炼宝锻造 30 次', target: 30, getCurrent: (s) => s.totalForged ?? 0 },
+  { id: 'ach_forge_300', name: '欧皇还是非酋', category: 'cultivate', desc: '累计炼宝锻造 300 次（下一发一定是大道套装！）', target: 300, getCurrent: (s) => s.totalForged ?? 0 },
 ];
 
 /** 存档位图顺序仅追加不重排，保证历史存档码与新成就 100% 兼容 */
 export const ACHIEVEMENT_ORDER: string[] = [
+  // 原 0..24 严格锁定不动
   'ach_lv_50',
   'ach_lv_200',
   'ach_lv_900',
@@ -294,6 +364,57 @@ export const ACHIEVEMENT_ORDER: string[] = [
   'ach_kills_10k',
   'ach_boss_500',
   'ach_floor_1500',
+  // 新增 25..74 仅在末尾追加
+  'ach_lv_500',
+  'ach_lv_1800',
+  'ach_lv_10000',
+  'ach_lv_50000',
+  'ach_trib_10',
+  'ach_trib_50',
+  'ach_floor_150',
+  'ach_floor_500',
+  'ach_floor_3000',
+  'ach_floor_10000',
+  'ach_tower_25',
+  'ach_herb_1',
+  'ach_herb_12',
+  'ach_sword_1',
+  'ach_sword_12',
+  'ach_hunt_1',
+  'ach_hunt_12',
+  'ach_bestiary_15',
+  'ach_bestiary_60',
+  'ach_bestiary_master_10',
+  'ach_bestiary_master_40',
+  'ach_ascend_10',
+  'ach_ascend_25',
+  'ach_stars_30',
+  'ach_stars_600',
+  'ach_stars_900',
+  'ach_kills_100',
+  'ach_kills_50k',
+  'ach_kills_200k',
+  'ach_kills_1m',
+  'ach_boss_30',
+  'ach_boss_150',
+  'ach_boss_2k',
+  'ach_boss_10k',
+  'ach_pill_20',
+  'ach_pill_200',
+  'ach_pill_1000',
+  'ach_root_100',
+  'ach_root_1000',
+  'ach_root_10000',
+  'ach_enh_60',
+  'ach_enh_600',
+  'ach_enh_5000',
+  'ach_skill_300',
+  'ach_pet_5',
+  'ach_pet_10',
+  'ach_salvage_100',
+  'ach_salvage_2000',
+  'ach_forge_30',
+  'ach_forge_300',
 ];
 
 export function getPlayerSkin(skinId?: PlayerSkinId | null): PlayerSkinDef {

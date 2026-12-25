@@ -526,6 +526,7 @@ export function addItemToBagOrSalvage(
   if (shouldAutoSalvageItem(save, item)) {
     const stones = getSalvageValue(item);
     save.stones = safeAdd(save.stones, stones, SAFE_RESOURCE_CAP);
+    save.totalSalvaged = (save.totalSalvaged ?? 0) + 1;
     return { salvaged: true, stones };
   }
 
@@ -544,9 +545,11 @@ export function addItemToBagOrSalvage(
       const removed = save.bag.splice(worstIdx, 1)[0];
       evictedStones = getSalvageValue(removed);
       save.stones = safeAdd(save.stones, evictedStones, SAFE_RESOURCE_CAP);
+      save.totalSalvaged = (save.totalSalvaged ?? 0) + 1;
     } else {
       const stones = getSalvageValue(item);
       save.stones = safeAdd(save.stones, stones, SAFE_RESOURCE_CAP);
+      save.totalSalvaged = (save.totalSalvaged ?? 0) + 1;
       return { salvaged: true, stones };
     }
   }
