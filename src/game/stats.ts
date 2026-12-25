@@ -987,7 +987,7 @@ function comparePowerDelta(
   const diff = cand.stats.combatPower - base.stats.combatPower;
   if (diff !== 0) return diff;
   const rel = cand.logStrength - base.logStrength;
-  if (Math.abs(rel) > 1e-4) return rel > 0 ? 1 : -1;
+  if (Math.abs(rel) > 1e-6) return rel > 0 ? 1 : -1;
   return 0;
 }
 
@@ -1243,49 +1243,64 @@ export function createPowerDeltaEvaluator(save: SaveData): (item: EquipmentItem)
 }
 
 export function evaluateItemScore(item: Pick<EquipmentItem, 'baseMod' | 'affixes' | 'setId'>): number {
-  const weightMod = (m: StatModifier): number => {
+  const flatWeight = (m: StatModifier): number => {
     switch (m.stat) {
       case 'atk':
-        return m.kind === 'flat' ? m.value * 5.2 : m.value * 480;
+        return m.kind === 'flat' ? safeMul(m.value, 5.2, SAFE_STAT_CAP) : 0;
       case 'maxHp':
-        return m.kind === 'flat' ? m.value * 0.62 : m.value * 260;
+        return m.kind === 'flat' ? safeMul(m.value, 0.62, SAFE_STAT_CAP) : 0;
       case 'def':
-        return m.kind === 'flat' ? m.value * 4.4 : m.value * 240;
-      case 'critChance':
-        return m.value * 950;
-      case 'critMult':
-        return m.value * 360;
-      case 'atkSpeed':
-        return m.value * 620;
-      case 'lifesteal':
-        return m.value * 760;
-      case 'penetration':
-        return m.value * 820;
-      case 'comboChance':
-        return m.value * 860;
-      case 'dodgeChance':
-        return m.value * 720;
-      case 'dmgReduce':
-        return m.value * 780;
-      case 'skillPowerPct':
-        return m.value * 420;
-      case 'petPowerPct':
-        return m.value * 310;
-      case 'finalDmgPct':
-        return m.value * 920;
-      case 'qiGainPct':
-        return m.value * 220;
-      case 'stoneGainPct':
-        return m.value * 210;
-      case 'dropLuck':
-        return m.value * 190;
+        return m.kind === 'flat' ? safeMul(m.value, 4.4, SAFE_STAT_CAP) : 0;
+      default:
+        return 0;
     }
   };
-  let sum = weightMod(item.baseMod) + (item.setId ? 35 : 0);
+  const pctWeight = (m: StatModifier): number => {
+    switch (m.stat) {
+      case 'atk':
+        return m.kind === 'pct' ? m.value * 0.48 : 0;
+      case 'maxHp':
+        return m.kind === 'pct' ? m.value * 0.26 : 0;
+      case 'def':
+        return m.kind === 'pct' ? m.value * 0.24 : 0;
+      case 'critChance':
+        return m.value * 0.95;
+      case 'critMult':
+        return m.value * 0.36;
+      case 'atkSpeed':
+        return m.value * 0.62;
+      case 'lifesteal':
+        return m.value * 0.76;
+      case 'penetration':
+        return m.value * 0.82;
+      case 'comboChance':
+        return m.value * 0.86;
+      case 'dodgeChance':
+        return m.value * 0.72;
+      case 'dmgReduce':
+        return m.value * 0.78;
+      case 'skillPowerPct':
+        return m.value * 0.42;
+      case 'petPowerPct':
+        return m.value * 0.31;
+      case 'finalDmgPct':
+        return m.value * 0.92;
+      case 'qiGainPct':
+        return m.value * 0.22;
+      case 'stoneGainPct':
+        return m.value * 0.21;
+      case 'dropLuck':
+        return m.value * 0.19;
+    }
+  };
+  let flatSum = flatWeight(item.baseMod);
+  let pctSum = pctWeight(item.baseMod) + (item.setId ? 0.08 : 0);
   for (const a of item.affixes) {
-    sum += weightMod(a);
+    flatSum = Math.min(SAFE_STAT_CAP, flatSum + flatWeight(a));
+    pctSum += pctWeight(a);
   }
-  return Math.max(1, Math.round(sum));
+  const raw = safeMul(Math.max(1, flatSum), 1 + Math.max(0, pctSum), SAFE_STAT_CAP);
+  return Math.min(SAFE_STAT_CAP, Math.max(1, Math.round(raw)));
 }
 
 export function getEquipPowerDelta(save: SaveData, item: EquipmentItem): number {

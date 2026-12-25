@@ -1,10 +1,13 @@
 import { getBestiaryStar } from '../game/bestiary';
 import {
+  getFieldMobHerb,
   getHerbTrialConfig,
   getHuntTrialConfig,
   getSwordTrialConfig,
   getTowerStageConfig,
+  getTrialQiReward,
   getTrialRecommendedPower,
+  getTrialStoneReward,
   HERB_TRIALS,
   HUNT_TRIALS,
   RARITIES,
@@ -12,6 +15,7 @@ import {
   TOWER_STAGES,
 } from '../game/data';
 import type { GameEngine } from '../game/engine';
+import { SAFE_RESOURCE_CAP, safeMul } from '../game/mathSafe';
 import type { ChallengeMode } from '../game/types';
 import { formatNum } from './format';
 
@@ -215,12 +219,18 @@ export class TowerModal {
         const nextEndless = swordCleared + 1;
         const cfg = getSwordTrialConfig(nextEndless);
         const recPow = formatNum(getTrialRecommendedPower('sword', nextEndless));
+        const bonusStones = formatNum(
+          Math.round(safeMul(getTrialStoneReward('sword', nextEndless), 1.5, SAFE_RESOURCE_CAP))
+        );
+        const bonusQi = formatNum(
+          Math.round(safeMul(getTrialQiReward('sword', nextEndless), 1.5, SAFE_RESOURCE_CAP))
+        );
         const isCurrentEndless = activeCh?.mode === 'sword' && activeCh.stage === nextEndless;
         extraBar = `
           <div class="tower-endless-bar">
             <div class="tower-endless-info">
               <strong class="serif" style="color:#94fff6">无尽剑碑已开启 · 第 ${nextEndless} 碑【${cfg.name}】</strong>
-              <span class="mono">推荐 ${cfg.recommendedFloor}层 · 战力 ${recPow} · ${cfg.timeLimitSec}s竞速 · 海量修石</span>
+              <span class="mono">推荐 ${cfg.recommendedFloor}层 · 战力 ${recPow} · ${cfg.timeLimitSec}s竞速 · +${bonusStones}灵石 +${bonusQi}修为</span>
             </div>
             <button class="act-btn gold" type="button" data-trial-go="sword:${nextEndless}" ${isCurrentEndless ? 'disabled' : ''}>${isCurrentEndless ? '激战中' : `挑战第 ${nextEndless} 碑`}</button>
           </div>
@@ -280,12 +290,18 @@ export class TowerModal {
         const cfg = getHuntTrialConfig(nextEndless);
         const dropMeta = RARITIES[cfg.minDropRarity];
         const recPow = formatNum(getTrialRecommendedPower('hunt', nextEndless));
+        const bonusStones = formatNum(
+          Math.round(safeMul(getTrialStoneReward('hunt', nextEndless), 1.4, SAFE_RESOURCE_CAP))
+        );
+        const bonusHerbs = formatNum(
+          Math.max(8, Math.round(safeMul(getFieldMobHerb(cfg.powerScaleFloor), 18, SAFE_RESOURCE_CAP)))
+        );
         const isCurrentEndless = activeCh?.mode === 'hunt' && activeCh.stage === nextEndless;
         extraBar = `
           <div class="tower-endless-bar">
             <div class="tower-endless-info">
               <strong class="serif" style="color:#ff9e7d">无尽猎场已开启 · 第 ${nextEndless} 阶【${cfg.name}】</strong>
-              <span class="mono">推荐 ${cfg.recommendedFloor}层 · 战力 ${recPow} · 保底<em style="color:${dropMeta.color};font-style:normal">${dropMeta.name}</em> · 灵石灵草</span>
+              <span class="mono">推荐 ${cfg.recommendedFloor}层 · 战力 ${recPow} · 保底<em style="color:${dropMeta.color};font-style:normal">${dropMeta.name}</em> · +${bonusStones}灵石 +${bonusHerbs}灵草</span>
             </div>
             <button class="act-btn gold" type="button" data-trial-go="hunt:${nextEndless}" ${isCurrentEndless ? 'disabled' : ''}>${isCurrentEndless ? '激战中' : `挑战第 ${nextEndless} 阶`}</button>
           </div>

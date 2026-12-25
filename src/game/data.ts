@@ -301,19 +301,86 @@ export function getFloorQiDecay(playerLevel: number, floor: number): number {
   return 1 / (1 + Math.pow(gap / 8, 2.4));
 }
 
-/** 野外妖兽基础灵草掉落基准（每 1000 层精确 ×100，封顶安全区间防跨浏览器溢出） */
-export function getFieldMobHerb(floor: number): number {
-  return Math.min(SAFE_RESOURCE_CAP, Math.max(1, Math.round(2 * safePow(100, Math.max(0, floor) / 1000, SAFE_RESOURCE_CAP))));
+const MAX_POWER_LOG10 = Math.log10(SAFE_STAT_CAP);
+
+/**
+ * 安全的分数幂律战力评分（在对数空间直接计算，F1..F50000+ 全程零溢出且严格单调）：
+ * - Lv.1 新手约 230，F50~F100 约 2,200~6,300，F500 约 14万，F1500 约 460万，
+ *   F3000 约 1.6亿，F6000 约 50亿，F10000 约 3,300亿，F15000 约 50兆，上限 SAFE_STAT_CAP。
+ */
+export function calcCombatPowerFromLogStrength(log10Strength: number): number {
+  const logS = Number.isFinite(log10Strength) ? Math.max(0, log10Strength) : 0;
+  const scaledLog = 0.34 * logS + 1.24;
+  if (scaledLog >= MAX_POWER_LOG10) return SAFE_STAT_CAP;
+  const powerTerm = Math.pow(10, scaledLog);
+  const lowFloor = 180 * (1 - Math.exp(-0.9 * logS));
+  const total = lowFloor + powerTerm;
+  if (!Number.isFinite(total) || total >= SAFE_STAT_CAP) return SAFE_STAT_CAP;
+  return Math.max(1, Math.round(total));
 }
 
-/** 灵药秘境重复通关灵草奖励基准（每 +1000 层精确 ×100） */
+/**
+ * 分数幂律战力评分（严格单调，与对数空间评分完全同源）：
+ * 将真实攻防综合强度 rawStrength 映射为道果战力评分。
+ */
+export function calcCombatPowerScore(rawStrength: number): number {
+  const s = Math.max(1, safeNum(rawStrength, 1, SAFE_STAT_CAP));
+  return calcCombatPowerFromLogStrength(Math.log10(s));
+}
+
+/** 计算第 floor 层的标准战力锚点（与玩家 combatPower、四大历练推荐战力及试炼奖励共用同一标尺） */
+export function getFloorPowerAnchor(floor: number, modeFactor = 1): number {
+  const f = Math.max(1, safeNum(floor, 1, 1e9));
+  const hpRamp = getEarlyHpRamp(f);
+  const hpGapRoot = Math.sqrt(getEnemyHpGapMult(f));
+  const logBase =
+    Math.log10(2600 * hpRamp * hpGapRoot * Math.max(0.1, modeFactor)) +
+    Math.log10(Math.max(1, levelScale(f))) +
+    Math.log10(Math.max(1, enemyPowerMult(f)));
+  return calcCombatPowerFromLogStrength(logBase);
+}
+
+function getTrialModePowerFactor(mode: ChallengeMode): number {
+  if (mode === 'sword') return 1.85;
+  if (mode === 'hunt') return 1.4;
+  if (mode === 'herb') return 1.12;
+  return 1.1;
+}
+
+/** 按层数与试炼类型计算战力锚定的灵石奖励基准 */
+export function getFloorTrialStoneReward(floor: number, mode: ChallengeMode = 'tower'): number {
+  const recPow = getFloorPowerAnchor(floor, getTrialModePowerFactor(mode));
+  const stoneMult = mode === 'sword' ? 3.2 : mode === 'hunt' ? 2.8 : mode === 'tower' ? 2.4 : 1.8;
+  return Math.min(SAFE_RESOURCE_CAP, Math.max(120, Math.round(safeMul(recPow, stoneMult, SAFE_RESOURCE_CAP))));
+}
+
+/** 按层数与试炼类型计算战力锚定的修为奖励基准 */
+export function getFloorTrialQiReward(floor: number, mode: ChallengeMode = 'tower'): number {
+  const recPow = getFloorPowerAnchor(floor, getTrialModePowerFactor(mode));
+  const qiMult = mode === 'sword' ? 3.0 : mode === 'hunt' ? 3.0 : mode === 'tower' ? 2.8 : 2.0;
+  return Math.min(SAFE_RESOURCE_CAP, Math.max(120, Math.round(safeMul(recPow, qiMult, SAFE_RESOURCE_CAP))));
+}
+
+/** 灵药秘境重复通关灵草奖励基准：严格锚定该层战力锚点，杜绝跨数量级通胀 */
 export function getHerbTrialRepeatReward(floor: number): number {
-  return Math.min(SAFE_RESOURCE_CAP, Math.max(80, Math.round(80 * safePow(100, Math.max(0, floor) / 1000, SAFE_RESOURCE_CAP))));
+  const anchor = getFloorPowerAnchor(floor);
+  return Math.min(
+    SAFE_RESOURCE_CAP,
+    Math.max(60, Math.round(safeMul(0.08, safePow(anchor, 0.94, SAFE_RESOURCE_CAP), SAFE_RESOURCE_CAP)))
+  );
 }
 
 /** 灵药秘境首通灵草奖励基准（重复奖励的 4 倍） */
 export function getHerbTrialFirstReward(floor: number): number {
   return Math.min(SAFE_RESOURCE_CAP, Math.round(safeMul(getHerbTrialRepeatReward(floor), 4, SAFE_RESOURCE_CAP)));
+}
+
+/** 野外妖兽基础灵草掉落基准：锚定同层灵药秘境重复奖励的 2.5%（1 趟药境 ≈ 40 只野外妖兽灵草） */
+export function getFieldMobHerb(floor: number): number {
+  return Math.min(
+    SAFE_RESOURCE_CAP,
+    Math.max(1, Math.round(safeMul(getHerbTrialRepeatReward(floor), 0.025, SAFE_RESOURCE_CAP)))
+  );
 }
 
 /** 根据无限道行等级返回纯境界名：0~8099 每 100 级一重、每 900 级（一重~九重）一大境，8100+ 统一为鸿蒙 */
@@ -375,25 +442,6 @@ export function getQiRequired(playerLevel: number, tribulationStage: number): nu
   const isMajorJump = atCap && n % LEVELS_PER_MAJOR_REALM === LEVELS_PER_MAJOR_REALM - 1;
   const base = safeMul(95 * (1 + Math.log1p(n) * 0.62), floorEconScale(n), SAFE_RESOURCE_CAP);
   return Math.min(SAFE_RESOURCE_CAP, Math.round(isMajorJump ? base * 2.6 : atCap ? base * 1.8 : base));
-}
-
-/**
- * 对数空间紧凑幂律战力评分（彻底杜绝 1e154×1e154=Infinity 溢出，全浏览器绝对稳定）：
- * 传入 log10(rawStrength)，直接映射为克制可读的道果战力评分。
- */
-export function calcCombatPowerFromLogStrength(log10Strength: number): number {
-  const logS = Number.isFinite(log10Strength) ? Math.max(0, log10Strength) : 0;
-  const u = logS > 6 ? logS - 1 : Math.log10(1 + Math.pow(10, logS) / 10);
-  return Math.max(1, Math.round(100 * Math.pow(Math.max(0, u), 2.65)));
-}
-
-/**
- * 紧凑对数幂律战力评分（严格单调，彻底告别动辄上亿/几十个单位的战力通胀）：
- * 将真实攻防综合强度 rawStrength 映射为克制可读的道果战力评分。
- */
-export function calcCombatPowerScore(rawStrength: number): number {
-  const s = Math.max(1, safeNum(rawStrength, 1, SAFE_STAT_CAP));
-  return calcCombatPowerFromLogStrength(Math.log10(s));
 }
 
 export const BASE_BAG_CAPACITY = 24;
@@ -1738,7 +1786,7 @@ export const PILL_ORDER: PillId[] = [
   'wanjie_dan',
 ];
 
-const HERB_TRIAL_FLOORS = [80, 220, 420, 700, 1100, 1600, 2300, 3200, 4400, 6000] as const;
+const HERB_TRIAL_FLOORS = [100, 260, 520, 920, 1500, 2300, 3400, 4900, 6900, 9500] as const;
 
 export const PILLS: Record<PillId, PillMeta> = {
   peiyuan: {
@@ -1790,7 +1838,7 @@ export const PILLS: Record<PillId, PillMeta> = {
     color: '#ff8a5c',
     unlockHerbStage: 1,
     herbBaseCost: Math.max(30, Math.round(getHerbTrialRepeatReward(HERB_TRIAL_FLOORS[0]) * 0.15)),
-    stoneBaseCost: Math.max(200, Math.round(floorEconScale(HERB_TRIAL_FLOORS[0]) * 18)),
+    stoneBaseCost: Math.max(200, Math.round(getFloorTrialStoneReward(HERB_TRIAL_FLOORS[0], 'herb') * 0.45)),
     maxCount: INFINITE_UPGRADE_CAP,
     effectText: (n) => `神通+${n * 5}% · 会伤+${n * 5}% · 破甲+${(n * 0.8).toFixed(1)}%`,
   },
@@ -1801,7 +1849,7 @@ export const PILLS: Record<PillId, PillMeta> = {
     color: '#68f0cf',
     unlockHerbStage: 2,
     herbBaseCost: Math.max(30, Math.round(getHerbTrialRepeatReward(HERB_TRIAL_FLOORS[1]) * 0.15)),
-    stoneBaseCost: Math.max(200, Math.round(floorEconScale(HERB_TRIAL_FLOORS[1]) * 18)),
+    stoneBaseCost: Math.max(200, Math.round(getFloorTrialStoneReward(HERB_TRIAL_FLOORS[1], 'herb') * 0.45)),
     maxCount: INFINITE_UPGRADE_CAP,
     effectText: (n) => `灵兽+${n * 6}% · 攻击+${n * 2}% · 气血+${n * 3}%`,
   },
@@ -1812,7 +1860,7 @@ export const PILLS: Record<PillId, PillMeta> = {
     color: '#a892ff',
     unlockHerbStage: 3,
     herbBaseCost: Math.max(30, Math.round(getHerbTrialRepeatReward(HERB_TRIAL_FLOORS[2]) * 0.15)),
-    stoneBaseCost: Math.max(200, Math.round(floorEconScale(HERB_TRIAL_FLOORS[2]) * 18)),
+    stoneBaseCost: Math.max(200, Math.round(getFloorTrialStoneReward(HERB_TRIAL_FLOORS[2], 'herb') * 0.45)),
     maxCount: INFINITE_UPGRADE_CAP,
     effectText: (n) => `冷却-${(n * 0.5).toFixed(1)}% · 会伤+${n * 6}% · 破甲+${(n * 1.0).toFixed(1)}%`,
   },
@@ -1823,7 +1871,7 @@ export const PILLS: Record<PillId, PillMeta> = {
     color: '#ff7092',
     unlockHerbStage: 4,
     herbBaseCost: Math.max(30, Math.round(getHerbTrialRepeatReward(HERB_TRIAL_FLOORS[3]) * 0.15)),
-    stoneBaseCost: Math.max(200, Math.round(floorEconScale(HERB_TRIAL_FLOORS[3]) * 18)),
+    stoneBaseCost: Math.max(200, Math.round(getFloorTrialStoneReward(HERB_TRIAL_FLOORS[3], 'herb') * 0.45)),
     maxCount: INFINITE_UPGRADE_CAP,
     effectText: (n) => `吸血+${(n * 0.5).toFixed(1)}% · 减伤+${(n * 0.6).toFixed(1)}% · 气血+${n * 4}%`,
   },
@@ -1834,7 +1882,7 @@ export const PILLS: Record<PillId, PillMeta> = {
     color: '#ffe072',
     unlockHerbStage: 5,
     herbBaseCost: Math.max(30, Math.round(getHerbTrialRepeatReward(HERB_TRIAL_FLOORS[4]) * 0.15)),
-    stoneBaseCost: Math.max(200, Math.round(floorEconScale(HERB_TRIAL_FLOORS[4]) * 18)),
+    stoneBaseCost: Math.max(200, Math.round(getFloorTrialStoneReward(HERB_TRIAL_FLOORS[4], 'herb') * 0.45)),
     maxCount: INFINITE_UPGRADE_CAP,
     effectText: (n) => `攻击+${n * 4}% · 连击+${(n * 0.8).toFixed(1)}% · 攻速+${(n * 1.5).toFixed(1)}%`,
   },
@@ -1845,7 +1893,7 @@ export const PILLS: Record<PillId, PillMeta> = {
     color: '#8cfff4',
     unlockHerbStage: 6,
     herbBaseCost: Math.max(30, Math.round(getHerbTrialRepeatReward(HERB_TRIAL_FLOORS[5]) * 0.15)),
-    stoneBaseCost: Math.max(200, Math.round(floorEconScale(HERB_TRIAL_FLOORS[5]) * 18)),
+    stoneBaseCost: Math.max(200, Math.round(getFloorTrialStoneReward(HERB_TRIAL_FLOORS[5], 'herb') * 0.45)),
     maxCount: INFINITE_UPGRADE_CAP,
     effectText: (n) => `气运+${n * 3}% · 计入丹道修行池`,
   },
@@ -1856,7 +1904,7 @@ export const PILLS: Record<PillId, PillMeta> = {
     color: '#74fff0',
     unlockHerbStage: 7,
     herbBaseCost: Math.max(30, Math.round(getHerbTrialRepeatReward(HERB_TRIAL_FLOORS[6]) * 0.15)),
-    stoneBaseCost: Math.max(200, Math.round(floorEconScale(HERB_TRIAL_FLOORS[6]) * 18)),
+    stoneBaseCost: Math.max(200, Math.round(getFloorTrialStoneReward(HERB_TRIAL_FLOORS[6], 'herb') * 0.45)),
     maxCount: INFINITE_UPGRADE_CAP,
     effectText: (n) =>
       `丹道修行+${Math.round(Math.pow(n, 0.55) * 40)}% · 破甲+${(n * 1.5).toFixed(1)}% · 会心+${(n * 1.2).toFixed(1)}%`,
@@ -1868,7 +1916,7 @@ export const PILLS: Record<PillId, PillMeta> = {
     color: '#ffe072',
     unlockHerbStage: 8,
     herbBaseCost: Math.max(30, Math.round(getHerbTrialRepeatReward(HERB_TRIAL_FLOORS[7]) * 0.15)),
-    stoneBaseCost: Math.max(200, Math.round(floorEconScale(HERB_TRIAL_FLOORS[7]) * 18)),
+    stoneBaseCost: Math.max(200, Math.round(getFloorTrialStoneReward(HERB_TRIAL_FLOORS[7], 'herb') * 0.45)),
     maxCount: INFINITE_UPGRADE_CAP,
     effectText: (n) =>
       `丹道修行+${Math.round(Math.pow(n, 0.55) * 40)}% · 神通/灵兽+${n * 14}% · 冷却-${(n * 1.2).toFixed(1)}%`,
@@ -1880,7 +1928,7 @@ export const PILLS: Record<PillId, PillMeta> = {
     color: '#d1adff',
     unlockHerbStage: 9,
     herbBaseCost: Math.max(30, Math.round(getHerbTrialRepeatReward(HERB_TRIAL_FLOORS[8]) * 0.15)),
-    stoneBaseCost: Math.max(200, Math.round(floorEconScale(HERB_TRIAL_FLOORS[8]) * 18)),
+    stoneBaseCost: Math.max(200, Math.round(getFloorTrialStoneReward(HERB_TRIAL_FLOORS[8], 'herb') * 0.45)),
     maxCount: INFINITE_UPGRADE_CAP,
     effectText: (n) =>
       `丹道修行+${Math.round(Math.pow(n, 0.55) * 40)}% · 终伤+${(n * 3.5).toFixed(1)}% · 斩神+${(Math.min(0.03, n * 0.0012) * 100).toFixed(2)}%`,
@@ -1892,7 +1940,7 @@ export const PILLS: Record<PillId, PillMeta> = {
     color: '#ff9e7d',
     unlockHerbStage: 10,
     herbBaseCost: Math.max(30, Math.round(getHerbTrialRepeatReward(HERB_TRIAL_FLOORS[9]) * 0.15)),
-    stoneBaseCost: Math.max(200, Math.round(floorEconScale(HERB_TRIAL_FLOORS[9]) * 18)),
+    stoneBaseCost: Math.max(200, Math.round(getFloorTrialStoneReward(HERB_TRIAL_FLOORS[9], 'herb') * 0.45)),
     maxCount: INFINITE_UPGRADE_CAP,
     effectText: (n) =>
       `丹道修行+${Math.round(Math.pow(n, 0.55) * 40)}% · 御伤+${(n * 1.5).toFixed(1)}% · 闪避+${(n * 1.2).toFixed(1)}%`,
@@ -2763,7 +2811,7 @@ export function getHerbTrialConfig(stage: number): HerbTrialConfig {
   }
   const base = HERB_TRIALS[(s - 1) % HERB_TRIALS.length];
   const extra = s - HERB_TRIALS.length;
-  const recFloor = 6000 + extra * 1000;
+  const recFloor = 9500 + extra * 2800 + extra * (extra - 1) * 350;
   return {
     ...base,
     stage: s,
@@ -2799,12 +2847,12 @@ export const SWORD_TRIALS: SwordTrialConfig[] = [
     stage: 1,
     name: '裂空古剑碑',
     title: '古剑试炼 · 一碑',
-    recommendedFloor: 120,
+    recommendedFloor: 150,
     realmIndex: 3,
     timeLimitSec: 20,
     unlockSkillId: 'void_cleave',
     unlockRewardText: '主动神通：裂空斩仙剑',
-    powerScaleFloor: 120,
+    powerScaleFloor: 150,
     spriteId: 'monster_swordspirit',
     color: '#6df2cb',
     hue: -115,
@@ -2814,12 +2862,12 @@ export const SWORD_TRIALS: SwordTrialConfig[] = [
     stage: 2,
     name: '九幽冥火碑',
     title: '古剑试炼 · 二碑',
-    recommendedFloor: 350,
+    recommendedFloor: 450,
     realmIndex: 10,
     timeLimitSec: 20,
     unlockSkillId: 'nether_flames',
     unlockRewardText: '主动神通：九幽冥火阵',
-    powerScaleFloor: 350,
+    powerScaleFloor: 450,
     spriteId: 'monster_sword_golem',
     color: '#ff6e8a',
     hue: 85,
@@ -2829,12 +2877,12 @@ export const SWORD_TRIALS: SwordTrialConfig[] = [
     stage: 3,
     name: '太清护道碑',
     title: '古剑试炼 · 三碑',
-    recommendedFloor: 750,
+    recommendedFloor: 950,
     realmIndex: 16,
     timeLimitSec: 20,
     unlockSkillId: 'dao_aegis',
     unlockRewardText: '主动神通：太清护道剑阵',
-    powerScaleFloor: 750,
+    powerScaleFloor: 950,
     spriteId: 'monster_star_sword',
     color: '#68f0cf',
     hue: -45,
@@ -2844,12 +2892,12 @@ export const SWORD_TRIALS: SwordTrialConfig[] = [
     stage: 4,
     name: '紫霄天劫碑',
     title: '古剑试炼 · 四碑',
-    recommendedFloor: 1400,
+    recommendedFloor: 1800,
     realmIndex: 23,
     timeLimitSec: 20,
     unlockSkillId: 'heaven_tribulation',
     unlockRewardText: '主动神通：天劫紫霄神雷',
-    powerScaleFloor: 1400,
+    powerScaleFloor: 1800,
     spriteId: 'monster_sword_lord',
     color: '#b684e8',
     hue: 22,
@@ -2859,12 +2907,12 @@ export const SWORD_TRIALS: SwordTrialConfig[] = [
     stage: 5,
     name: '万兽共鸣碑',
     title: '古剑试炼 · 五碑',
-    recommendedFloor: 2400,
+    recommendedFloor: 3200,
     realmIndex: 17,
     timeLimitSec: 20,
     unlockSkillId: 'beast_roar',
     unlockRewardText: '主动神通：万兽共鸣天啸',
-    powerScaleFloor: 2400,
+    powerScaleFloor: 3200,
     spriteId: 'monster_white_tiger',
     color: '#ffe072',
     hue: 175,
@@ -2874,12 +2922,12 @@ export const SWORD_TRIALS: SwordTrialConfig[] = [
     stage: 6,
     name: '鸿蒙开天碑',
     title: '古剑试炼 · 六碑',
-    recommendedFloor: 3800,
+    recommendedFloor: 5400,
     realmIndex: 19,
     timeLimitSec: 20,
     unlockSkillId: 'primordial_slash',
     unlockRewardText: '至尊神通：鸿蒙开天一剑',
-    powerScaleFloor: 3800,
+    powerScaleFloor: 5400,
     spriteId: 'monster_sword_lord',
     color: '#94fff6',
     hue: -110,
@@ -2895,7 +2943,7 @@ export function getSwordTrialConfig(stage: number): SwordTrialConfig {
   }
   const base = SWORD_TRIALS[(s - 1) % SWORD_TRIALS.length];
   const extra = s - SWORD_TRIALS.length;
-  const recFloor = 3800 + extra * 1000;
+  const recFloor = 5400 + extra * 2400 + extra * (extra - 1) * 300;
   return {
     ...base,
     stage: s,
@@ -2928,12 +2976,12 @@ export const HUNT_TRIALS: HuntTrialConfig[] = [
     stage: 1,
     name: '冰火双煞围猎',
     title: '洪荒猎场 · 一阶',
-    recommendedFloor: 200,
+    recommendedFloor: 240,
     realmIndex: 2,
     minDropRarity: 4,
     unlockPassiveId: 'hunt_pass_slayer',
     unlockRewardText: '被动：猎妖战意诀',
-    powerScaleFloor: 200,
+    powerScaleFloor: 240,
     bossA: { name: '赤焰天狐王', spriteId: 'monster_fire_fox', shape: 'fox', color: '#ff7b52' },
     bossB: { name: '极冰玄蛟王', spriteId: 'monster_ice_serpent', shape: 'serpent', color: '#69d2ff' },
   },
@@ -2941,12 +2989,12 @@ export const HUNT_TRIALS: HuntTrialConfig[] = [
     stage: 2,
     name: '雪岭双凤争鸣',
     title: '洪荒猎场 · 二阶',
-    recommendedFloor: 550,
+    recommendedFloor: 680,
     realmIndex: 5,
     minDropRarity: 5,
     unlockPetId: 'ice_phoenix',
     unlockRewardText: '灵兽：玄冥冰凤',
-    powerScaleFloor: 550,
+    powerScaleFloor: 680,
     bossA: { name: '玄冥冰凤尊', spriteId: 'monster_ice_phoenix', shape: 'bird', color: '#8ae8ff' },
     bossB: { name: '焚天赤凰尊', spriteId: 'monster_phoenix', shape: 'bird', color: '#ff8a5c' },
   },
@@ -2954,11 +3002,11 @@ export const HUNT_TRIALS: HuntTrialConfig[] = [
     stage: 3,
     name: '归墟龙鹏双霸',
     title: '洪荒猎场 · 三阶',
-    recommendedFloor: 1100,
+    recommendedFloor: 1400,
     realmIndex: 21,
     minDropRarity: 6,
     unlockRewardText: '保底圣品法宝 · 洪荒威名',
-    powerScaleFloor: 1100,
+    powerScaleFloor: 1400,
     bossA: { name: '归墟沧渊龙', spriteId: 'monster_dragon', shape: 'dragon', color: '#68b2ff', hue: -68, sat: 1.3 },
     bossB: { name: '扶摇金翅鹏', spriteId: 'monster_golden_roc', shape: 'bird', color: '#ffd266' },
   },
@@ -2966,12 +3014,12 @@ export const HUNT_TRIALS: HuntTrialConfig[] = [
     stage: 4,
     name: '不周虎猿合击',
     title: '洪荒猎场 · 四阶',
-    recommendedFloor: 2000,
+    recommendedFloor: 2600,
     realmIndex: 22,
     minDropRarity: 7,
     unlockPassiveId: 'hunt_pass_devour',
     unlockRewardText: '被动：洪荒吞天功',
-    powerScaleFloor: 2000,
+    powerScaleFloor: 2600,
     bossA: { name: '监兵白虎尊', spriteId: 'monster_white_tiger', shape: 'fox', color: '#ffad72', hue: 168, sat: 1.2 },
     bossB: { name: '不周通天猿', spriteId: 'monster_ape_king', shape: 'ape', color: '#ffb468', hue: -65, sat: 1.3 },
   },
@@ -2979,12 +3027,12 @@ export const HUNT_TRIALS: HuntTrialConfig[] = [
     stage: 5,
     name: '混沌雷煞双魔',
     title: '洪荒猎场 · 五阶',
-    recommendedFloor: 3300,
+    recommendedFloor: 4400,
     realmIndex: 18,
     minDropRarity: 9,
     unlockPetId: 'chaos_beast',
     unlockRewardText: '灵兽：混沌饕餮',
-    powerScaleFloor: 3300,
+    powerScaleFloor: 4400,
     bossA: { name: '混沌饕餮祖', spriteId: 'monster_chaos_beast', shape: 'ape', color: '#ff9668' },
     bossB: { name: '紫霄雷帝尊', spriteId: 'monster_thunder_lord', shape: 'demon', color: '#c49eff', hue: 42, sat: 1.3 },
   },
@@ -2992,11 +3040,11 @@ export const HUNT_TRIALS: HuntTrialConfig[] = [
     stage: 6,
     name: '太初双帝终猎',
     title: '洪荒猎场 · 六阶',
-    recommendedFloor: 5000,
+    recommendedFloor: 7200,
     realmIndex: 23,
     minDropRarity: 11,
     unlockRewardText: '永久特权：全攻血独立 +15%',
-    powerScaleFloor: 5000,
+    powerScaleFloor: 7200,
     bossA: { name: '太初大道尊', spriteId: 'monster_primordial_god', shape: 'demon', color: '#94fff6', hue: 135, sat: 1.25 },
     bossB: { name: '混沌无相祖', spriteId: 'monster_chaos_lord', shape: 'demon', color: '#ff7098', hue: -35, sat: 1.35 },
   },
@@ -3010,7 +3058,7 @@ export function getHuntTrialConfig(stage: number): HuntTrialConfig {
   }
   const base = HUNT_TRIALS[(s - 1) % HUNT_TRIALS.length];
   const extra = s - HUNT_TRIALS.length;
-  const recFloor = 5000 + extra * 1000;
+  const recFloor = 7200 + extra * 3000 + extra * (extra - 1) * 350;
   return {
     ...base,
     stage: s,
@@ -3048,7 +3096,7 @@ export const TOWER_STAGES: TowerStageConfig[] = [
     id: 'tower_1',
     name: '青丘天狐圣祖',
     title: '镇妖塔 · 第一重',
-    recommendedFloor: 50,
+    recommendedFloor: 60,
     realmIndex: 0,
     minDropRarity: 3,
     shape: 'fox',
@@ -3056,7 +3104,7 @@ export const TOWER_STAGES: TowerStageConfig[] = [
     color: '#6effd8',
     hue: 24,
     sat: 1.25,
-    powerScaleFloor: 50,
+    powerScaleFloor: 60,
     unlockRewardText: '被动：青丘幻影诀',
   },
   {
@@ -3064,7 +3112,7 @@ export const TOWER_STAGES: TowerStageConfig[] = [
     id: 'tower_2',
     name: '玄冥覆海蛟皇',
     title: '镇妖塔 · 第二重',
-    recommendedFloor: 150,
+    recommendedFloor: 180,
     realmIndex: 1,
     minDropRarity: 4,
     shape: 'serpent',
@@ -3072,7 +3120,7 @@ export const TOWER_STAGES: TowerStageConfig[] = [
     color: '#6ec8ff',
     hue: 22,
     sat: 1.3,
-    powerScaleFloor: 150,
+    powerScaleFloor: 180,
     unlockRewardText: '灵兽：太虚应龙',
   },
   {
@@ -3080,7 +3128,7 @@ export const TOWER_STAGES: TowerStageConfig[] = [
     id: 'tower_3',
     name: '九阳焚天凤祖',
     title: '镇妖塔 · 第三重',
-    recommendedFloor: 300,
+    recommendedFloor: 380,
     realmIndex: 2,
     minDropRarity: 4,
     shape: 'bird',
@@ -3088,7 +3136,7 @@ export const TOWER_STAGES: TowerStageConfig[] = [
     color: '#ff9652',
     hue: 16,
     sat: 1.3,
-    powerScaleFloor: 300,
+    powerScaleFloor: 380,
     unlockRewardText: '被动：焚天烈阳功',
   },
   {
@@ -3096,7 +3144,7 @@ export const TOWER_STAGES: TowerStageConfig[] = [
     id: 'tower_4',
     name: '太阿诛仙剑尊',
     title: '镇妖塔 · 第四重',
-    recommendedFloor: 500,
+    recommendedFloor: 700,
     realmIndex: 3,
     minDropRarity: 5,
     shape: 'swordspirit',
@@ -3104,7 +3152,7 @@ export const TOWER_STAGES: TowerStageConfig[] = [
     color: '#e08cff',
     hue: 28,
     sat: 1.3,
-    powerScaleFloor: 500,
+    powerScaleFloor: 700,
     unlockRewardText: '被动：诛仙剑心经',
   },
   {
@@ -3112,7 +3160,7 @@ export const TOWER_STAGES: TowerStageConfig[] = [
     id: 'tower_5',
     name: '庚金白虎圣祖',
     title: '镇妖塔 · 第五重',
-    recommendedFloor: 800,
+    recommendedFloor: 1200,
     realmIndex: 5,
     minDropRarity: 5,
     shape: 'fox',
@@ -3120,7 +3168,7 @@ export const TOWER_STAGES: TowerStageConfig[] = [
     color: '#9cf4ff',
     hue: -18,
     sat: 1.25,
-    powerScaleFloor: 800,
+    powerScaleFloor: 1200,
     unlockRewardText: '灵兽：庚金白虎',
   },
   {
@@ -3128,7 +3176,7 @@ export const TOWER_STAGES: TowerStageConfig[] = [
     id: 'tower_6',
     name: '幽冥轮回鬼帝',
     title: '镇妖塔 · 第六重',
-    recommendedFloor: 1200,
+    recommendedFloor: 1900,
     realmIndex: 6,
     minDropRarity: 6,
     shape: 'demon',
@@ -3136,7 +3184,7 @@ export const TOWER_STAGES: TowerStageConfig[] = [
     color: '#ff668e',
     hue: -26,
     sat: 1.35,
-    powerScaleFloor: 1200,
+    powerScaleFloor: 1900,
     unlockRewardText: '被动：九幽噬魂诀',
   },
   {
@@ -3144,7 +3192,7 @@ export const TOWER_STAGES: TowerStageConfig[] = [
     id: 'tower_7',
     name: '太初墨玉麒麟',
     title: '镇妖塔 · 第七重',
-    recommendedFloor: 1800,
+    recommendedFloor: 2900,
     realmIndex: 9,
     minDropRarity: 7,
     shape: 'dragon',
@@ -3152,7 +3200,7 @@ export const TOWER_STAGES: TowerStageConfig[] = [
     color: '#6effdc',
     hue: 42,
     sat: 1.25,
-    powerScaleFloor: 1800,
+    powerScaleFloor: 2900,
     unlockRewardText: '灵兽：碧玉麒麟',
   },
   {
@@ -3160,7 +3208,7 @@ export const TOWER_STAGES: TowerStageConfig[] = [
     id: 'tower_8',
     name: '九霄紫电雷帝',
     title: '镇妖塔 · 第八重',
-    recommendedFloor: 2500,
+    recommendedFloor: 4200,
     realmIndex: 7,
     minDropRarity: 7,
     shape: 'demon',
@@ -3168,7 +3216,7 @@ export const TOWER_STAGES: TowerStageConfig[] = [
     color: '#9ec2ff',
     hue: 38,
     sat: 1.35,
-    powerScaleFloor: 2500,
+    powerScaleFloor: 4200,
     unlockRewardText: '被动：九霄御雷法',
   },
   {
@@ -3176,7 +3224,7 @@ export const TOWER_STAGES: TowerStageConfig[] = [
     id: 'tower_9',
     name: '阿修罗血海魔皇',
     title: '镇妖塔 · 第九重',
-    recommendedFloor: 3500,
+    recommendedFloor: 6000,
     realmIndex: 10,
     minDropRarity: 8,
     shape: 'bat',
@@ -3184,7 +3232,7 @@ export const TOWER_STAGES: TowerStageConfig[] = [
     color: '#ff4874',
     hue: 145,
     sat: 1.4,
-    powerScaleFloor: 3500,
+    powerScaleFloor: 6000,
     unlockRewardText: '灵兽：九阳赤凰',
   },
   {
@@ -3192,7 +3240,7 @@ export const TOWER_STAGES: TowerStageConfig[] = [
     id: 'tower_10',
     name: '太虚星穹祖龙',
     title: '镇妖塔 · 第十重',
-    recommendedFloor: 5000,
+    recommendedFloor: 8400,
     realmIndex: 4,
     minDropRarity: 9,
     shape: 'dragon',
@@ -3200,7 +3248,7 @@ export const TOWER_STAGES: TowerStageConfig[] = [
     color: '#ffd86e',
     hue: -28,
     sat: 1.3,
-    powerScaleFloor: 5000,
+    powerScaleFloor: 8400,
     unlockRewardText: '被动：太虚星河录',
   },
   {
@@ -3208,7 +3256,7 @@ export const TOWER_STAGES: TowerStageConfig[] = [
     id: 'tower_11',
     name: '混元无极魔祖',
     title: '镇妖塔 · 第十一重',
-    recommendedFloor: 7000,
+    recommendedFloor: 11500,
     realmIndex: 8,
     minDropRarity: 10,
     shape: 'demon',
@@ -3216,7 +3264,7 @@ export const TOWER_STAGES: TowerStageConfig[] = [
     color: '#ff7098',
     hue: -35,
     sat: 1.35,
-    powerScaleFloor: 7000,
+    powerScaleFloor: 11500,
     unlockRewardText: '灵兽：扶摇金鹏',
   },
   {
@@ -3224,7 +3272,7 @@ export const TOWER_STAGES: TowerStageConfig[] = [
     id: 'tower_12',
     name: '大道鸿蒙天尊',
     title: '镇妖塔 · 第十二重',
-    recommendedFloor: 9500,
+    recommendedFloor: 15500,
     realmIndex: 19,
     minDropRarity: 11,
     shape: 'demon',
@@ -3232,7 +3280,7 @@ export const TOWER_STAGES: TowerStageConfig[] = [
     color: '#a8fff6',
     hue: 162,
     sat: 1.3,
-    powerScaleFloor: 9500,
+    powerScaleFloor: 15500,
     unlockRewardText: '至尊被动：鸿蒙大道诀',
   },
 ];
@@ -3245,7 +3293,7 @@ export function getTowerStageConfig(stage: number): TowerStageConfig {
   }
   const base = TOWER_STAGES[(s - 1) % TOWER_STAGES.length];
   const extra = s - TOWER_STAGES.length;
-  const recFloor = 9500 + extra * 1000;
+  const recFloor = 15500 + extra * 4000 + extra * (extra - 1) * 400;
   return {
     ...base,
     stage: s,
@@ -3257,25 +3305,26 @@ export function getTowerStageConfig(stage: number): TowerStageConfig {
   };
 }
 
-/** 计算四大历练各阶推荐战力基准（与玩家紧凑对数幂律战力评分同源同标尺，古剑 20s 限时按爆发需求对齐） */
+function getTrialPowerScaleFloor(mode: ChallengeMode, stage: number): number {
+  if (mode === 'tower') return getTowerStageConfig(stage).powerScaleFloor;
+  if (mode === 'herb') return getHerbTrialConfig(stage).powerScaleFloor;
+  if (mode === 'sword') return getSwordTrialConfig(stage).powerScaleFloor;
+  return getHuntTrialConfig(stage).powerScaleFloor;
+}
+
+/** 计算四大历练各阶推荐战力基准（与玩家分数幂律战力评分及战力锚点 100% 同源同标尺） */
 export function getTrialRecommendedPower(mode: ChallengeMode, stage: number): number {
-  const recFloor =
-    mode === 'tower'
-      ? getTowerStageConfig(stage).powerScaleFloor
-      : mode === 'herb'
-        ? getHerbTrialConfig(stage).powerScaleFloor
-        : mode === 'sword'
-          ? getSwordTrialConfig(stage).powerScaleFloor
-          : getHuntTrialConfig(stage).powerScaleFloor;
-  const f = Math.max(1, recFloor);
-  const modeFactor = mode === 'sword' ? 1.85 : mode === 'hunt' ? 1.38 : mode === 'herb' ? 1.12 : 1.05;
-  const hpRamp = getEarlyHpRamp(f);
-  const hpGapRoot = Math.sqrt(getEnemyHpGapMult(f));
-  const logBase =
-    Math.log10(2600 * hpRamp * hpGapRoot * modeFactor) +
-    Math.log10(Math.max(1, levelScale(f))) +
-    Math.log10(Math.max(1, enemyPowerMult(f)));
-  return calcCombatPowerFromLogStrength(logBase);
+  return getFloorPowerAnchor(getTrialPowerScaleFloor(mode, stage), getTrialModePowerFactor(mode));
+}
+
+/** 获取四大历练各阶战力锚定的灵石奖励基准 */
+export function getTrialStoneReward(mode: ChallengeMode, stage: number): number {
+  return getFloorTrialStoneReward(getTrialPowerScaleFloor(mode, stage), mode);
+}
+
+/** 获取四大历练各阶战力锚定的修为奖励基准 */
+export function getTrialQiReward(mode: ChallengeMode, stage: number): number {
+  return getFloorTrialQiReward(getTrialPowerScaleFloor(mode, stage), mode);
 }
 
 export function getSecretRealmTheme(floor: number): SecretRealmTheme {

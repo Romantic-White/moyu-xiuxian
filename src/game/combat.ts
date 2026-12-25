@@ -16,6 +16,8 @@ import {
   getSecretRealmTheme,
   getSwordTrialConfig,
   getTowerStageConfig,
+  getTrialQiReward,
+  getTrialStoneReward,
   HUNT_TRIALS,
   isAtTribulationCap,
   levelScale,
@@ -200,9 +202,9 @@ export function spawnTowerWave(stage: number): EnemyState[] {
   const hpGap = getEnemyHpGapMult(floor);
   const scale = levelScale(floor);
   const powerMult = enemyPowerMult(floor);
-  const econScale = floorEconScale(cfg.recommendedFloor);
   const theme = getSecretRealmByIndex(cfg.realmIndex);
-  const maxHp = Math.min(SAFE_STAT_CAP, Math.round(safeMul(21000 * hpRamp * hpGap, safeMul(scale, powerMult, SAFE_STAT_CAP), SAFE_STAT_CAP)));
+  const statBase = safeMul(scale, powerMult, SAFE_STAT_CAP);
+  const maxHp = Math.min(SAFE_STAT_CAP, Math.round(safeMul(21000 * hpRamp * hpGap, statBase, SAFE_STAT_CAP)));
 
   const boss: EnemyState = {
     id: enemyUid++,
@@ -216,13 +218,13 @@ export function spawnTowerWave(stage: number): EnemyState[] {
     level: cfg.recommendedFloor + 5,
     maxHp,
     hp: maxHp,
-    atk: Math.min(1e300, Math.round(390 * hpRamp * scale * powerMult)),
-    def: Math.min(1e300, Math.round(115 * scale * powerMult)),
+    atk: Math.min(SAFE_STAT_CAP, Math.round(safeMul(390 * hpRamp, statBase, SAFE_STAT_CAP))),
+    def: Math.min(SAFE_STAT_CAP, Math.round(safeMul(115, statBase, SAFE_STAT_CAP))),
     atkInterval: 1.6,
     atkTimer: 1.05,
-    qiReward: Math.min(1e280, Math.round(65 * econScale)),
-    stoneReward: Math.min(1e280, Math.round(55 * econScale)),
-    herbReward: Math.min(1e260, Math.max(6, Math.round(getFieldMobHerb(floor) * 10))),
+    qiReward: getTrialQiReward('tower', cfg.stage),
+    stoneReward: getTrialStoneReward('tower', cfg.stage),
+    herbReward: Math.min(SAFE_RESOURCE_CAP, Math.max(6, Math.round(safeMul(getFieldMobHerb(floor), 10, SAFE_RESOURCE_CAP)))),
     color: cfg.color,
     shape: cfg.shape,
     spriteId: cfg.spriteId,
@@ -234,8 +236,8 @@ export function spawnTowerWave(stage: number): EnemyState[] {
 
   return [
     boss,
-    createSingleEnemy(Math.max(1, Math.round(floor * 0.85)), false, 1, true, theme),
-    createSingleEnemy(Math.max(1, Math.round(floor * 0.85)), false, 2, true, theme),
+    createSingleEnemy(floor, false, 1, true, theme),
+    createSingleEnemy(floor, false, 2, true, theme),
   ];
 }
 
@@ -249,7 +251,7 @@ export function spawnHerbTrialWave(stage: number, wave: number): EnemyState[] {
     const boss = createSingleEnemy(floor, true, 0, false, theme);
     boss.challengeMode = 'herb';
     boss.challengeStage = cfg.stage;
-    boss.maxHp = Math.min(1e300, Math.round(boss.maxHp * 0.78));
+    boss.maxHp = Math.min(SAFE_STAT_CAP, Math.round(safeMul(boss.maxHp, 0.78, SAFE_STAT_CAP)));
     boss.hp = boss.maxHp;
     pack.push(boss);
     for (let i = 1; i <= 3; i += 1) {
@@ -277,8 +279,8 @@ export function spawnSwordTrialWave(stage: number): EnemyState[] {
   const hpGap = getEnemyHpGapMult(floor);
   const scale = levelScale(floor);
   const powerMult = enemyPowerMult(floor);
-  const econScale = floorEconScale(cfg.recommendedFloor);
-  const maxHp = Math.min(SAFE_STAT_CAP, Math.round(safeMul(21000 * hpRamp * hpGap, safeMul(scale, powerMult, SAFE_STAT_CAP), SAFE_STAT_CAP)));
+  const statBase = safeMul(scale, powerMult, SAFE_STAT_CAP);
+  const maxHp = Math.min(SAFE_STAT_CAP, Math.round(safeMul(21000 * hpRamp * hpGap, statBase, SAFE_STAT_CAP)));
   return [
     {
       id: enemyUid++,
@@ -293,13 +295,13 @@ export function spawnSwordTrialWave(stage: number): EnemyState[] {
       level: floor + 3,
       maxHp,
       hp: maxHp,
-      atk: Math.min(1e300, Math.max(2, Math.round(28 * hpRamp * scale * powerMult))),
-      def: Math.min(1e300, Math.round(130 * scale * powerMult)),
+      atk: Math.min(SAFE_STAT_CAP, Math.max(2, Math.round(safeMul(28 * hpRamp, statBase, SAFE_STAT_CAP)))),
+      def: Math.min(SAFE_STAT_CAP, Math.round(safeMul(130, statBase, SAFE_STAT_CAP))),
       atkInterval: 2.6,
       atkTimer: 2.0,
-      qiReward: Math.min(1e280, Math.round(55 * econScale)),
-      stoneReward: Math.min(1e280, Math.round(60 * econScale)),
-      herbReward: Math.min(1e260, Math.max(4, Math.round(getFieldMobHerb(floor) * 5))),
+      qiReward: getTrialQiReward('sword', cfg.stage),
+      stoneReward: getTrialStoneReward('sword', cfg.stage),
+      herbReward: Math.min(SAFE_RESOURCE_CAP, Math.max(4, Math.round(safeMul(getFieldMobHerb(floor), 5, SAFE_RESOURCE_CAP)))),
       color: cfg.color,
       shape: 'swordspirit',
       spriteId: cfg.spriteId,
@@ -319,13 +321,16 @@ export function spawnHuntTrialWave(stage: number): EnemyState[] {
   const hpGap = getEnemyHpGapMult(floor);
   const scale = levelScale(floor);
   const powerMult = enemyPowerMult(floor);
-  const econScale = floorEconScale(cfg.recommendedFloor);
+  const statBase = safeMul(scale, powerMult, SAFE_STAT_CAP);
+  const twinQi = Math.max(1, Math.round(safeMul(getTrialQiReward('hunt', cfg.stage), 0.5, SAFE_RESOURCE_CAP)));
+  const twinStones = Math.max(1, Math.round(safeMul(getTrialStoneReward('hunt', cfg.stage), 0.5, SAFE_RESOURCE_CAP)));
+  const twinHerbs = Math.min(SAFE_RESOURCE_CAP, Math.max(4, Math.round(safeMul(getFieldMobHerb(floor), 6, SAFE_RESOURCE_CAP))));
   const makeTwin = (
     tpl: HuntTrialTwin,
     slotIndex: number,
     suffix: string
   ): EnemyState => {
-    const maxHp = Math.min(SAFE_STAT_CAP, Math.round(safeMul(11500 * hpRamp * hpGap, safeMul(scale, powerMult, SAFE_STAT_CAP), SAFE_STAT_CAP)));
+    const maxHp = Math.min(SAFE_STAT_CAP, Math.round(safeMul(11500 * hpRamp * hpGap, statBase, SAFE_STAT_CAP)));
     return {
       id: enemyUid++,
       slotIndex,
@@ -339,13 +344,13 @@ export function spawnHuntTrialWave(stage: number): EnemyState[] {
       level: floor + 4,
       maxHp,
       hp: maxHp,
-      atk: Math.min(1e300, Math.round(300 * hpRamp * scale * powerMult)),
-      def: Math.min(1e300, Math.round(100 * scale * powerMult)),
+      atk: Math.min(SAFE_STAT_CAP, Math.round(safeMul(300 * hpRamp, statBase, SAFE_STAT_CAP))),
+      def: Math.min(SAFE_STAT_CAP, Math.round(safeMul(100, statBase, SAFE_STAT_CAP))),
       atkInterval: 1.8 + slotIndex * 0.12,
       atkTimer: 1.0 + slotIndex * 0.45,
-      qiReward: Math.min(1e280, Math.round(45 * econScale)),
-      stoneReward: Math.min(1e280, Math.round(42 * econScale)),
-      herbReward: Math.min(1e260, Math.max(4, Math.round(getFieldMobHerb(floor) * 6))),
+      qiReward: twinQi,
+      stoneReward: twinStones,
+      herbReward: twinHerbs,
       color: tpl.color,
       shape: tpl.shape,
       spriteId: tpl.spriteId,
@@ -691,7 +696,10 @@ function handleWaveCleared(
           isBossOrForge: true,
         });
         const extraRes = addItemToBagOrSalvage(save, extraItem);
-        const bonusHerbs = Math.max(6, Math.round(getFieldMobHerb(cfg.powerScaleFloor) * 8));
+        const bonusHerbs = Math.min(
+          SAFE_RESOURCE_CAP,
+          Math.max(6, Math.round(safeMul(getFieldMobHerb(cfg.powerScaleFloor), 8, SAFE_RESOURCE_CAP)))
+        );
         save.herbs = safeAdd(save.herbs, bonusHerbs, SAFE_RESOURCE_CAP);
         cb.onVisual({
           type: 'loot_drop',
@@ -829,9 +837,30 @@ function handleWaveCleared(
       const cfg = getSwordTrialConfig(ch.stage);
       const isFirst = ch.stage > (save.swordCleared ?? 0);
       const isEndless = ch.stage > SWORD_TRIALS.length;
-      const endlessBase = isEndless ? floorEconScale(cfg.recommendedFloor) * 90 : 0;
-      const bonusStones = isEndless ? Math.min(1e280, Math.round(endlessBase * stats.stoneGainMult)) : 0;
-      const bonusQi = isEndless ? Math.min(1e280, Math.round(endlessBase * stats.qiGainMult)) : 0;
+      const bonusStones = isEndless
+        ? Math.min(
+            SAFE_RESOURCE_CAP,
+            Math.round(
+              safeMul(
+                safeMul(getTrialStoneReward('sword', ch.stage), 1.5, SAFE_RESOURCE_CAP),
+                stats.stoneGainMult,
+                SAFE_RESOURCE_CAP
+              )
+            )
+          )
+        : 0;
+      const bonusQi = isEndless
+        ? Math.min(
+            SAFE_RESOURCE_CAP,
+            Math.round(
+              safeMul(
+                safeMul(getTrialQiReward('sword', ch.stage), 1.5, SAFE_RESOURCE_CAP),
+                stats.qiGainMult,
+                SAFE_RESOURCE_CAP
+              )
+            )
+          )
+        : 0;
       if (isEndless) {
         save.stones = safeAdd(save.stones, bonusStones, SAFE_RESOURCE_CAP);
         save.qi = safeAdd(save.qi, bonusQi, SAFE_RESOURCE_CAP);
@@ -909,12 +938,30 @@ function handleWaveCleared(
 
       const isEndless = ch.stage > HUNT_TRIALS.length;
       const bonusStones = isEndless
-        ? Math.min(1e280, Math.round(floorEconScale(cfg.recommendedFloor) * 75 * stats.stoneGainMult))
+        ? Math.min(
+            SAFE_RESOURCE_CAP,
+            Math.round(
+              safeMul(
+                safeMul(getTrialStoneReward('hunt', ch.stage), 1.4, SAFE_RESOURCE_CAP),
+                stats.stoneGainMult,
+                SAFE_RESOURCE_CAP
+              )
+            )
+          )
         : 0;
       const bonusHerbs = isEndless
         ? Math.min(
-            1e260,
-            Math.max(8, Math.round(getFieldMobHerb(cfg.recommendedFloor) * 18 * (1 + stats.dropLuck * 0.12)))
+            SAFE_RESOURCE_CAP,
+            Math.max(
+              8,
+              Math.round(
+                safeMul(
+                  safeMul(getFieldMobHerb(cfg.powerScaleFloor), 18, SAFE_RESOURCE_CAP),
+                  1 + stats.dropLuck * 0.12,
+                  SAFE_RESOURCE_CAP
+                )
+              )
+            )
           )
         : 0;
       if (isEndless) {
