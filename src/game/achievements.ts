@@ -2,11 +2,40 @@ import { computeBestiarySummary } from './bestiary';
 import { getAllocatedNodeCount } from './talents';
 import type { PlayerSkinId, SaveData } from './types';
 
+export type SkinBackFormation =
+  | 'sword_fan'
+  | 'orbit_halo'
+  | 'crossed_guard'
+  | 'crystal_ring'
+  | 'war_arsenal'
+  | 'bell_chime'
+  | 'constellation_orbit'
+  | 'scythe_orbit'
+  | 'taiji_wheel';
+
+export type SkinAttackStyle =
+  | 'sword_qi'
+  | 'jindan_seal'
+  | 'demon_cleave'
+  | 'ice_volley'
+  | 'flame_halberd'
+  | 'jade_claw'
+  | 'astral_spear'
+  | 'blood_scythe'
+  | 'taiji_ring';
+
 export interface PlayerSkinDef {
   id: PlayerSkinId;
   name: string;
   title: string;
   spriteKey: string;
+  weaponKey: `weapon_${PlayerSkinId}`;
+  weaponName: string;
+  attackLabel: string;
+  backFormation: SkinBackFormation;
+  attackStyle: SkinAttackStyle;
+  /** 武器原图朝向修正：'diag45' 为右上 45° 斜置武器，'round' 为圆形旋转法宝，'upright' 为竖直悬垂法器 */
+  weaponOrientation: 'diag45' | 'round' | 'upright';
   swordColor: string;
   swordGlow: string;
   unlockDesc: string;
@@ -31,6 +60,12 @@ export const PLAYER_SKINS: Record<PlayerSkinId, PlayerSkinDef> = {
     name: '青衫剑修',
     title: '初入仙途',
     spriteKey: 'player',
+    weaponKey: 'weapon_default',
+    weaponName: '青莲飞剑',
+    attackLabel: '青莲剑气',
+    backFormation: 'sword_fan',
+    attackStyle: 'sword_qi',
+    weaponOrientation: 'diag45',
     swordColor: '#68f0cf',
     swordGlow: '#4eb89d',
     unlockDesc: '初始法相',
@@ -40,6 +75,12 @@ export const PLAYER_SKINS: Record<PlayerSkinId, PlayerSkinDef> = {
     name: '金丹道尊',
     title: '凝丹证道',
     spriteKey: 'player_jindan_dao',
+    weaponKey: 'weapon_jindan_dao',
+    weaponName: '金丹八卦印',
+    attackLabel: '金丹符印',
+    backFormation: 'orbit_halo',
+    attackStyle: 'jindan_seal',
+    weaponOrientation: 'round',
     swordColor: '#ffe078',
     swordGlow: '#e5ae4d',
     unlockDesc: '达成成就「道行二百」',
@@ -50,6 +91,12 @@ export const PLAYER_SKINS: Record<PlayerSkinId, PlayerSkinDef> = {
     name: '镇魔剑仙',
     title: '镇妖伏魔',
     spriteKey: 'player_tower_slayer',
+    weaponKey: 'weapon_tower_slayer',
+    weaponName: '镇魔重刃',
+    attackLabel: '镇魔重劈',
+    backFormation: 'crossed_guard',
+    attackStyle: 'demon_cleave',
+    weaponOrientation: 'diag45',
     swordColor: '#ff7b9c',
     swordGlow: '#e84870',
     unlockDesc: '达成成就「镇妖六重」',
@@ -60,6 +107,12 @@ export const PLAYER_SKINS: Record<PlayerSkinId, PlayerSkinDef> = {
     name: '太虚剑祖',
     title: '万剑归心',
     spriteKey: 'player_sword_ancestor',
+    weaponKey: 'weapon_sword_ancestor',
+    weaponName: '太虚冰晶剑',
+    attackLabel: '冰晶剑阵',
+    backFormation: 'crystal_ring',
+    attackStyle: 'ice_volley',
+    weaponOrientation: 'diag45',
     swordColor: '#74e4ff',
     swordGlow: '#3fa9f5',
     unlockDesc: '达成成就「四碑留名」',
@@ -70,6 +123,12 @@ export const PLAYER_SKINS: Record<PlayerSkinId, PlayerSkinDef> = {
     name: '洪荒战尊',
     title: '焚天猎神',
     spriteKey: 'player_hunt_warlord',
+    weaponKey: 'weapon_hunt_warlord',
+    weaponName: '焚天龙戟',
+    attackLabel: '焚天戟芒',
+    backFormation: 'war_arsenal',
+    attackStyle: 'flame_halberd',
+    weaponOrientation: 'diag45',
     swordColor: '#ff9852',
     swordGlow: '#e85d2a',
     unlockDesc: '达成成就「洪荒三阶」',
@@ -80,6 +139,12 @@ export const PLAYER_SKINS: Record<PlayerSkinId, PlayerSkinDef> = {
     name: '万妖共主',
     title: '百兽俯首',
     spriteKey: 'player_beast_sovereign',
+    weaponKey: 'weapon_beast_sovereign',
+    weaponName: '青灵御兽铃',
+    attackLabel: '万妖灵爪',
+    backFormation: 'bell_chime',
+    attackStyle: 'jade_claw',
+    weaponOrientation: 'upright',
     swordColor: '#7ef5a8',
     swordGlow: '#3bc974',
     unlockDesc: '达成成就「百妖图录」',
@@ -90,6 +155,12 @@ export const PLAYER_SKINS: Record<PlayerSkinId, PlayerSkinDef> = {
     name: '周天星君',
     title: '星海执掌',
     spriteKey: 'player_astral_monarch',
+    weaponKey: 'weapon_astral_monarch',
+    weaponName: '紫微星矛',
+    attackLabel: '星矛贯虹',
+    backFormation: 'constellation_orbit',
+    attackStyle: 'astral_spear',
+    weaponOrientation: 'diag45',
     swordColor: '#cca0ff',
     swordGlow: '#9564e8',
     unlockDesc: '达成成就「星海百宿」',
@@ -100,6 +171,12 @@ export const PLAYER_SKINS: Record<PlayerSkinId, PlayerSkinDef> = {
     name: '血海修罗',
     title: '万煞剑魔',
     spriteKey: 'player_asura_blood',
+    weaponKey: 'weapon_asura_blood',
+    weaponName: '修罗血镰',
+    attackLabel: '血镰双斩',
+    backFormation: 'scythe_orbit',
+    attackStyle: 'blood_scythe',
+    weaponOrientation: 'diag45',
     swordColor: '#ff5266',
     swordGlow: '#c92238',
     unlockDesc: '达成成就「妖界公敌」',
@@ -110,6 +187,12 @@ export const PLAYER_SKINS: Record<PlayerSkinId, PlayerSkinDef> = {
     name: '鸿蒙道主',
     title: '太初无极',
     spriteKey: 'player_primordial_lord',
+    weaponKey: 'weapon_primordial_lord',
+    weaponName: '鸿蒙太极轮',
+    attackLabel: '太极道轮',
+    backFormation: 'taiji_wheel',
+    attackStyle: 'taiji_ring',
+    weaponOrientation: 'round',
     swordColor: '#a8fff8',
     swordGlow: '#5ce6d8',
     unlockDesc: '达成成就「梅开三度」',

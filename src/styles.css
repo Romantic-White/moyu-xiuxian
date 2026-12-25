@@ -4364,6 +4364,31 @@ button:disabled {
   gap: 5px;
   font-size: 11.5px;
   color: var(--ink-secondary);
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.skin-weapon-mini {
+  width: 18px;
+  height: 18px;
+  flex: 0 0 18px;
+  image-rendering: pixelated;
+  object-fit: contain;
+  filter: drop-shadow(0 0 3px color-mix(in srgb, var(--skin-glow, #4eb89d) 65%, transparent));
+}
+
+.skin-card.locked .skin-weapon-mini {
+  filter: brightness(0.25) saturate(0.2);
+}
+
+.skin-weapon-text {
+  font-weight: 600;
+}
+
+.skin-weapon-sep {
+  opacity: 0.55;
 }
 
 .skin-sword-dot {

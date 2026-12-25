@@ -9,6 +9,11 @@ export function getArtPixelSize(stageScale: number): number {
   return Math.max(1, Math.round(1.38 * stageScale));
 }
 
+/** 对齐 160px 高精皮肤贴图与 64px 专属灵器贴图的细腻像素单位（避免普攻与符纹显粗） */
+export function getFineArtPixelSize(stageScale: number): number {
+  return Math.max(1, Math.round(0.95 * stageScale));
+}
+
 export function snapU(v: number, u: number): number {
   return Math.round(v / u) * u;
 }
@@ -507,4 +512,203 @@ export function drawPixelLotus(
     const hy = cy - (18 + progress * 44 + i * 7) * st;
     drawPixelSparkU(ctx, hx, hy, 2, u, '#6de0a8', '#e6fff5');
   }
+}
+
+/** 金丹道尊普攻：八角金丹八卦符印展开 + 丹火十字星芒 */
+export function drawPixelOctagonSeal(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  radius: number,
+  rot: number,
+  u: number,
+  mainColor: string,
+  glowColor: string
+): void {
+  const verts: Array<{ x: number; y: number }> = [];
+  for (let i = 0; i < 8; i += 1) {
+    const a = rot + (i * Math.PI) / 4;
+    verts.push({ x: cx + Math.cos(a) * radius, y: cy + Math.sin(a) * radius });
+  }
+  for (let i = 0; i < 8; i += 1) {
+    const a = verts[i];
+    const b = verts[(i + 1) % 8];
+    drawPixelLineU(ctx, a.x, a.y, b.x, b.y, u, 2, glowColor);
+    drawPixelLineU(ctx, a.x, a.y, b.x, b.y, u, 1, mainColor);
+  }
+  drawPixelCircleU(ctx, cx, cy, radius * 0.52, u, mainColor, true);
+  drawPixelSparkU(ctx, cx, cy, Math.max(3, Math.round(radius / (u * 3.4))), u, mainColor, '#fffbe6');
+}
+
+/** 镇魔剑仙普攻：重刃纵劈裂地斩波 */
+export function drawHeavyCleaveSlash(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  size: number,
+  u: number,
+  mainColor: string,
+  glowColor: string
+): void {
+  const half = size * 0.72;
+  const x0 = cx - half * 0.55;
+  const y0 = cy - half;
+  const x1 = cx + half * 0.55;
+  const y1 = cy + half;
+  // 宽厚重刃斩痕（暗红边 + 猩红主体 + 炽白刀锋）
+  drawPixelLineU(ctx, x0, y0, x1, y1, u, 5, '#4a0d1c');
+  drawPixelLineU(ctx, x0, y0, x1, y1, u, 3, glowColor);
+  drawPixelLineU(ctx, x0, y0, x1, y1, u, 2, mainColor);
+  drawPixelLineU(ctx, x0, y0, x1, y1, u, 1, '#fff3e8');
+  // 底部震荡裂地横波
+  drawPixelLineU(ctx, cx - half * 0.9, y1, cx + half * 0.9, y1, u, 2, glowColor);
+  drawPixelLineU(ctx, cx - half * 0.6, y1, cx + half * 0.6, y1, u, 1, '#ffd9a8');
+}
+
+/** 太虚剑祖普攻：六棱冰晶剑芒碎裂 */
+export function drawCrystalShatterImpact(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  size: number,
+  u: number,
+  mainColor: string,
+  glowColor: string
+): void {
+  const r = size * 0.68;
+  for (let i = 0; i < 6; i += 1) {
+    const a = (i * Math.PI) / 3 + 0.25;
+    const len = i % 2 === 0 ? r : r * 0.68;
+    const tx = cx + Math.cos(a) * len;
+    const ty = cy + Math.sin(a) * len;
+    drawPixelLineU(ctx, cx, cy, tx, ty, u, 2, glowColor);
+    drawPixelLineU(ctx, cx, cy, tx, ty, u, 1, '#ecfbff');
+  }
+  drawPixelCircleU(ctx, cx, cy, r * 0.45, u, mainColor, true);
+  drawPixelSparkU(ctx, cx, cy, 3, u, mainColor, '#ffffff');
+}
+
+/** 洪荒战尊普攻：烈焰龙戟弧劈与熔岩火花 */
+export function drawFlameHalberdWave(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  size: number,
+  angle: number,
+  u: number,
+  mainColor: string,
+  glowColor: string
+): void {
+  drawTaperedPixelArc(ctx, cx, cy, size * 0.88, angle, 1.05, u, glowColor, mainColor);
+  drawTaperedPixelArc(ctx, cx, cy, size * 0.72, angle, 0.85, u, mainColor, '#fff6cc');
+  // 戟锋外沿飞溅熔火像素星
+  for (let i = -2; i <= 2; i += 1) {
+    const a = angle + i * 0.42;
+    const sx = cx + Math.cos(a) * (size * 1.02);
+    const sy = cy + Math.sin(a) * (size * 1.02);
+    drawPixelSparkU(ctx, sx, sy, 1, u, mainColor, '#fff4b8');
+  }
+}
+
+/** 万妖共主普攻：三道并行青灵妖爪撕裂 */
+export function drawTripleClawSlash(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  size: number,
+  angle: number,
+  u: number,
+  mainColor: string,
+  glowColor: string
+): void {
+  const cos = Math.cos(angle);
+  const sin = Math.sin(angle);
+  const px = -sin;
+  const py = cos;
+  const half = size * 0.72;
+  const spacing = Math.max(u * 4, size * 0.24);
+
+  for (let c = -1; c <= 1; c += 1) {
+    const lenMult = c === 0 ? 1.08 : 0.86;
+    const ox = cx + px * c * spacing;
+    const oy = cy + py * c * spacing;
+    const x0 = ox - cos * half * lenMult;
+    const y0 = oy - sin * half * lenMult;
+    const x1 = ox + cos * half * lenMult;
+    const y1 = oy + sin * half * lenMult;
+    drawPixelLineU(ctx, x0, y0, x1, y1, u, 3, glowColor);
+    drawPixelLineU(ctx, x0, y0, x1, y1, u, 2, mainColor);
+    drawPixelLineU(
+      ctx,
+      ox - cos * half * lenMult * 0.55,
+      oy - sin * half * lenMult * 0.55,
+      ox + cos * half * lenMult * 0.55,
+      oy + sin * half * lenMult * 0.55,
+      u,
+      1,
+      '#ecfff4'
+    );
+  }
+}
+
+/** 周天星君普攻：星矛贯虹直线 + 四角菱形星芒爆裂 */
+export function drawAstralStarburst(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  size: number,
+  rot: number,
+  u: number,
+  mainColor: string,
+  glowColor: string
+): void {
+  const longArm = size * 0.92;
+  const shortArm = size * 0.44;
+  // 横纵主星芒
+  drawPixelLineU(ctx, cx - longArm, cy, cx + longArm, cy, u, 3, glowColor);
+  drawPixelLineU(ctx, cx - longArm, cy, cx + longArm, cy, u, 1, '#fff6d6');
+  drawPixelLineU(ctx, cx, cy - longArm * 0.82, cx, cy + longArm * 0.82, u, 2, mainColor);
+  drawPixelLineU(ctx, cx, cy - longArm * 0.82, cx, cy + longArm * 0.82, u, 1, '#ffffff');
+  // 斜向星菱
+  const d = shortArm * 0.78;
+  drawPixelLineU(ctx, cx - d, cy - d, cx + d, cy + d, u, 1, mainColor);
+  drawPixelLineU(ctx, cx - d, cy + d, cx + d, cy - d, u, 1, mainColor);
+  drawPixelEllipseRingU(ctx, cx, cy, size * 0.54, size * 0.24, u, '#ffe699', rot, true);
+}
+
+/** 血海修罗普攻：血镰双弧交错斩 */
+export function drawBloodScytheRend(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  size: number,
+  u: number,
+  mainColor: string,
+  glowColor: string
+): void {
+  drawTaperedPixelCrossSlash(ctx, cx, cy, size * 0.58, u, mainColor);
+  drawTaperedPixelArc(ctx, cx, cy, size * 0.78, -0.35, 0.9, u, glowColor, '#ffd6dc');
+}
+
+/** 鸿蒙道主普攻：青金太极道轮展开 + 阴阳四象星点 */
+export function drawTaijiVoidImpact(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  radius: number,
+  rot: number,
+  u: number,
+  mainColor: string,
+  glowColor: string
+): void {
+  drawPixelCircleU(ctx, cx, cy, radius, u, mainColor, false);
+  drawPixelCircleU(ctx, cx, cy, radius * 0.64, u, '#ffe9a8', true);
+  // 太极双鱼旋点
+  for (let i = 0; i < 4; i += 1) {
+    const a = rot + (i * Math.PI) / 2;
+    const sx = cx + Math.cos(a) * radius * 0.82;
+    const sy = cy + Math.sin(a) * radius * 0.82;
+    drawPixelSparkU(ctx, sx, sy, 2, u, i % 2 === 0 ? mainColor : '#ffe599', '#ffffff');
+  }
+  drawPixelCircleU(ctx, cx, cy, radius * 0.28, u, glowColor, false);
 }

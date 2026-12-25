@@ -206,8 +206,10 @@ export class AchievementModal {
               <span class="skin-title">${skin.title}</span>
             </div>
             <div class="skin-sword-chip">
-              <span class="skin-sword-dot" style="background:${skin.swordColor};box-shadow:0 0 6px ${skin.swordGlow}"></span>
-              <span>专属剑气</span>
+              <img class="skin-weapon-mini" src="${base}sprites/${skin.weaponKey}.png" alt="${skin.weaponName}" />
+              <span class="skin-weapon-text" style="color:${skin.swordColor}">${skin.weaponName}</span>
+              <span class="skin-weapon-sep">·</span>
+              <span>${skin.attackLabel}</span>
             </div>
             <div class="skin-unlock-desc">${skin.unlockDesc}</div>
             <div class="skin-actions">${actionBtnHtml}</div>
@@ -218,7 +220,7 @@ export class AchievementModal {
 
     return `
       <div class="ach-bonus-pill mono">
-        已收集 ${bonus.unlockedCount}/${bonus.totalSkins} 套 · 永久全攻血 ×${bonus.dmgHpMult.toFixed(2)}（解锁即生效，可自由切换外观与专属剑气）
+        已收集 ${bonus.unlockedCount}/${bonus.totalSkins} 套 · 永久全攻血 ×${bonus.dmgHpMult.toFixed(2)}（解锁即生效，可自由切换外观、专属灵器与普攻特效）
       </div>
       <div class="skin-grid" data-ach-scroll>
         ${cardsHtml}

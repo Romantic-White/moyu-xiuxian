@@ -1,10 +1,11 @@
 import type { MonsterSpriteId, PetId } from '../game/types';
 
-export type SpriteKey = 'player' | `player_${string}` | `pet_${PetId}` | MonsterSpriteId;
+export type SpriteKey = 'player' | `player_${string}` | `weapon_${string}` | `pet_${PetId}` | MonsterSpriteId;
 
-/** 启动必载核心精灵（仅预载主角与基础灵兽，其余妖兽与背景图按需懒加载，大幅降低手机首屏内存与解码卡顿） */
+/** 启动必载核心精灵（仅预载主角、默认灵器与基础灵兽，其余妖兽与背景图按需懒加载，大幅降低手机首屏内存与解码卡顿） */
 const ESSENTIAL_SPRITE_KEYS: string[] = [
   'player',
+  'weapon_default',
   'pet_crane',
   'pet_fox',
   'pet_turtle',

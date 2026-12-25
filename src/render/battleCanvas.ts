@@ -1,4 +1,4 @@
-import { getPlayerSkin } from '../game/achievements';
+import { getPlayerSkin, type PlayerSkinDef, type SkinAttackStyle } from '../game/achievements';
 import { getPrimaryEnemy } from '../game/combat';
 import {
   getHerbTrialConfig,
@@ -16,6 +16,11 @@ import type { GameEngine } from '../game/engine';
 import type { EnemyState, VisualEvent } from '../game/types';
 import { formatNum } from '../ui/format';
 import {
+  drawAstralStarburst,
+  drawBloodScytheRend,
+  drawCrystalShatterImpact,
+  drawFlameHalberdWave,
+  drawHeavyCleaveSlash,
   drawPixelCircleU,
   drawPixelCrescentWave,
   drawPixelEllipseRingU,
@@ -25,11 +30,15 @@ import {
   drawPixelLightning,
   drawPixelLineU,
   drawPixelLotus,
+  drawPixelOctagonSeal,
   drawPixelSparkU,
+  drawTaijiVoidImpact,
   drawTaperedPixelArc,
   drawTaperedPixelCrossSlash,
+  drawTripleClawSlash,
   getArtPixelSize,
   getBloodOrbStamp,
+  getFineArtPixelSize,
   getMeteorStamp,
   getPixelSwordStamp,
   snapU,
@@ -173,6 +182,37 @@ interface StarMeteor {
   maxLife: number;
 }
 
+/** 普攻 / 连击：皮肤专属高清像素灵器飞射投射物 */
+interface WeaponProjectile {
+  sx: number;
+  sy: number;
+  tx: number;
+  ty: number;
+  ctrlY: number;
+  weaponKey: `weapon_${string}`;
+  orientation: 'diag45' | 'round' | 'upright';
+  style: SkinAttackStyle;
+  color: string;
+  glow: string;
+  scale: number;
+  spinSpeed: number;
+  life: number;
+  maxLife: number;
+}
+
+/** 普攻 / 连击：9 套皮肤独立命中特效 */
+interface BasicImpact {
+  x: number;
+  y: number;
+  style: SkinAttackStyle;
+  color: string;
+  glow: string;
+  size: number;
+  angle: number;
+  life: number;
+  maxLife: number;
+}
+
 interface AmbientMote {
   x: number;
   y: number;
@@ -210,6 +250,8 @@ export class BattleCanvas {
   private texts: FloatingText[] = [];
   private particles: Particle[] = [];
   private slashes: SlashArc[] = [];
+  private weaponProjectiles: WeaponProjectile[] = [];
+  private basicImpacts: BasicImpact[] = [];
   private bolts: LightningBolt[] = [];
   private rainSwords: RainSword[] = [];
   private rings: ShockRing[] = [];
@@ -435,10 +477,18 @@ export class BattleCanvas {
     const powerSaver = this.isPowerSaver();
     // 严格限制高攻速多段触发时的特效队列长度，防止移动端内存与渲染雪崩
     const maxSlashes = powerSaver ? 4 : this.isMobile ? 10 : 24;
+    const maxImpacts = powerSaver ? 4 : this.isMobile ? 10 : 22;
+    const maxProj = this.isMobile ? 6 : 14;
     const maxRings = this.isMobile ? 8 : 20;
     const maxSwords = this.isMobile ? 16 : 36;
     if (this.slashes.length > maxSlashes) this.slashes.splice(0, this.slashes.length - maxSlashes);
+    if (this.basicImpacts.length > maxImpacts) {
+      this.basicImpacts.splice(0, this.basicImpacts.length - maxImpacts);
+    }
     if (!powerSaver) {
+      if (this.weaponProjectiles.length > maxProj) {
+        this.weaponProjectiles.splice(0, this.weaponProjectiles.length - maxProj);
+      }
       if (this.rings.length > maxRings) this.rings.splice(0, this.rings.length - maxRings);
       if (this.rainSwords.length > maxSwords) this.rainSwords.splice(0, this.rainSwords.length - maxSwords);
     }
@@ -476,16 +526,7 @@ export class BattleCanvas {
         if (!powerSaver) {
           this.shakeTrauma = Math.min(1, this.shakeTrauma + (ev.isCrit ? 0.25 : 0.08));
         }
-        this.slashes.push({
-          x: e.x,
-          y: e.y - 20,
-          radius: ev.isCrit ? 40 : 30,
-          angle: -0.6 + (Math.random() - 0.5) * 0.8,
-          color: slashColor,
-          life: 0,
-          maxLife: 0.22,
-          width: ev.isCrit ? 4 : 2.8,
-        });
+        this.spawnBasicAttackVfx(skin, p, e, Boolean(ev.isCrit), false, powerSaver, slashColor);
         this.spawnBurst(e.x, e.y - 20, slashColor, ev.isCrit ? 10 : 5, 110);
         if (ev.label) {
           this.addText(e.x, e.y - 54, ev.label, ev.color ?? '#ffd26b', 16);
@@ -506,26 +547,11 @@ export class BattleCanvas {
         this.enemyFlash[slot] = 1;
         this.enemyRecoil[slot] = 1.1;
         const comboPrimary = swordColor;
-        const comboSecondary = skin.id !== 'default' ? skin.swordGlow : '#f2c15a';
-        if (powerSaver) {
-          this.slashes.push({
-            x: e.x,
-            y: e.y - 22,
-            radius: 34,
-            angle: 0.45,
-            color: comboPrimary,
-            life: 0,
-            maxLife: 0.22,
-            width: 3,
-          });
-        } else {
+        if (!powerSaver) {
           this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.18);
-          this.slashes.push(
-            { x: e.x, y: e.y - 26, radius: 34, angle: 0.45, color: comboPrimary, life: 0, maxLife: 0.22, width: 3.2 },
-            { x: e.x, y: e.y - 16, radius: 32, angle: -0.55, color: comboSecondary, life: 0, maxLife: 0.22, width: 2.8 }
-          );
           this.spawnBurst(e.x, e.y - 20, comboPrimary, 8, 120);
         }
+        this.spawnBasicAttackVfx(skin, p, e, true, true, powerSaver, comboPrimary);
         this.addText(e.x + 10, e.y - 60, ev.label ?? `连击 ${ev.value ?? ''}`, comboPrimary, 15);
         break;
       }
@@ -799,8 +825,244 @@ export class BattleCanvas {
     }
   }
 
+  /** 根据当前道尊法相派发专属普攻/连击投射物与命中特效（9 套完全区分） */
+  private spawnBasicAttackVfx(
+    skin: PlayerSkinDef,
+    p: { x: number; y: number },
+    e: { x: number; y: number },
+    isCrit: boolean,
+    isCombo: boolean,
+    powerSaver: boolean,
+    primaryColor: string
+  ): void {
+    const glowColor = isCombo && skin.id === 'default' ? '#f2c15a' : skin.swordGlow;
+    const baseSize = isCrit ? 38 : 30;
+    const impactAngle =
+      skin.attackStyle === 'jade_claw'
+        ? -0.58 + (Math.random() - 0.5) * 0.35
+        : -0.55 + (Math.random() - 0.5) * 0.75;
+
+    // 命中表现（即便省电模式也保留一套简洁的专属命中，突出皮肤差异）
+    this.basicImpacts.push({
+      x: e.x,
+      y: e.y - 22,
+      style: skin.attackStyle,
+      color: primaryColor,
+      glow: glowColor,
+      size: baseSize,
+      angle: impactAngle,
+      life: 0,
+      maxLife: isCombo ? 0.26 : 0.23,
+    });
+
+    if (powerSaver) return;
+
+    if (isCombo) {
+      this.basicImpacts.push({
+        x: e.x + (Math.random() - 0.5) * 14,
+        y: e.y - 18,
+        style: skin.attackStyle,
+        color: glowColor,
+        glow: primaryColor,
+        size: baseSize * 0.88,
+        angle: -impactAngle + 0.35,
+        life: -0.05,
+        maxLife: 0.24,
+      });
+    }
+
+    // 专属灵器飞射 / 虚影投射物
+    const startX = p.x + 16;
+    const startY = p.y - 28;
+    const targetX = e.x;
+    const targetY = e.y - 22;
+    const midY = (startY + targetY) * 0.5;
+
+    switch (skin.attackStyle) {
+      case 'ice_volley': {
+        // 太虚剑祖：2~3 柄冰晶飞剑错落齐射
+        const count = isCombo ? 3 : 2;
+        for (let i = 0; i < count; i += 1) {
+          const spread = (i - (count - 1) / 2) * 18;
+          this.weaponProjectiles.push({
+            sx: startX - 10,
+            sy: startY + spread * 0.65,
+            tx: targetX,
+            ty: targetY + spread * 0.35,
+            ctrlY: midY + spread * 0.8,
+            weaponKey: skin.weaponKey,
+            orientation: skin.weaponOrientation,
+            style: skin.attackStyle,
+            color: primaryColor,
+            glow: glowColor,
+            scale: isCrit ? 0.92 : 0.82,
+            spinSpeed: 0,
+            life: -i * 0.03,
+            maxLife: 0.16,
+          });
+        }
+        break;
+      }
+      case 'jindan_seal':
+      case 'taiji_ring': {
+        // 金丹八卦印 / 鸿蒙太极轮：高速自旋飞轮/法印弧线飞出
+        const count = isCombo ? 2 : 1;
+        for (let i = 0; i < count; i += 1) {
+          this.weaponProjectiles.push({
+            sx: startX,
+            sy: startY - i * 10,
+            tx: targetX,
+            ty: targetY,
+            ctrlY: midY - 26 + i * 44,
+            weaponKey: skin.weaponKey,
+            orientation: 'round',
+            style: skin.attackStyle,
+            color: primaryColor,
+            glow: glowColor,
+            scale: isCrit ? 1.05 : 0.92,
+            spinSpeed: (i % 2 === 0 ? 1 : -1) * 16,
+            life: -i * 0.04,
+            maxLife: 0.21,
+          });
+        }
+        break;
+      }
+      case 'blood_scythe': {
+        // 血海修罗：回旋飞镰（上下双弧回旋斩击）
+        const count = isCombo ? 2 : 1;
+        for (let i = 0; i < count; i += 1) {
+          this.weaponProjectiles.push({
+            sx: startX,
+            sy: startY,
+            tx: targetX,
+            ty: targetY,
+            ctrlY: midY + (i === 0 ? -38 : 34),
+            weaponKey: skin.weaponKey,
+            orientation: 'diag45',
+            style: skin.attackStyle,
+            color: primaryColor,
+            glow: glowColor,
+            scale: isCrit ? 1.08 : 0.96,
+            spinSpeed: (i === 0 ? 1 : -1) * 24,
+            life: -i * 0.04,
+            maxLife: 0.2,
+          });
+        }
+        break;
+      }
+      case 'astral_spear': {
+        // 周天星君：直线极速星矛贯虹
+        const count = isCombo ? 2 : 1;
+        for (let i = 0; i < count; i += 1) {
+          this.weaponProjectiles.push({
+            sx: startX - 6,
+            sy: startY - 8 + i * 16,
+            tx: targetX,
+            ty: targetY - 4 + i * 8,
+            ctrlY: midY - 6 + i * 12,
+            weaponKey: skin.weaponKey,
+            orientation: 'diag45',
+            style: skin.attackStyle,
+            color: primaryColor,
+            glow: glowColor,
+            scale: isCrit ? 1.05 : 0.94,
+            spinSpeed: 0,
+            life: -i * 0.035,
+            maxLife: 0.14,
+          });
+        }
+        break;
+      }
+      case 'flame_halberd':
+      case 'demon_cleave': {
+        // 洪荒战尊 / 镇魔剑仙：重兵破空虚影突进劈斩
+        this.weaponProjectiles.push({
+          sx: startX,
+          sy: startY - 12,
+          tx: targetX,
+          ty: targetY,
+          ctrlY: midY - 22,
+          weaponKey: skin.weaponKey,
+          orientation: 'diag45',
+          style: skin.attackStyle,
+          color: primaryColor,
+          glow: glowColor,
+          scale: isCrit ? 1.12 : 1.0,
+          spinSpeed: skin.attackStyle === 'flame_halberd' ? 14 : 5,
+          life: 0,
+          maxLife: 0.18,
+        });
+        if (skin.attackStyle === 'demon_cleave') {
+          this.rings.push({
+            x: targetX,
+            y: targetY + 12,
+            radius: 6,
+            maxRadius: isCrit ? 42 : 30,
+            color: glowColor,
+            life: 0,
+            maxLife: 0.28,
+          });
+        }
+        break;
+      }
+      case 'jade_claw': {
+        // 万妖共主：青灵御兽铃声波脉冲扩散 + 妖爪突袭
+        this.rings.push({
+          x: p.x + 8,
+          y: p.y - 46,
+          radius: 5,
+          maxRadius: 34,
+          color: primaryColor,
+          life: 0,
+          maxLife: 0.26,
+        });
+        this.weaponProjectiles.push({
+          sx: startX,
+          sy: startY - 6,
+          tx: targetX,
+          ty: targetY,
+          ctrlY: midY - 18,
+          weaponKey: skin.weaponKey,
+          orientation: 'upright',
+          style: skin.attackStyle,
+          color: primaryColor,
+          glow: glowColor,
+          scale: isCrit ? 0.92 : 0.82,
+          spinSpeed: 0,
+          life: 0,
+          maxLife: 0.18,
+        });
+        break;
+      }
+      default: {
+        // 青衫剑修：青莲飞剑破空直刺
+        const count = isCombo ? 2 : 1;
+        for (let i = 0; i < count; i += 1) {
+          this.weaponProjectiles.push({
+            sx: startX - 8,
+            sy: startY + (i === 0 ? -4 : 10),
+            tx: targetX,
+            ty: targetY + (i === 0 ? -2 : 6),
+            ctrlY: midY + (i === 0 ? -12 : 10),
+            weaponKey: skin.weaponKey,
+            orientation: 'diag45',
+            style: skin.attackStyle,
+            color: primaryColor,
+            glow: glowColor,
+            scale: isCrit ? 0.98 : 0.88,
+            spinSpeed: 0,
+            life: -i * 0.04,
+            maxLife: 0.16,
+          });
+        }
+        break;
+      }
+    }
+  }
+
   private clearHeavyVfx(): void {
     if (this.particles.length > 0) this.particles.length = 0;
+    if (this.weaponProjectiles.length > 0) this.weaponProjectiles.length = 0;
     if (this.bolts.length > 0) this.bolts.length = 0;
     if (this.rainSwords.length > 0) this.rainSwords.length = 0;
     if (this.rings.length > 0) this.rings.length = 0;
@@ -840,12 +1102,24 @@ export class BattleCanvas {
       if (this.slashes[i].life >= this.slashes[i].maxLife) this.slashes.splice(i, 1);
     }
 
+    for (let i = this.basicImpacts.length - 1; i >= 0; i -= 1) {
+      this.basicImpacts[i].life += dt;
+      if (this.basicImpacts[i].life >= this.basicImpacts[i].maxLife) this.basicImpacts.splice(i, 1);
+    }
+
     if (powerSaver) {
       this.clearHeavyVfx();
       if (this.texts.length > 6) {
         this.texts.splice(0, this.texts.length - 6);
       }
       return;
+    }
+
+    for (let i = this.weaponProjectiles.length - 1; i >= 0; i -= 1) {
+      this.weaponProjectiles[i].life += dt;
+      if (this.weaponProjectiles[i].life >= this.weaponProjectiles[i].maxLife) {
+        this.weaponProjectiles.splice(i, 1);
+      }
     }
 
     for (const m of this.motes) {
@@ -1200,6 +1474,222 @@ export class BattleCanvas {
     }
   }
 
+  /** 绘制单个高清 64×64 像素灵器贴图（1:1 匹配 160px 角色像素密度，加载前自动回退精修图章） */
+  private drawWeaponSprite(
+    skin: PlayerSkinDef,
+    cx: number,
+    cy: number,
+    sizePx: number,
+    rotRad: number,
+    alpha = 1
+  ): void {
+    const ctx = this.ctx;
+    const weaponImg = spriteBank.getSprite(skin.weaponKey);
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.translate(Math.round(cx), Math.round(cy));
+    if (rotRad !== 0) ctx.rotate(rotRad);
+    ctx.imageSmoothingEnabled = false;
+    if (weaponImg) {
+      const sz = Math.max(12, Math.round(sizePx));
+      ctx.drawImage(weaponImg, -Math.floor(sz / 2), -Math.floor(sz / 2), sz, sz);
+    } else {
+      const uFine = getFineArtPixelSize(this.getStageScale());
+      const fallback = getPixelSwordStamp(skin.swordColor);
+      const fw = fallback.width * uFine;
+      const fh = fallback.height * uFine;
+      ctx.drawImage(fallback, -Math.floor(fw / 2), -Math.floor(fh / 2), fw, fh);
+    }
+    ctx.restore();
+  }
+
+  /** 9 套道尊法相各自独立的本命灵器编队与待机/出招动画（支持角色前后双层纵深穿插） */
+  private drawSkinWeaponFormation(
+    skin: PlayerSkinDef,
+    x: number,
+    y: number,
+    s: number,
+    count: number,
+    layer: 'back' | 'front'
+  ): void {
+    const t = this.elapsed;
+    const lunge = this.playerLunge;
+    // 160px 角色画在 88*s（每美术像素 0.55*s），64px 武器画在 30~36*s（每美术像素 0.47~0.56*s），像素密度几乎 1:1 严丝合缝
+    const baseSize = 31 * s;
+
+    switch (skin.backFormation) {
+      case 'sword_fan': {
+        // 青衫剑修：青莲飞剑半月扇阵（全在角色后方，出招时齐齐前刺）
+        if (layer !== 'back') return;
+        const n = Math.min(5, Math.max(1, count));
+        for (let i = 0; i < n; i += 1) {
+          const offset = i - (n - 1) / 2;
+          const hover = Math.sin(t * 3.6 + i * 1.1) * 3.2 * s;
+          const wx = x - (34 + Math.abs(offset) * 5.5) * s + lunge * 22 * s;
+          const wy = y - 34 * s + offset * 14 * s + hover;
+          // 原图右上 45° -> 顺时针 +45° 指正右，叠加扇形微倾
+          const rot = Math.PI / 4 + offset * 0.12 - lunge * 0.08;
+          this.drawWeaponSprite(skin, wx, wy, baseSize * 0.96, rot, 0.96);
+        }
+        break;
+      }
+      case 'orbit_halo': {
+        // 金丹道尊：主金丹八卦印悬于身后上方缓缓自旋 + 辅印环绕
+        const n = Math.min(3, Math.max(1, Math.ceil(count * 0.6)));
+        if (layer === 'back') {
+          const mainX = x - 34 * s + lunge * 10 * s;
+          const mainY = y - 46 * s + Math.sin(t * 2.6) * 3.5 * s;
+          this.drawWeaponSprite(skin, mainX, mainY, baseSize * 1.15, t * 0.75 + lunge * 1.2, 0.96);
+        }
+        for (let i = 1; i < n; i += 1) {
+          const ang = t * 1.45 + (i - 1) * Math.PI;
+          const isFront = Math.sin(ang) > 0.25;
+          if ((layer === 'front') !== isFront) continue;
+          const ox = x - 8 * s + Math.cos(ang) * 44 * s;
+          const oy = y - 30 * s + Math.sin(ang) * 14 * s;
+          this.drawWeaponSprite(skin, ox, oy, baseSize * (isFront ? 0.68 : 0.6), -t * 1.8, isFront ? 0.92 : 0.78);
+        }
+        break;
+      }
+      case 'crossed_guard': {
+        // 镇魔剑仙：重刃护背阵列（威严斜立，攻击时重劈前压）
+        if (layer !== 'back') return;
+        const n = Math.min(4, Math.max(2, count));
+        for (let i = 0; i < n; i += 1) {
+          const offset = i - (n - 1) / 2;
+          const hover = Math.sin(t * 2.8 + i * 1.4) * 2.8 * s;
+          const wx = x - (34 + Math.abs(offset) * 6) * s + lunge * 24 * s;
+          const wy = y - 38 * s + offset * 14 * s + hover;
+          const rot = Math.PI / 4 - 0.35 + offset * 0.2 + lunge * 0.45;
+          this.drawWeaponSprite(skin, wx, wy, baseSize * 1.06, rot, 0.96);
+        }
+        break;
+      }
+      case 'crystal_ring': {
+        // 太虚剑祖：贴图背后已自带 3 柄青剑，外圈再环绕 2~4 柄冰晶飞剑组成立体剑阵（不遮挡立绘）
+        const n = Math.min(4, Math.max(2, count));
+        for (let i = 0; i < n; i += 1) {
+          const ang = t * 1.35 + (i * Math.PI * 2) / n;
+          const isFront = Math.sin(ang) > 0.35;
+          if ((layer === 'front') !== isFront) continue;
+          const ox = x - 4 * s + Math.cos(ang) * 48 * s + lunge * 14 * s;
+          const oy = y - 34 * s + Math.sin(ang) * 17 * s;
+          const rot = Math.PI / 4 + Math.sin(ang) * 0.22;
+          this.drawWeaponSprite(skin, ox, oy, baseSize * (isFront ? 0.9 : 0.8), rot, isFront ? 0.92 : 0.82);
+        }
+        break;
+      }
+      case 'war_arsenal': {
+        // 洪荒战尊：焚天龙戟斜列披风之后，出招猛然前倾突刺
+        if (layer !== 'back') return;
+        const n = Math.min(3, Math.max(2, Math.ceil(count * 0.7)));
+        for (let i = 0; i < n; i += 1) {
+          const offset = i - (n - 1) / 2;
+          const hover = Math.sin(t * 3.1 + i * 1.5) * 3 * s;
+          const wx = x - (35 + Math.abs(offset) * 5) * s + lunge * 25 * s;
+          const wy = y - 40 * s + offset * 16 * s + hover;
+          const rot = 0.22 + offset * 0.26 + lunge * 0.55;
+          this.drawWeaponSprite(skin, wx, wy, baseSize * 1.12, rot, 0.98);
+        }
+        break;
+      }
+      case 'bell_chime': {
+        // 万妖共主：青灵御兽铃凌空悬摆，出招时清脆摇荡
+        if (layer !== 'back') return;
+        const n = Math.min(3, Math.max(1, Math.ceil(count * 0.65)));
+        const anchors: Array<[number, number, number]> = [
+          [-38, -48, 1.02],
+          [-20, -68, 0.82],
+          [-46, -24, 0.8],
+        ];
+        for (let i = 0; i < n; i += 1) {
+          const [ax, ay, sc] = anchors[i];
+          const hover = Math.sin(t * 3.2 + i * 2.1) * 3.8 * s;
+          const swing = Math.sin(t * 3.6 + i * 1.7) * 0.16 + Math.sin(lunge * Math.PI * 3) * 0.28;
+          this.drawWeaponSprite(skin, x + ax * s + lunge * 8 * s, y + ay * s + hover, baseSize * sc, swing, 0.96);
+        }
+        break;
+      }
+      case 'constellation_orbit': {
+        // 周天星君：避开头顶星环，紫微星矛沿倾斜周天星轨环伺并直指强敌
+        const n = Math.min(4, Math.max(2, count));
+        for (let i = 0; i < n; i += 1) {
+          const ang = t * 1.15 + (i * Math.PI * 2) / n;
+          const isFront = Math.sin(ang) > 0.35;
+          if ((layer === 'front') !== isFront) continue;
+          const ox = x - 6 * s + Math.cos(ang) * 50 * s + lunge * 16 * s;
+          const oy = y - 28 * s + Math.sin(ang) * 15 * s;
+          const rot = Math.PI / 4 - 0.1 + Math.cos(ang) * 0.12;
+          this.drawWeaponSprite(skin, ox, oy, baseSize * (isFront ? 0.94 : 0.82), rot, isFront ? 0.94 : 0.82);
+        }
+        break;
+      }
+      case 'scythe_orbit': {
+        // 血海修罗：修罗血镰凌厉悬舞，攻击时旋刃前斩
+        if (layer !== 'back') return;
+        const n = Math.min(3, Math.max(2, Math.ceil(count * 0.7)));
+        for (let i = 0; i < n; i += 1) {
+          const offset = i - (n - 1) / 2;
+          const hover = Math.sin(t * 4.2 + i * 1.8) * 3.5 * s;
+          const wx = x - (36 + Math.abs(offset) * 6) * s + lunge * 24 * s;
+          const wy = y - 36 * s + offset * 16 * s + hover;
+          const rot = Math.PI / 4 + offset * 0.32 + Math.sin(t * 2.5 + i) * 0.12 + lunge * 0.9;
+          this.drawWeaponSprite(skin, wx, wy, baseSize * 1.06, rot, 0.96);
+        }
+        break;
+      }
+      case 'taiji_wheel': {
+        // 鸿蒙道主：贴图头顶已自带道主光环，背后偏左下置巨型鸿蒙太极轮缓转 + 辅轮逆转
+        if (layer !== 'back') return;
+        const mainX = x - 37 * s + lunge * 12 * s;
+        const mainY = y - 38 * s + Math.sin(t * 2.2) * 3 * s;
+        this.drawWeaponSprite(skin, mainX, mainY, baseSize * 1.24, t * 0.9 + lunge * 1.6, 0.96);
+        if (count >= 3) {
+          const subX = x - 24 * s + lunge * 8 * s;
+          const subY = y - 62 * s + Math.cos(t * 2.6) * 2.5 * s;
+          this.drawWeaponSprite(skin, subX, subY, baseSize * 0.74, -t * 1.4, 0.86);
+        }
+        if (count >= 5) {
+          const sub2X = x - 48 * s + lunge * 10 * s;
+          const sub2Y = y - 16 * s + Math.sin(t * 2.9 + 1.2) * 2.5 * s;
+          this.drawWeaponSprite(skin, sub2X, sub2Y, baseSize * 0.7, -t * 1.6, 0.84);
+        }
+        break;
+      }
+    }
+  }
+
+  /** 皮肤专属微粒待机灵韵（轻量 3~4 粒精细像素火花，省电模式跳过） */
+  private drawSkinIdleAura(skin: PlayerSkinDef, x: number, y: number, s: number): void {
+    if (this.isPowerSaver()) return;
+    const ctx = this.ctx;
+    const uFine = getFineArtPixelSize(s);
+    const t = this.elapsed;
+    const moteCount = this.isMobile ? 3 : 5;
+    ctx.save();
+    for (let i = 0; i < moteCount; i += 1) {
+      const phase = (t * 0.55 + i / moteCount) % 1;
+      const alpha = Math.sin(phase * Math.PI) * 0.78;
+      if (alpha <= 0.05) continue;
+      ctx.globalAlpha = alpha;
+      const spreadX = Math.sin(t * 1.9 + i * 2.3) * 26 * s;
+      const mx = snapU(x + spreadX, uFine);
+      const my = snapU(y + 12 * s - phase * 68 * s, uFine);
+      if (
+        skin.id === 'astral_monarch' ||
+        skin.id === 'primordial_lord' ||
+        skin.id === 'jindan_dao' ||
+        skin.id === 'sword_ancestor'
+      ) {
+        drawPixelSparkU(ctx, mx, my, 1, uFine, skin.swordColor, '#ffffff');
+      } else {
+        ctx.fillStyle = i % 2 === 0 ? skin.swordColor : skin.swordGlow;
+        ctx.fillRect(mx, my, uFine * 2, uFine * 2);
+      }
+    }
+    ctx.restore();
+  }
+
   private drawCultivator(): void {
     const ctx = this.ctx;
     const s = this.getStageScale();
@@ -1254,20 +1744,9 @@ export class BattleCanvas {
       ctx.restore();
     }
 
-    // 精修像素飞剑编队（1:1 匹配角色像素密度）
-    const swordCount = Math.min(5, 1 + Math.floor(major / 2) + (weaponRarity >= 3 ? 1 : 0));
-    const swordStamp = getPixelSwordStamp(auraColor);
-    const swW = swordStamp.width * u;
-    const swH = swordStamp.height * u;
-    ctx.save();
-    ctx.imageSmoothingEnabled = false;
-    for (let i = 0; i < swordCount; i += 1) {
-      const spread = (i - (swordCount - 1) / 2) * 14 * s;
-      const sx = snapU(x - 36 * s - Math.abs(spread) * 0.28 + this.playerLunge * 26 * s, u);
-      const sy = snapU(y - 34 * s + spread + Math.sin(this.elapsed * 4 + i) * 3 * s, u);
-      ctx.drawImage(swordStamp, sx - Math.floor(swW / 2), sy - Math.floor(swH / 2), swW, swH);
-    }
-    ctx.restore();
+    // 皮肤专属高清像素灵器（后层）
+    const weaponCount = Math.min(5, 1 + Math.floor(major / 2) + (weaponRarity >= 3 ? 1 : 0));
+    this.drawSkinWeaponFormation(skin, x, y, s, weaponCount, 'back');
 
     const skinImg = spriteBank.getSprite(skin.spriteKey);
     const heroImg = skinImg ?? spriteBank.getSprite('player');
@@ -1345,6 +1824,10 @@ export class BattleCanvas {
       ctx.lineTo(x + 9, y - 58);
       ctx.stroke();
     }
+
+    // 环绕型灵器前层纵深穿插 + 皮肤专属待机灵韵
+    this.drawSkinWeaponFormation(skin, x, y, s, weaponCount, 'front');
+    this.drawSkinIdleAura(skin, x, y, s);
 
     if (recovering) {
       ctx.font = '600 12px "PingFang SC", sans-serif';
@@ -1843,18 +2326,64 @@ export class BattleCanvas {
     }
   }
 
+  /** 绘制 9 套皮肤各自独立的细腻像素普攻/连击命中特效 */
+  private drawBasicImpact(imp: BasicImpact, st: number, uFine: number): void {
+    if (imp.life < 0) return;
+    const ctx = this.ctx;
+    const p = imp.life / imp.maxLife;
+    const alpha = Math.max(0, 1 - Math.pow(p, 1.35));
+    const sz = imp.size * st * (0.78 + p * 0.34);
+
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    switch (imp.style) {
+      case 'jindan_seal':
+        drawPixelOctagonSeal(ctx, imp.x, imp.y, sz * 0.78, p * 2.2, uFine, imp.color, imp.glow);
+        break;
+      case 'demon_cleave':
+        drawHeavyCleaveSlash(ctx, imp.x, imp.y, sz, uFine, imp.color, imp.glow);
+        break;
+      case 'ice_volley':
+        drawCrystalShatterImpact(ctx, imp.x, imp.y, sz, uFine, imp.color, imp.glow);
+        break;
+      case 'flame_halberd':
+        drawFlameHalberdWave(ctx, imp.x, imp.y, sz, imp.angle, uFine, imp.color, imp.glow);
+        break;
+      case 'jade_claw':
+        drawTripleClawSlash(ctx, imp.x, imp.y, sz, imp.angle, uFine, imp.color, imp.glow);
+        break;
+      case 'astral_spear':
+        drawAstralStarburst(ctx, imp.x, imp.y, sz, p * 3.1, uFine, imp.color, imp.glow);
+        break;
+      case 'blood_scythe':
+        drawBloodScytheRend(ctx, imp.x, imp.y, sz, uFine, imp.color, imp.glow);
+        break;
+      case 'taiji_ring':
+        drawTaijiVoidImpact(ctx, imp.x, imp.y, sz * 0.82, p * 3.6, uFine, imp.color, imp.glow);
+        break;
+      default:
+        drawTaperedPixelArc(ctx, imp.x, imp.y, sz, imp.angle, 0.94, uFine, imp.color, '#ffffff');
+        break;
+    }
+    ctx.restore();
+  }
+
   private drawEffects(powerSaver: boolean): void {
     const ctx = this.ctx;
     const st = this.getStageScale();
     const u = this.getArtPx();
+    const uFine = getFineArtPixelSize(st);
 
     if (powerSaver) {
-      // 省电模式仅绘制基础弧斩反馈，跳过所有重型粒子、雷电、火柱、剑雨、星阵与陨星
+      // 省电模式仅绘制基础弧斩与皮肤专属轻量普攻反馈，跳过所有重型粒子、雷电、火柱、剑雨、星阵与陨星
+      for (const imp of this.basicImpacts) {
+        this.drawBasicImpact(imp, st, uFine);
+      }
       for (const s of this.slashes) {
         const alpha = 1 - s.life / s.maxLife;
         ctx.save();
         ctx.globalAlpha = Math.max(0, alpha);
-        drawTaperedPixelArc(ctx, s.x, s.y, s.radius * st, s.angle, 0.92, u, s.color, '#ffffff');
+        drawTaperedPixelArc(ctx, s.x, s.y, s.radius * st, s.angle, 0.92, uFine, s.color, '#ffffff');
         ctx.restore();
       }
       return;
@@ -1975,12 +2504,74 @@ export class BattleCanvas {
       ctx.restore();
     }
 
-    // 普攻 / 连击：两端收尖 1u 精细像素弧斩
+    // 皮肤专属普攻/连击高清灵器飞射投射物 + 精致像素轨迹
+    for (const proj of this.weaponProjectiles) {
+      if (proj.life < 0) continue;
+      const t = Math.min(1, proj.life / proj.maxLife);
+      const inv = 1 - t;
+      const midX = (proj.sx + proj.tx) * 0.5;
+      const px = inv * inv * proj.sx + 2 * inv * t * midX + t * t * proj.tx;
+      const py = inv * inv * proj.sy + 2 * inv * t * proj.ctrlY + t * t * proj.ty;
+
+      const tPrev = Math.max(0, t - 0.24);
+      const invP = 1 - tPrev;
+      const prevX = invP * invP * proj.sx + 2 * invP * tPrev * midX + tPrev * tPrev * proj.tx;
+      const prevY = invP * invP * proj.sy + 2 * invP * tPrev * proj.ctrlY + tPrev * tPrev * proj.ty;
+
+      const alpha = t > 0.8 ? (1 - t) / 0.2 : 0.96;
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, alpha);
+
+      // 精致像素飞痕尾迹
+      drawPixelLineU(ctx, prevX, prevY, px, py, uFine, proj.style === 'astral_spear' ? 3 : 2, proj.glow);
+      drawPixelLineU(
+        ctx,
+        prevX + (px - prevX) * 0.45,
+        prevY + (py - prevY) * 0.45,
+        px,
+        py,
+        uFine,
+        1,
+        proj.style === 'astral_spear' ? '#fff7d6' : proj.color
+      );
+
+      const weaponImg = spriteBank.getSprite(proj.weaponKey);
+      const velAng = Math.atan2(py - prevY, px - prevX);
+      let rot = 0;
+      if (proj.spinSpeed !== 0) {
+        rot = proj.life * proj.spinSpeed;
+      } else if (proj.orientation === 'diag45') {
+        rot = velAng + Math.PI / 4;
+      } else if (proj.orientation === 'upright') {
+        rot = Math.sin(t * Math.PI * 4) * 0.24;
+      }
+
+      const sz = Math.max(16, Math.round(28 * st * proj.scale));
+      ctx.translate(Math.round(px), Math.round(py));
+      ctx.rotate(rot);
+      ctx.imageSmoothingEnabled = false;
+      if (weaponImg) {
+        ctx.drawImage(weaponImg, -Math.floor(sz / 2), -Math.floor(sz / 2), sz, sz);
+      } else {
+        const stamp = getPixelSwordStamp(proj.color);
+        const sw = stamp.width * uFine;
+        const sh = stamp.height * uFine;
+        ctx.drawImage(stamp, -Math.floor(sw / 2), -Math.floor(sh / 2), sw, sh);
+      }
+      ctx.restore();
+    }
+
+    // 皮肤专属普攻 / 连击命中特效
+    for (const imp of this.basicImpacts) {
+      this.drawBasicImpact(imp, st, uFine);
+    }
+
+    // 通用弧斩（灵兽攻击 / 兜底反馈）
     for (const s of this.slashes) {
       const alpha = 1 - s.life / s.maxLife;
       ctx.save();
       ctx.globalAlpha = Math.max(0, alpha);
-      drawTaperedPixelArc(ctx, s.x, s.y, s.radius * st, s.angle, 0.92, u, s.color, '#ffffff');
+      drawTaperedPixelArc(ctx, s.x, s.y, s.radius * st, s.angle, 0.92, uFine, s.color, '#ffffff');
       ctx.restore();
     }
 
@@ -1993,22 +2584,37 @@ export class BattleCanvas {
       ctx.restore();
     }
 
-    // 万剑归宗：精修像素飞剑图章雨 + 1u 剑光尾迹
+    // 万剑归宗：跟随当前皮肤专属高清像素灵器暴雨（未加载前自动回退精修飞剑图章）
+    const activeSkin = getPlayerSkin(this.engine.save.activeSkin);
+    const activeWeaponImg = spriteBank.getSprite(activeSkin.weaponKey);
     for (const rs of this.rainSwords) {
       const alpha = 1 - rs.life / rs.maxLife;
       const mag = Math.hypot(rs.vx, rs.vy) || 1;
       const ux = rs.vx / mag;
       const uy = rs.vy / mag;
-      const stamp = getPixelSwordStamp(rs.color);
+      const velAng = Math.atan2(rs.vy, rs.vx);
       ctx.save();
       ctx.globalAlpha = Math.max(0, alpha);
-      drawPixelLineU(ctx, rs.x - ux * 20 * st, rs.y - uy * 20 * st, rs.x, rs.y, u, 1, rs.color);
-      ctx.translate(snapU(rs.x, u), snapU(rs.y, u));
-      ctx.rotate(Math.atan2(rs.vy, rs.vx));
+      drawPixelLineU(ctx, rs.x - ux * 22 * st, rs.y - uy * 22 * st, rs.x, rs.y, uFine, 1, rs.color);
+      ctx.translate(snapU(rs.x, uFine), snapU(rs.y, uFine));
       ctx.imageSmoothingEnabled = false;
-      const sw = stamp.width * u;
-      const sh = stamp.height * u;
-      ctx.drawImage(stamp, -Math.floor(sw / 2), -Math.floor(sh / 2), sw, sh);
+      if (activeWeaponImg) {
+        const rot =
+          activeSkin.weaponOrientation === 'round'
+            ? this.elapsed * 12 + rs.x * 0.05
+            : activeSkin.weaponOrientation === 'diag45'
+              ? velAng + Math.PI / 4
+              : velAng - Math.PI / 2;
+        ctx.rotate(rot);
+        const sz = Math.max(16, Math.round(26 * st));
+        ctx.drawImage(activeWeaponImg, -Math.floor(sz / 2), -Math.floor(sz / 2), sz, sz);
+      } else {
+        const stamp = getPixelSwordStamp(rs.color);
+        ctx.rotate(velAng);
+        const sw = stamp.width * uFine;
+        const sh = stamp.height * uFine;
+        ctx.drawImage(stamp, -Math.floor(sw / 2), -Math.floor(sh / 2), sw, sh);
+      }
       ctx.restore();
     }
 
