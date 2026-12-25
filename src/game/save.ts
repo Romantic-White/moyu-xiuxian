@@ -537,7 +537,11 @@ function sanitizeSave(raw: unknown): SaveData {
     obj.numberFormat === 'en' || obj.numberFormat === 'sci' || obj.numberFormat === 'zh'
       ? obj.numberFormat
       : 'zh';
-  merged.lastSavedAt = Number(merged.lastSavedAt) || Date.now();
+  const now = Date.now();
+  const rawLastSaved = Number(merged.lastSavedAt);
+  // 防系统时钟倒拨导致 lastSavedAt 晚于当前时间而长期无法结算离线
+  merged.lastSavedAt =
+    Number.isFinite(rawLastSaved) && rawLastSaved > 0 ? Math.min(rawLastSaved, now) : now;
   return merged;
 }
 
@@ -546,8 +550,17 @@ export function loadSave(): SaveData {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (!raw) return createInitialSave();
     const parsed = JSON.parse(raw);
+    const now = Date.now();
+    const rawLastSaved =
+      parsed && typeof parsed === 'object'
+        ? Number((parsed as Record<string, unknown>).lastSavedAt)
+        : NaN;
+    const clockRolledBack = Number.isFinite(rawLastSaved) && rawLastSaved > now;
     const sanitized = sanitizeSave(parsed);
-    if (parsed && typeof parsed === 'object' && (Number((parsed as Record<string, unknown>).version) || 1) < 5) {
+    if (
+      clockRolledBack ||
+      (parsed && typeof parsed === 'object' && (Number((parsed as Record<string, unknown>).version) || 1) < 5)
+    ) {
       writeSave(sanitized);
     }
     return sanitized;

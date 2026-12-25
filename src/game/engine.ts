@@ -115,6 +115,7 @@ export class GameEngine {
   private lastTickAt = 0;
   private lastWallClockAt = Date.now();
   private hiddenAt: number | null = null;
+  private hiddenMonoAt: number | null = null;
   private intervalId: number | null = null;
   private disguised = false;
   private avgPreviewCache = new Map<string, { sig: string; val: number }>();
@@ -195,20 +196,31 @@ export class GameEngine {
       if (document.visibilityState === 'hidden') return;
 
       const nowWall = Date.now();
+      const nowMono = performance.now();
       const wallJumpSec = (nowWall - this.lastWallClockAt) / 1000;
+      const monoJumpSec = Math.max(0, (nowMono - this.lastTickAt) / 1000);
       this.lastWallClockAt = nowWall;
 
-      // 电脑锁屏/休眠唤醒或长时间节流恢复时，自动结算离线收益并弹窗
-      if (wallJumpSec >= 30) {
-        this.lastTickAt = performance.now();
-        this.applyAwayOfflineProgress(Math.floor(wallJumpSec));
+      // 系统时钟被倒拨时自动校正存档时间戳，避免后续离线卡死
+      if (wallJumpSec < -5) {
+        this.lastTickAt = nowMono;
+        if (this.save.lastSavedAt > nowWall) {
+          this.save.lastSavedAt = nowWall;
+          this.scheduleSave(true);
+        }
         return;
       }
 
-      const now = performance.now();
-      const rawDt = (now - this.lastTickAt) / 1000;
-      this.lastTickAt = now;
-      const dt = Math.min(rawDt, 2.0);
+      // 墙钟与单调时钟取较小值，防止运行中手动调快系统时间直接刷离线
+      const trustedJumpSec = Math.min(Math.max(0, wallJumpSec), monoJumpSec);
+      if (trustedJumpSec >= 30) {
+        this.lastTickAt = nowMono;
+        this.applyAwayOfflineProgress(Math.floor(trustedJumpSec));
+        return;
+      }
+
+      this.lastTickAt = nowMono;
+      const dt = Math.min(monoJumpSec, 2.0);
       this.tick(dt);
     }, 100);
 
@@ -233,17 +245,33 @@ export class GameEngine {
   private handleVisibilityChange = (): void => {
     if (document.visibilityState === 'hidden') {
       this.hiddenAt = Date.now();
+      this.hiddenMonoAt = performance.now();
       this.scheduleSave(true);
       return;
     }
-    // 从后台标签页切回前台
+    // 从后台标签页切回前台：对比墙钟与单调时钟取较小值，防切后台调快系统时间刷离线
     const nowWall = Date.now();
-    const awayStart = this.hiddenAt ?? this.lastWallClockAt;
+    const nowMono = performance.now();
+    const awayWallStart = this.hiddenAt ?? this.lastWallClockAt;
+    const awayMonoStart = this.hiddenMonoAt ?? this.lastTickAt;
     this.hiddenAt = null;
+    this.hiddenMonoAt = null;
     this.lastWallClockAt = nowWall;
-    this.lastTickAt = performance.now();
+    this.lastTickAt = nowMono;
 
-    const awaySec = Math.floor((nowWall - awayStart) / 1000);
+    const wallAwaySec = Math.floor((nowWall - awayWallStart) / 1000);
+    const monoAwaySec = Math.max(0, Math.floor((nowMono - awayMonoStart) / 1000));
+
+    // 后台期间系统时钟被倒拨时自动校正存档时间戳
+    if (wallAwaySec < 0) {
+      if (this.save.lastSavedAt > nowWall) {
+        this.save.lastSavedAt = nowWall;
+        this.scheduleSave(true);
+      }
+      return;
+    }
+
+    const awaySec = Math.min(wallAwaySec, monoAwaySec);
     if (awaySec >= 30) {
       this.applyAwayOfflineProgress(awaySec);
     } else if (awaySec > 2) {

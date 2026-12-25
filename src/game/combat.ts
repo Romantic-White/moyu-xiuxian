@@ -2331,6 +2331,11 @@ export function computeAndApplyOfflineProgress(
   explicitElapsedSec?: number
 ): OfflineReport | null {
   const now = Date.now();
+  if (explicitElapsedSec === undefined && save.lastSavedAt > now) {
+    // 系统时钟倒拨校正：避免负时间差卡死后续离线收益
+    save.lastSavedAt = now;
+    return null;
+  }
   const rawElapsedSec =
     explicitElapsedSec !== undefined
       ? Math.max(0, Math.floor(explicitElapsedSec))
