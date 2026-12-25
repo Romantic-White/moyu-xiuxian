@@ -450,6 +450,7 @@ export function encodeCompactSaveV6(save: SaveData): string {
   if (sal.salvageReplacedOnEquip !== false) flags |= 128;
   if (save.powerSaver) flags |= 256;
   if ((save.version ?? 6) >= 6) flags |= 512;
+  if (save.bossRush) flags |= 1024;
 
   // 紧凑核心标量表
   const core = [
@@ -675,6 +676,7 @@ export function decodeCompactSaveV6(codeBody: string): Record<string, unknown> |
       maxFloor: Number(core[10]) || 1,
       wave: Number(core[11]) || 1,
       autoAdvance: Boolean(flags & 1),
+      bossRush: Boolean(flags & 1024),
       autoBreakthrough: Boolean(flags & 2),
       soundEnabled: Boolean(flags & 4),
       powerSaver: Boolean(flags & 256),

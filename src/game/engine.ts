@@ -7,8 +7,8 @@ import {
   calcAscensionStartFloor,
   computeAndApplyOfflineProgress,
   getAscensionLeapCap,
-  isAscensionFastClimbFloor,
   previewAutoSalvage,
+  shouldStartFloorAtBoss,
   spawnHerbTrialWave,
   spawnHuntTrialWave,
   spawnSwordTrialWave,
@@ -766,6 +766,7 @@ export class GameEngine {
     this.runtime.recoveringTimer = 0;
     this.runtime.floorTransitionTimer = 0;
     this.runtime.floorTransitionMode = undefined;
+    this.runtime.lastLeapDelta = undefined;
     this.runtime.swordIntentStacks = 0;
     this.runtime.waterSpringBuff = false;
     this.runtime.fireShieldCd = 0;
@@ -1372,7 +1373,7 @@ export class GameEngine {
     this.resetRuntimeCombatState();
     this.recomputeStatsPreserveHp();
 
-    // 融合保底起步层：上限为历史最高层 15% 取整十/整百，按当前战力二分查找安全起步层
+    // 融合保底起步层：上限为历史最高层 25% 取整十/整百，按当前战力二分查找安全起步层
     const startFloor = calcAscensionStartFloor(this.save, this.stats);
     const leapCap = getAscensionLeapCap(this.save.ascensionBestFloor ?? 0);
     if (startFloor > 1) {
@@ -1380,7 +1381,7 @@ export class GameEngine {
       this.save.maxFloor = startFloor;
       this.recomputeStatsPreserveHp();
     }
-    const fastStart = isAscensionFastClimbFloor(this.save, this.stats, this.save.floor);
+    const fastStart = shouldStartFloorAtBoss(this.save, this.stats, this.save.floor);
     this.save.wave = fastStart ? 5 : 1;
     this.runtime.enemies = spawnWave(this.save.floor, this.save.wave === 5);
     this.runtime.bossTimer = BOSS_TIME_LIMIT;
@@ -1899,26 +1900,61 @@ export class GameEngine {
     this.emitState();
   }
 
-  challengeBossNow(): void {
+  toggleBossRush(): void {
+    const next = !this.save.bossRush;
+    this.save.bossRush = next;
+    if (next) {
+      if (
+        this.runtime.activeChallenge === null &&
+        this.runtime.activeTowerStage === null &&
+        this.runtime.recoveringTimer <= 0 &&
+        this.save.wave < 5
+      ) {
+        this.save.wave = 5;
+        this.runtime.floorTransitionTimer = 0;
+        this.runtime.floorTransitionMode = undefined;
+        this.runtime.lastLeapDelta = undefined;
+        this.runtime.waveGeneration = (this.runtime.waveGeneration ?? 0) + 1;
+        this.runtime.enemies = spawnWave(this.save.floor, true);
+        this.runtime.bossTimer = BOSS_TIME_LIMIT;
+        this.runtime.playerHp = this.stats.maxHp;
+        const boss = this.runtime.enemies[0];
+        this.pushLog(`开启【直挑妖王】，跳过小怪波次直面【${boss?.name ?? '妖王'}】`, 'boss');
+      } else {
+        this.pushLog('开启【直挑妖王】：后续每层自动跳过小怪波次，直战妖王', 'system');
+      }
+    } else {
+      this.pushLog('关闭【直挑妖王】：恢复正常小怪波次与妖王推进', 'system');
+    }
+    this.scheduleSave();
+    this.emitState();
+  }
+
+  challengeFloorBossNow(): boolean {
     if (
       this.runtime.activeChallenge !== null ||
       this.runtime.activeTowerStage !== null ||
-      (this.runtime.floorTransitionTimer ?? 0) > 0 ||
-      this.runtime.enemies.some((e) => e.isBoss && e.hp > 0) ||
-      this.runtime.recoveringTimer > 0
+      this.runtime.recoveringTimer > 0 ||
+      this.save.wave >= 5
     ) {
-      return;
+      return false;
     }
     this.save.wave = 5;
     this.runtime.floorTransitionTimer = 0;
     this.runtime.floorTransitionMode = undefined;
+    this.runtime.lastLeapDelta = undefined;
     this.runtime.waveGeneration = (this.runtime.waveGeneration ?? 0) + 1;
     this.runtime.enemies = spawnWave(this.save.floor, true);
     this.runtime.bossTimer = BOSS_TIME_LIMIT;
     this.runtime.playerHp = this.stats.maxHp;
     const boss = this.runtime.enemies[0];
-    this.pushLog(`邀战【${boss?.name ?? '妖王'}】`, 'boss');
+    this.pushLog(`直挑第 ${this.save.floor} 层妖王【${boss?.name ?? '妖王'}】`, 'boss');
     this.emitState();
+    return true;
+  }
+
+  challengeBossNow(): void {
+    this.challengeFloorBossNow();
   }
 
   getTrialMode(): TrialRunMode {
@@ -2098,9 +2134,10 @@ export class GameEngine {
     if (this.runtime.activeChallenge === null && this.runtime.activeTowerStage === null) return;
     this.runtime.activeTowerStage = null;
     this.runtime.activeChallenge = null;
-    this.save.wave = 1;
     this.resetRuntimeCombatState();
-    this.runtime.enemies = spawnWave(this.save.floor, false);
+    const startAtBoss = shouldStartFloorAtBoss(this.save, this.stats, this.save.floor);
+    this.save.wave = startAtBoss ? 5 : 1;
+    this.runtime.enemies = spawnWave(this.save.floor, startAtBoss);
     this.runtime.bossTimer = BOSS_TIME_LIMIT;
     this.runtime.playerHp = this.stats.maxHp;
     this.pushLog(`退出试炼，返回第 ${this.save.floor} 层`, 'system');
@@ -2123,10 +2160,11 @@ export class GameEngine {
     this.runtime.activeTowerStage = null;
     this.runtime.activeChallenge = null;
     this.save.floor = target;
-    this.save.wave = 1;
     this.recomputeStatsPreserveHp();
     this.resetRuntimeCombatState();
-    this.runtime.enemies = spawnWave(target, false);
+    const startAtBoss = shouldStartFloorAtBoss(this.save, this.stats, target);
+    this.save.wave = startAtBoss ? 5 : 1;
+    this.runtime.enemies = spawnWave(target, startAtBoss);
     this.runtime.bossTimer = BOSS_TIME_LIMIT;
     this.runtime.playerHp = this.stats.maxHp;
     this.scheduleSave();
@@ -2146,13 +2184,19 @@ export class GameEngine {
     this.runtime.activeTowerStage = null;
     this.runtime.activeChallenge = null;
     this.save.floor = target;
-    this.save.wave = 1;
     this.recomputeStatsPreserveHp();
     this.resetRuntimeCombatState();
-    this.runtime.enemies = spawnWave(target, false);
+    const startAtBoss = shouldStartFloorAtBoss(this.save, this.stats, target);
+    this.save.wave = startAtBoss ? 5 : 1;
+    this.runtime.enemies = spawnWave(target, startAtBoss);
     this.runtime.bossTimer = BOSS_TIME_LIMIT;
     this.runtime.playerHp = this.stats.maxHp;
-    this.pushLog(`移步至第 ${target} 层 · ${getSecretRealmTheme(target).name}`, 'system');
+    this.pushLog(
+      startAtBoss
+        ? `移步至第 ${target} 层 · ${getSecretRealmTheme(target).name}（直面妖王）`
+        : `移步至第 ${target} 层 · ${getSecretRealmTheme(target).name}`,
+      'system'
+    );
     this.scheduleSave();
     this.emitState();
     return true;

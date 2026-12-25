@@ -298,6 +298,7 @@ export interface SaveData {
   maxFloor: number;
   wave: number;
   autoAdvance: boolean;
+  bossRush?: boolean;
   autoBreakthrough: boolean;
   breakthroughFailStreak?: number;
   trialAutoRepeat?: boolean;
@@ -438,7 +439,8 @@ export interface RuntimeState {
   activeChallenge: ActiveChallengeState | null;
   recoveringTimer: number;
   floorTransitionTimer?: number;
-  floorTransitionMode?: 'advance' | 'repeat' | 'wave';
+  floorTransitionMode?: 'advance' | 'repeat' | 'wave' | 'leap';
+  lastLeapDelta?: number;
   waveGeneration?: number; // 波次/试炼切换递增代次，彻底杜绝跨波次追击穿伤
   bossTimer: number;
   swordIntentStacks?: number; // 剑道星域「剑意」当前层数（0~10）

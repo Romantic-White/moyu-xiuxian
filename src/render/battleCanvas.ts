@@ -1312,25 +1312,41 @@ export class BattleCanvas {
       );
       ctx.restore();
     } else if (!ch && transTimer > 0 && this.engine.runtime.floorTransitionMode !== 'wave') {
-      const isRepeat = this.engine.runtime.floorTransitionMode === 'repeat';
-      const boxW = Math.min(250, w * 0.6);
-      const boxH = 34;
+      const transMode = this.engine.runtime.floorTransitionMode;
+      const leapDelta = this.engine.runtime.lastLeapDelta ?? 0;
+      const isLeap = transMode === 'leap' && leapDelta > 1;
+      const isRepeat = transMode === 'repeat';
+      const boxW = isLeap ? Math.min(286, w * 0.74) : Math.min(250, w * 0.6);
+      const boxH = isLeap ? 36 : 34;
       const bx = (w - boxW) / 2;
       const by = h * 0.42 - boxH / 2;
       ctx.save();
-      ctx.fillStyle = 'rgba(12, 18, 24, 0.78)';
-      ctx.strokeStyle = isRepeat ? 'rgba(130, 217, 155, 0.58)' : 'rgba(242, 193, 90, 0.55)';
-      ctx.lineWidth = 1.4;
+      ctx.fillStyle = isLeap ? 'rgba(22, 18, 10, 0.86)' : 'rgba(12, 18, 24, 0.78)';
+      ctx.strokeStyle = isLeap
+        ? 'rgba(255, 210, 107, 0.82)'
+        : isRepeat
+          ? 'rgba(130, 217, 155, 0.58)'
+          : 'rgba(242, 193, 90, 0.55)';
+      ctx.lineWidth = isLeap ? 1.7 : 1.4;
+      if (isLeap) {
+        ctx.shadowColor = 'rgba(255, 210, 107, 0.32)';
+        ctx.shadowBlur = 10;
+      }
       ctx.beginPath();
       ctx.roundRect(bx, by, boxW, boxH, 8);
       ctx.fill();
       ctx.stroke();
+      ctx.shadowBlur = 0;
       ctx.font = '700 13.5px "JetBrains Mono", "PingFang SC", "Microsoft YaHei", sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillStyle = isRepeat ? '#9ef5b8' : '#ffe299';
+      ctx.fillStyle = isLeap ? '#ffe89c' : isRepeat ? '#9ef5b8' : '#ffe299';
       ctx.fillText(
-        isRepeat ? `重整妖潮 · 第 ${this.engine.save.floor} 层` : `踏入第 ${this.engine.save.floor} 层`,
+        isLeap
+          ? `碾压跃层 +${leapDelta} · 第 ${this.engine.save.floor} 层`
+          : isRepeat
+            ? `重整妖潮 · 第 ${this.engine.save.floor} 层`
+            : `踏入第 ${this.engine.save.floor} 层`,
         w / 2,
         by + boxH / 2
       );

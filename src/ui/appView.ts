@@ -145,10 +145,12 @@ export class AppView {
 
   private realmTitleEl!: HTMLElement;
   private floorTextEl!: HTMLElement;
-  private waveBadgeEl!: HTMLElement;
+  private waveBadgeEl!: HTMLButtonElement;
   private floorPrevBtn!: HTMLButtonElement;
   private floorNextBtn!: HTMLButtonElement;
+  private stageControlsEl!: HTMLElement;
   private autoAdvBtn!: HTMLButtonElement;
+  private bossRushBtnEl!: HTMLButtonElement;
   private bossChallengeBtn!: HTMLButtonElement;
 
   private playerHpTextEl!: HTMLElement;
@@ -265,11 +267,12 @@ export class AppView {
                     <button class="floor-num floor-jump-btn mono" type="button" data-ref="floor-text" data-action="open-floor-jump" title="点击快速跳层或直达28大秘境"></button>
                     <button class="step-btn" type="button" data-action="floor-next">▶</button>
                   </div>
-                  <span class="wave-badge mono" data-ref="wave-badge"></span>
+                  <button class="wave-badge mono" type="button" data-ref="wave-badge"></button>
                 </div>
-                <div class="stage-controls">
+                <div class="stage-controls" data-ref="stage-controls">
                   <button class="pill-toggle" type="button" data-action="toggle-auto">自动冲层</button>
-                  <button class="pill-boss" type="button" data-action="challenge-boss">邀战妖王</button>
+                  <button class="pill-toggle pill-boss-rush" type="button" data-action="boss-rush" title="开启后跳过小怪波次直接挑战每层妖王；配合「自动冲层」极速连挑妖王冲层，关闭「自动冲层」则原地连刷当前层妖王">直挑妖王</button>
+                  <button class="pill-boss hidden" type="button" data-action="challenge-boss">退出试炼</button>
                 </div>
               </div>
 
@@ -368,10 +371,12 @@ export class AppView {
 
     this.realmTitleEl = q('[data-ref="realm-title"]');
     this.floorTextEl = q('[data-ref="floor-text"]');
-    this.waveBadgeEl = q('[data-ref="wave-badge"]');
+    this.waveBadgeEl = q<HTMLButtonElement>('[data-ref="wave-badge"]');
     this.floorPrevBtn = q('[data-action="floor-prev"]');
     this.floorNextBtn = q('[data-action="floor-next"]');
+    this.stageControlsEl = q('[data-ref="stage-controls"]');
     this.autoAdvBtn = q('[data-action="toggle-auto"]');
+    this.bossRushBtnEl = q('[data-action="boss-rush"]');
     this.bossChallengeBtn = q('[data-action="challenge-boss"]');
 
     this.playerHpTextEl = q('[data-ref="player-hp-text"]');
@@ -470,11 +475,26 @@ export class AppView {
     this.floorPrevBtn.addEventListener('click', () => this.engine.changeFloor(-1));
     this.floorNextBtn.addEventListener('click', () => this.engine.changeFloor(1));
     this.autoAdvBtn.addEventListener('click', () => this.engine.toggleAutoAdvance());
+    this.bossRushBtnEl.addEventListener('click', () => this.engine.toggleBossRush());
+    this.waveBadgeEl.addEventListener('click', () => {
+      const ch = this.engine.runtime.activeChallenge;
+      const isTransition = (this.engine.runtime.floorTransitionTimer ?? 0) > 0;
+      if (
+        ch !== null ||
+        this.engine.save.bossRush ||
+        this.engine.save.wave >= 5 ||
+        isTransition ||
+        this.engine.runtime.recoveringTimer > 0
+      ) {
+        return;
+      }
+      this.engine.challengeFloorBossNow();
+    });
     this.bossChallengeBtn.addEventListener('click', () => {
       if (this.engine.runtime.activeChallenge !== null || this.engine.runtime.activeTowerStage !== null) {
         this.engine.exitChallenge();
       } else {
-        this.engine.challengeBossNow();
+        this.engine.challengeFloorBossNow();
       }
     });
     this.breakthroughBtn.addEventListener('click', () => this.engine.breakthrough());
@@ -880,8 +900,15 @@ export class AppView {
           : `围猎 · ${Math.ceil(runtime.bossTimer)}s`;
       }
       this.waveBadgeEl.classList.toggle('is-boss', true);
+      this.waveBadgeEl.classList.toggle('is-boss-rush', false);
+      this.waveBadgeEl.classList.toggle('is-leap', false);
+      this.waveBadgeEl.classList.toggle('clickable', false);
+      this.waveBadgeEl.disabled = true;
+      this.waveBadgeEl.title = '';
       this.floorPrevBtn.disabled = true;
       this.floorNextBtn.disabled = true;
+      this.stageControlsEl.classList.add('in-trial');
+      this.bossChallengeBtn.classList.remove('hidden');
       this.bossChallengeBtn.disabled = false;
       this.bossChallengeBtn.textContent = ch.autoNext
         ? '停止推关'
@@ -892,29 +919,64 @@ export class AppView {
       const theme = getSecretRealmTheme(save.floor);
       const isTransition = (runtime.floorTransitionTimer ?? 0) > 0;
       const transMode = runtime.floorTransitionMode;
+      const leapDelta = runtime.lastLeapDelta ?? 0;
+      const isLeap = isTransition && transMode === 'leap' && leapDelta > 1;
+      const bossRush = Boolean(save.bossRush);
       const fastClimbActive = isAscensionFastClimbFloor(save, stats, save.floor);
       const fastTag = fastClimbActive ? '疾行 · ' : '';
+      const canClickToBoss =
+        !bossRush && !isTransition && !hasBoss && save.wave < 5 && runtime.recoveringTimer <= 0;
       this.realmTitleEl.textContent = theme.name;
       this.floorTextEl.textContent = `第 ${save.floor} 层`;
       this.waveBadgeEl.textContent = isTransition
-        ? transMode === 'repeat'
-          ? `重整妖潮 · ${(runtime.floorTransitionTimer ?? 0).toFixed(1)}s`
-          : transMode === 'wave'
-            ? save.wave === 5
-              ? `${fastTag}妖王现身中`
-              : `${fastTag}波次 ${save.wave}/4`
-            : `${fastTag}踏入新层 · ${(runtime.floorTransitionTimer ?? 0).toFixed(1)}s`
-        : hasBoss
-          ? `${fastTag}妖王 · ${Math.ceil(runtime.bossTimer)}s`
-          : `${fastTag}波次 ${save.wave}/4`;
-      this.waveBadgeEl.classList.toggle('is-boss', (hasBoss && !isTransition) || (isTransition && transMode === 'wave' && save.wave === 5));
+        ? isLeap
+          ? `跃层 +${leapDelta} · ${(runtime.floorTransitionTimer ?? 0).toFixed(1)}s`
+          : transMode === 'repeat'
+            ? bossRush
+              ? `连刷妖王 · ${(runtime.floorTransitionTimer ?? 0).toFixed(1)}s`
+              : `重整妖潮 · ${(runtime.floorTransitionTimer ?? 0).toFixed(1)}s`
+            : transMode === 'wave'
+              ? save.wave === 5
+                ? `${fastTag}妖王现身中`
+                : `${fastTag}波次 ${save.wave}/4`
+              : bossRush
+                ? `${fastTag}直挑新层 · ${(runtime.floorTransitionTimer ?? 0).toFixed(1)}s`
+                : `${fastTag}踏入新层 · ${(runtime.floorTransitionTimer ?? 0).toFixed(1)}s`
+        : bossRush
+          ? hasBoss
+            ? `直挑妖王 · ${Math.ceil(runtime.bossTimer)}s`
+            : `直挑妖王 · ${alive.length}敌`
+          : hasBoss
+            ? `${fastTag}妖王 · ${Math.ceil(runtime.bossTimer)}s`
+            : `${fastTag}波次 ${save.wave}/4`;
+      this.waveBadgeEl.classList.toggle('is-leap', isLeap);
+      this.waveBadgeEl.classList.toggle('is-boss-rush', !isLeap && bossRush);
+      this.waveBadgeEl.classList.toggle(
+        'is-boss',
+        !isLeap && !bossRush && ((hasBoss && !isTransition) || (isTransition && transMode === 'wave' && save.wave === 5))
+      );
+      this.waveBadgeEl.classList.toggle('clickable', canClickToBoss);
+      this.waveBadgeEl.disabled = !canClickToBoss;
+      this.waveBadgeEl.title = canClickToBoss
+        ? '点击立即跳过当前小怪波次，直接挑战本层妖王'
+        : bossRush
+          ? '直挑妖王已开启：跳过小怪波次直接迎战每层妖王'
+          : '';
       this.floorPrevBtn.disabled = save.floor <= 1;
       this.floorNextBtn.disabled = save.floor >= save.maxFloor;
-      this.bossChallengeBtn.disabled = hasBoss || runtime.recoveringTimer > 0 || isTransition;
-      this.bossChallengeBtn.textContent = '邀战妖王';
+      this.stageControlsEl.classList.remove('in-trial');
+      this.bossChallengeBtn.classList.add('hidden');
+      this.bossChallengeBtn.disabled = true;
     }
     this.autoAdvBtn.classList.toggle('active', save.autoAdvance);
     this.autoAdvBtn.textContent = save.autoAdvance ? '自动冲层' : '稳健挂机';
+    this.autoAdvBtn.setAttribute('aria-pressed', String(save.autoAdvance));
+    this.autoAdvBtn.title = save.autoAdvance
+      ? '已开启自动冲层：击败妖王后自动进入下一层（战力碾压时自动连跃多层）；点击切换为原地稳健挂机'
+      : '当前已暂停自动冲层：击败妖王后留在本层循环挂机；点击开启自动冲层';
+    const bossRushOn = Boolean(save.bossRush);
+    this.bossRushBtnEl.classList.toggle('active', bossRushOn);
+    this.bossRushBtnEl.setAttribute('aria-pressed', String(bossRushOn));
 
     const hpPct = Math.max(0, Math.min(100, (runtime.playerHp / stats.maxHp) * 100));
     const shieldPct = Math.max(0, Math.min(100, (runtime.playerShield / stats.maxHp) * 100));
@@ -1006,18 +1068,31 @@ export class AppView {
       this.enemyHpFillEl.style.width = '0%';
     } else if (!ch && (runtime.floorTransitionTimer ?? 0) > 0) {
       const mode = runtime.floorTransitionMode;
-      this.enemyNameEl.textContent =
-        mode === 'repeat'
-          ? `重整妖潮 · 第 ${save.floor} 层`
+      const leapDelta = runtime.lastLeapDelta ?? 0;
+      const isLeap = mode === 'leap' && leapDelta > 1;
+      this.enemyNameEl.textContent = isLeap
+        ? `碾压跃层 +${leapDelta} · 第 ${save.floor} 层`
+        : mode === 'repeat'
+          ? save.bossRush
+            ? `妖王重聚 · 第 ${save.floor} 层`
+            : `重整妖潮 · 第 ${save.floor} 层`
           : mode === 'wave'
             ? save.wave === 5
               ? `第 ${save.floor} 层妖王现身中`
               : `第 ${save.floor} 层 · 波次 ${save.wave}/4`
             : `踏入第 ${save.floor} 层`;
-      this.enemyNameEl.style.color = mode === 'repeat' ? '#82d99b' : '#f4d38d';
+      this.enemyNameEl.style.color = isLeap ? '#ffe89c' : mode === 'repeat' ? '#82d99b' : '#f4d38d';
       this.enemyNameEl.classList.remove('is-boss');
       this.enemySubEl.textContent = `${(runtime.floorTransitionTimer ?? 0).toFixed(1)}s 后遇敌`;
-      this.enemyHpTextEl.textContent = mode === 'repeat' ? '同层妖潮重聚中' : mode === 'wave' ? '下波妖兽来袭' : '御剑前行中';
+      this.enemyHpTextEl.textContent = isLeap
+        ? `实力碾压，连跃 ${leapDelta} 层`
+        : mode === 'repeat'
+          ? save.bossRush
+            ? '同层妖王再临中'
+            : '同层妖潮重聚中'
+          : mode === 'wave'
+            ? '下波妖兽来袭'
+            : '御剑前行中';
       this.enemyHpFillEl.style.width = '0%';
     }
     this.dpsTextEl.textContent = `秒伤 ${formatNum(runtime.dpsSample)}`;

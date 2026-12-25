@@ -59,12 +59,17 @@ export const BOSS_TIME_LIMIT = 50;
 export const TOWER_TIME_LIMIT = 60;
 const RECOVER_DURATION = 2.8;
 const FLOOR_ADVANCE_DELAY = 0.5;
+const OVERKILL_LEAP_TRANSITION_DELAY = 0.16;
 const FAST_CLIMB_TRANSITION_DELAY = 0.08;
 const WAVE_TRANSITION_DELAY = 0.18;
-const ASCENSION_START_PCT = 0.15;
-const ASCENSION_LEAP_PCT = 0.05;
-const ASCENSION_FAST_CLIMB_READINESS = 1.35;
-const ASCENSION_LEAP_READINESS = 1.5;
+const ASCENSION_START_PCT = 0.25;
+const ASCENSION_LEAP_PCT = 0.1;
+const ASCENSION_START_READINESS = 1.35;
+const ASCENSION_FAST_CLIMB_READINESS = 1.2;
+const ASCENSION_LEAP_READINESS = 1.28;
+const OVERKILL_TRIGGER_READINESS = 1.55;
+const OVERKILL_TARGET_READINESS = 1.28;
+const OVERKILL_BOSS_SKIP_READINESS = 1.75;
 const MUTANT_SPAWN_CHANCE = 0.08;
 let enemyUid = 1;
 
@@ -764,18 +769,18 @@ export function roundToNiceStep(raw: number): number {
   return Math.round(raw / 10000) * 10000;
 }
 
-/** 飞升后保底起步层理论上限（历史最高层 × 15%，取最近整十/整百/整千，严格低于历史最高层） */
+/** 飞升后保底起步层理论上限（历史最高层 × 25%，取最近整十/整百/整千，严格低于历史最高层） */
 export function getAscensionStartFloorCap(bestFloor: number): number {
   const best = Math.max(0, Math.floor(bestFloor));
   if (best < 10) return 1;
   return Math.max(1, Math.min(best - 1, roundToNiceStep(best * ASCENSION_START_PCT)));
 }
 
-/** 轮回疾行单次跃层理论上限（历史最高层 × 5%，取最近整十/整百/整千） */
+/** 轮回疾行单次跃层理论上限（历史最高层 × 10%，最低 5 层，取最近整十/整百/整千） */
 export function getAscensionLeapCap(bestFloor: number): number {
   const best = Math.max(0, Math.floor(bestFloor));
   if (best < 5) return 1;
-  return Math.max(2, Math.min(best - 1, roundToNiceStep(best * ASCENSION_LEAP_PCT)));
+  return Math.max(1, Math.min(best - 1, Math.max(5, roundToNiceStep(best * ASCENSION_LEAP_PCT))));
 }
 
 /** 判断指定层是否处于兵解飞升后「轮回疾行」碾压重爬区间（仅限已征服旧层且开启自动推进） */
@@ -786,23 +791,33 @@ export function isAscensionFastClimbFloor(save: SaveData, stats: ComputedStats, 
   return estimateFloorReadiness(targetFloor, save, stats) >= ASCENSION_FAST_CLIMB_READINESS;
 }
 
+/** 判断落入目标层时是否直接跳过小怪波次进入第 5 波妖王战（直挑妖王 / 轮回疾行 / 战力碾压） */
+export function shouldStartFloorAtBoss(save: SaveData, stats: ComputedStats, targetFloor: number): boolean {
+  if (save.bossRush) return true;
+  if (isAscensionFastClimbFloor(save, stats, targetFloor)) return true;
+  if (save.autoAdvance && estimateFloorReadiness(targetFloor, save, stats) >= OVERKILL_BOSS_SKIP_READINESS) {
+    return true;
+  }
+  return false;
+}
+
 /**
  * 飞升后保底起步层计算（融合方案 B）：
- * 上限为历史最高层 × 15%（取整十/整百/整千）；按当前飞升后实战能力 O(log N) 二分查找
+ * 上限为历史最高层 × 25%（取整十/整百/整千）；按当前飞升后实战能力 O(log N) 二分查找
  * [1, startCap] 内可轻松碾压的最高安全层直接起步；若战力不足则自动落在实际能打过的最高层。
  */
 export function calcAscensionStartFloor(save: SaveData, stats: ComputedStats): number {
   const best = Math.max(0, Math.floor(save.ascensionBestFloor ?? 0));
   const cap = getAscensionStartFloorCap(best);
   if (cap <= 1) return 1;
-  if (estimateFloorReadiness(2, save, stats) < ASCENSION_LEAP_READINESS) return 1;
+  if (estimateFloorReadiness(2, save, stats) < ASCENSION_START_READINESS) return 1;
 
   let lo = 2;
   let hi = cap;
   let ans = 1;
   while (lo <= hi) {
     const mid = Math.floor((lo + hi) * 0.5);
-    if (estimateFloorReadiness(mid, save, stats) >= ASCENSION_LEAP_READINESS) {
+    if (estimateFloorReadiness(mid, save, stats) >= ASCENSION_START_READINESS) {
       ans = mid;
       lo = mid + 1;
     } else {
@@ -815,8 +830,8 @@ export function calcAscensionStartFloor(save: SaveData, stats: ComputedStats): n
 /**
  * 轮回疾行 · 动态百分比跃层步幅计算（融合方案 A）：
  * 仅在自动推进且当前层低于历史飞升最高层（ascensionBestFloor）时生效；
- * 单次跃层上限为历史最高层 × 5%（取整十/整百/整千），并用 O(log N) 二分查找在
- * [1, min(leapCap, best - floor)] 内定位当前战力可碾压的最大步幅，战力不足则跳至力所能及的安全层。
+ * 单次跃层上限为历史最高层 × 10%（最低 5 层，取整十/整百/整千），并用 O(log N) 二分查找在
+ * [1, min(leapCap, best - floor)] 内定位当前战力可稳健碾压的最大步幅。
  */
 function calcAscensionLeap(save: SaveData, stats: ComputedStats): number {
   if (!save.autoAdvance) return 1;
@@ -833,6 +848,33 @@ function calcAscensionLeap(save: SaveData, stats: ComputedStats): number {
   while (lo <= hi) {
     const mid = Math.floor((lo + hi) * 0.5);
     if (estimateFloorReadiness(save.floor + mid, save, stats) >= ASCENSION_LEAP_READINESS) {
+      leap = mid;
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  return leap;
+}
+
+/**
+ * 常规/破纪录后期碾压跃层（首次飞升前及突破历史最高层后均生效）：
+ * 自动冲层开启且对下一层具备明显碾压余量（readiness >= 1.55）时，
+ * 在动态上限 maxOverkillStep 内二分搜索 readiness >= 1.28 的最高安全目标层直跃。
+ */
+function calcOverkillLeap(save: SaveData, stats: ComputedStats): number {
+  if (!save.autoAdvance) return 1;
+  const floor = Math.max(1, save.floor);
+  if (estimateFloorReadiness(floor + 1, save, stats) < OVERKILL_TRIGGER_READINESS) return 1;
+  const maxOverkillStep = Math.max(3, Math.min(80, Math.floor(floor * 0.05) + 4));
+  if (estimateFloorReadiness(floor + 2, save, stats) < OVERKILL_TARGET_READINESS) return 1;
+
+  let lo = 2;
+  let hi = maxOverkillStep;
+  let leap = 1;
+  while (lo <= hi) {
+    const mid = Math.floor((lo + hi) * 0.5);
+    if (estimateFloorReadiness(floor + mid, save, stats) >= OVERKILL_TARGET_READINESS) {
       leap = mid;
       lo = mid + 1;
     } else {
@@ -943,9 +985,10 @@ function handleWaveCleared(
       }
       runtime.activeTowerStage = null;
       runtime.activeChallenge = null;
-      save.wave = 1;
+      const startBoss = shouldStartFloorAtBoss(save, stats, save.floor);
+      save.wave = startBoss ? 5 : 1;
       runtime.playerHp = Math.min(stats.maxHp, runtime.playerHp + Math.round(stats.maxHp * 0.5));
-      runtime.enemies = spawnWave(save.floor, false);
+      runtime.enemies = spawnWave(save.floor, startBoss);
       runtime.bossTimer = BOSS_TIME_LIMIT;
       return;
     }
@@ -1008,9 +1051,10 @@ function handleWaveCleared(
         return;
       }
       runtime.activeChallenge = null;
-      save.wave = 1;
+      const startBoss = shouldStartFloorAtBoss(save, stats, save.floor);
+      save.wave = startBoss ? 5 : 1;
       runtime.playerHp = stats.maxHp;
-      runtime.enemies = spawnWave(save.floor, false);
+      runtime.enemies = spawnWave(save.floor, startBoss);
       runtime.bossTimer = BOSS_TIME_LIMIT;
       return;
     }
@@ -1096,9 +1140,10 @@ function handleWaveCleared(
         return;
       }
       runtime.activeChallenge = null;
-      save.wave = 1;
+      const startBoss = shouldStartFloorAtBoss(save, stats, save.floor);
+      save.wave = startBoss ? 5 : 1;
       runtime.playerHp = stats.maxHp;
-      runtime.enemies = spawnWave(save.floor, false);
+      runtime.enemies = spawnWave(save.floor, startBoss);
       runtime.bossTimer = BOSS_TIME_LIMIT;
       return;
     }
@@ -1199,9 +1244,10 @@ function handleWaveCleared(
         return;
       }
       runtime.activeChallenge = null;
-      save.wave = 1;
+      const startBoss = shouldStartFloorAtBoss(save, stats, save.floor);
+      save.wave = startBoss ? 5 : 1;
       runtime.playerHp = stats.maxHp;
-      runtime.enemies = spawnWave(save.floor, false);
+      runtime.enemies = spawnWave(save.floor, startBoss);
       runtime.bossTimer = BOSS_TIME_LIMIT;
       return;
     }
@@ -1209,9 +1255,10 @@ function handleWaveCleared(
 
   if (runtime.activeTowerStage !== null) {
     runtime.activeTowerStage = null;
-    save.wave = 1;
+    const startBoss = shouldStartFloorAtBoss(save, stats, save.floor);
+    save.wave = startBoss ? 5 : 1;
     runtime.playerHp = Math.min(stats.maxHp, runtime.playerHp + Math.round(stats.maxHp * 0.5));
-    runtime.enemies = spawnWave(save.floor, false);
+    runtime.enemies = spawnWave(save.floor, startBoss);
     runtime.bossTimer = BOSS_TIME_LIMIT;
     return;
   }
@@ -1220,7 +1267,9 @@ function handleWaveCleared(
   if (wasBossWave) {
     if (save.autoAdvance) {
       const prevFloor = save.floor;
-      const leap = calcAscensionLeap(save, stats);
+      const ascensionLeap = calcAscensionLeap(save, stats);
+      const overkillLeap = calcOverkillLeap(save, stats);
+      const leap = Math.max(ascensionLeap, overkillLeap);
       const nextFloor = prevFloor + leap;
       if (leap > 1) {
         const skippedFloors = leap - 1;
@@ -1263,43 +1312,69 @@ function handleWaveCleared(
         save.herbs = safeAdd(save.herbs, skipHerbs, SAFE_RESOURCE_CAP);
         save.totalKills += skippedFloors * 4;
         save.totalBossKills += skippedFloors;
-        cb.onLog(`轮回疾行：碾压跃升 +${leap} 层（直达第 ${nextFloor} 层）`, 'realm');
+        const isAscensionLeap = ascensionLeap > 1 && ascensionLeap >= overkillLeap;
+        cb.onLog(
+          isAscensionLeap
+            ? `轮回疾行 · 碾压跃层 +${leap} → 第 ${nextFloor} 层！`
+            : `碾压跃层 +${leap} → 第 ${nextFloor} 层！`,
+          'realm'
+        );
       } else {
         cb.onLog(`踏入第 ${nextFloor} 层`, 'realm');
       }
       save.floor = nextFloor;
       save.maxFloor = Math.max(save.maxFloor, nextFloor);
       cb.onStatsDirty?.();
+      const best = Math.max(0, Math.floor(save.ascensionBestFloor ?? 0));
       const fastClimb = isAscensionFastClimbFloor(save, stats, nextFloor);
-      save.wave = fastClimb ? 5 : 1;
+      const belowBest = best > 0 && nextFloor < best;
+      const skipToBoss = shouldStartFloorAtBoss(save, stats, nextFloor);
+      save.wave = skipToBoss ? 5 : 1;
       runtime.playerHp = Math.min(stats.maxHp, runtime.playerHp + Math.round(stats.maxHp * 0.4));
       runtime.enemies = [];
-      runtime.floorTransitionTimer = fastClimb ? FAST_CLIMB_TRANSITION_DELAY : FLOOR_ADVANCE_DELAY;
-      runtime.floorTransitionMode = 'advance';
+      if (leap > 1) {
+        runtime.floorTransitionMode = 'leap';
+        runtime.lastLeapDelta = leap;
+        runtime.floorTransitionTimer = fastClimb ? FAST_CLIMB_TRANSITION_DELAY : OVERKILL_LEAP_TRANSITION_DELAY;
+      } else {
+        runtime.floorTransitionMode = 'advance';
+        runtime.lastLeapDelta = undefined;
+        runtime.floorTransitionTimer = fastClimb
+          ? FAST_CLIMB_TRANSITION_DELAY
+          : belowBest
+            ? OVERKILL_LEAP_TRANSITION_DELAY
+            : FLOOR_ADVANCE_DELAY;
+      }
       runtime.bossTimer = BOSS_TIME_LIMIT;
       return;
     }
     if (save.floor >= save.maxFloor) {
       save.maxFloor = save.floor + 1;
     }
-    // 稳健挂机重复同层：妖王击杀后同样计 0.5s 过渡节拍，杜绝高秒伤一秒刷十几层
-    save.wave = 1;
+    // 稳健挂机重复同层：妖王击杀后计 0.5s 过渡节拍，若开启直挑妖王则跳过小怪波次续刷妖王
+    save.wave = save.bossRush ? 5 : 1;
     runtime.playerHp = Math.min(stats.maxHp, runtime.playerHp + Math.round(stats.maxHp * 0.4));
     runtime.enemies = [];
     runtime.floorTransitionTimer = FLOOR_ADVANCE_DELAY;
     runtime.floorTransitionMode = 'repeat';
+    runtime.lastLeapDelta = undefined;
     runtime.bossTimer = BOSS_TIME_LIMIT;
     return;
   }
 
   // 普通波次 1→2→3→4→5（妖王）：无论自动冲层还是稳健挂机皆完整产出本层妖王，并保留 0.18s 波次衔接节拍；
-  // 兵解飞升后重爬旧层处于「轮回疾行」碾压区间时，清完首波直接切入妖王战
+  // 兵解飞升后处于「轮回疾行」区间或战力大幅碾压（readiness >= 1.75）时，清完当前波直接切入妖王战
   runtime.playerHp = Math.min(stats.maxHp, runtime.playerHp + Math.round(stats.maxHp * 0.12));
   const fastClimbWave = save.wave < 5 && isAscensionFastClimbFloor(save, stats, save.floor);
-  save.wave = fastClimbWave ? 5 : save.wave < 4 ? save.wave + 1 : 5;
+  const overkillSkipWave =
+    save.wave < 5 &&
+    save.autoAdvance &&
+    estimateFloorReadiness(save.floor, save, stats) >= OVERKILL_BOSS_SKIP_READINESS;
+  save.wave = fastClimbWave || overkillSkipWave ? 5 : save.wave < 4 ? save.wave + 1 : 5;
   runtime.enemies = [];
   runtime.floorTransitionTimer = fastClimbWave ? FAST_CLIMB_TRANSITION_DELAY : WAVE_TRANSITION_DELAY;
   runtime.floorTransitionMode = 'wave';
+  runtime.lastLeapDelta = undefined;
   runtime.bossTimer = BOSS_TIME_LIMIT;
 }
 
@@ -2261,8 +2336,9 @@ export function stepCombat(
     if (runtime.recoveringTimer <= 0) {
       runtime.playerHp = stats.maxHp;
       runtime.playerShield = 0;
-      save.wave = 1;
-      runtime.enemies = spawnWave(save.floor, false);
+      const isBoss = save.wave === 5;
+      runtime.enemies = spawnWave(save.floor, isBoss);
+      runtime.bossTimer = BOSS_TIME_LIMIT;
       cb.onVisual({ type: 'player_recover', label: '调息圆满' });
     }
     return;
@@ -2300,12 +2376,13 @@ export function stepCombat(
     return;
   }
 
-  // 推层 / 重复同层妖王（0.5s）及波次衔接（0.18s）节拍计时
+  // 推层 / 重复同层妖王（0.5s）、跃层（0.16s/0.08s）及波次衔接（0.18s）节拍计时
   if (!runtime.activeChallenge && (runtime.floorTransitionTimer ?? 0) > 0) {
     runtime.floorTransitionTimer = Math.max(0, (runtime.floorTransitionTimer ?? 0) - dt);
     if (runtime.floorTransitionTimer <= 1e-4) {
       runtime.floorTransitionTimer = 0;
       runtime.floorTransitionMode = undefined;
+      runtime.lastLeapDelta = undefined;
       const isBoss = save.wave === 5;
       runtime.enemies = spawnWave(save.floor, isBoss);
       runtime.bossTimer = BOSS_TIME_LIMIT;
@@ -2357,20 +2434,35 @@ export function stepCombat(
         runtime.bossTimer = BOSS_TIME_LIMIT;
         return;
       }
-      if (save.floor > 1) {
+      const prevFloor = save.floor;
+      save.autoAdvance = false;
+      bumpWaveGeneration(runtime);
+      runtime.floorTransitionTimer = 0;
+      runtime.floorTransitionMode = undefined;
+      runtime.lastLeapDelta = undefined;
+      if (prevFloor > 1) {
         const retreat = Math.max(1, computeSmartRetreatDelta(save, stats));
-        save.floor = Math.max(1, save.floor - retreat);
+        save.floor = Math.max(1, prevFloor - retreat);
         cb.onStatsDirty?.();
+        const canBossRushSafe =
+          Boolean(save.bossRush) &&
+          (save.floor > 1 || estimateFloorReadiness(1, save, stats) >= 1.25);
+        save.wave = canBossRushSafe ? 5 : 1;
         cb.onLog(`超时未斩妖王，退守第 ${save.floor} 层稳健挂机`, 'system');
       } else {
-        cb.onLog(`超时未斩妖王，调息后再战第 1 层`, 'system');
+        // 已在第 1 层无法再退：强制回第 1 波小怪积攒实力，防止直挑妖王死循环
+        save.wave = 1;
+        cb.onLog(
+          save.bossRush
+            ? `超时未斩第 1 层妖王，切回小怪波次积攒实力`
+            : `超时未斩妖王，调息后再战第 1 层`,
+          'system'
+        );
       }
-      save.autoAdvance = false;
-      save.wave = 1;
       runtime.playerHp = stats.maxHp;
       runtime.playerShield = 0;
       runtime.bossTimer = BOSS_TIME_LIMIT;
-      runtime.enemies = spawnWave(save.floor, false);
+      runtime.enemies = spawnWave(save.floor, save.wave === 5);
       return;
     }
   }
@@ -2588,18 +2680,26 @@ export function stepCombat(
             : `镇妖塔第 ${runtime.activeTowerStage} 重`;
           runtime.activeTowerStage = null;
           runtime.activeChallenge = null;
+          save.wave = 1;
           runtime.recoveringTimer = 1.6;
           cb.onLog(`不敌${modeLabel}，退回第 ${save.floor} 层调息`, 'system');
           return;
         }
         runtime.recoveringTimer = RECOVER_DURATION;
         const wasBoss = runtime.enemies.some((e) => e.isBoss);
+        const prevFloor = save.floor;
         save.autoAdvance = false;
-        save.wave = 1;
-        if (save.floor > 1) {
+        runtime.floorTransitionTimer = 0;
+        runtime.floorTransitionMode = undefined;
+        runtime.lastLeapDelta = undefined;
+        if (prevFloor > 1) {
           const retreat = Math.max(1, computeSmartRetreatDelta(save, stats));
-          save.floor = Math.max(1, save.floor - retreat);
+          save.floor = Math.max(1, prevFloor - retreat);
           cb.onStatsDirty?.();
+          const canBossRushSafe =
+            Boolean(save.bossRush) &&
+            (save.floor > 1 || estimateFloorReadiness(1, save, stats) >= 1.25);
+          save.wave = canBossRushSafe ? 5 : 1;
           if (retreat >= 10) {
             cb.onLog(`战力差距较大，智能回退 ${retreat} 层至第 ${save.floor} 层稳健挂机`, 'system');
           } else if (wasBoss) {
@@ -2608,7 +2708,14 @@ export function stepCombat(
             cb.onLog(`气血耗尽，退守第 ${save.floor} 层稳健挂机`, 'system');
           }
         } else {
-          cb.onLog(`气血耗尽，调息后再战第 1 层`, 'system');
+          // 已在第 1 层无法再退：强制回第 1 波小怪，杜绝直挑妖王在第 1 层死循环
+          save.wave = 1;
+          cb.onLog(
+            wasBoss && save.bossRush
+              ? `不敌第 1 层妖王，调息后切回小怪波次积攒实力`
+              : `气血耗尽，调息后再战第 1 层`,
+            'system'
+          );
         }
         return;
       }
