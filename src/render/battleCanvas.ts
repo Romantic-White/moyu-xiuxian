@@ -390,7 +390,7 @@ export class BattleCanvas {
   }
 
   private getPlayerAnchor(): { x: number; y: number } {
-    return { x: this.width * 0.22, y: this.height * 0.77 };
+    return { x: this.width * 0.24, y: this.height * 0.77 };
   }
 
   /** 1vN 右侧妖兽编队 4 站位（稳落石台，前排主攻 + 上中下三路合围） */
@@ -1519,140 +1519,139 @@ export class BattleCanvas {
 
     switch (skin.backFormation) {
       case 'sword_fan': {
-        // 青衫剑修：青莲飞剑半月扇阵（全在角色后方，出招时齐齐前刺）
+        // 青衫剑修：青莲飞剑半月扇阵（清晰拉开与衣袖距离，完整露出剑柄流苏与剑锋）
         if (layer !== 'back') return;
         const n = Math.min(5, Math.max(1, count));
         for (let i = 0; i < n; i += 1) {
           const offset = i - (n - 1) / 2;
           const hover = Math.sin(t * 3.6 + i * 1.1) * 3.2 * s;
-          const wx = x - (34 + Math.abs(offset) * 5.5) * s + lunge * 22 * s;
-          const wy = y - 34 * s + offset * 14 * s + hover;
-          // 原图右上 45° -> 顺时针 +45° 指正右，叠加扇形微倾
-          const rot = Math.PI / 4 + offset * 0.12 - lunge * 0.08;
-          this.drawWeaponSprite(skin, wx, wy, baseSize * 0.96, rot, 0.96);
+          const wx = x - (56 + Math.abs(offset) * 5.5) * s + lunge * 22 * s;
+          const wy = y - 40 * s + offset * 15 * s + hover;
+          const rot = Math.PI / 4 + offset * 0.14 - lunge * 0.08;
+          this.drawWeaponSprite(skin, wx, wy, baseSize * 0.96, rot, 0.98);
         }
         break;
       }
       case 'orbit_halo': {
-        // 金丹道尊：主金丹八卦印悬于身后上方缓缓自旋 + 辅印环绕
+        // 金丹道尊：主金丹八卦印清晰悬于身后左上方缓缓自旋 + 宽轨辅印环绕
         const n = Math.min(3, Math.max(1, Math.ceil(count * 0.6)));
         if (layer === 'back') {
-          const mainX = x - 34 * s + lunge * 10 * s;
-          const mainY = y - 46 * s + Math.sin(t * 2.6) * 3.5 * s;
-          this.drawWeaponSprite(skin, mainX, mainY, baseSize * 1.15, t * 0.75 + lunge * 1.2, 0.96);
+          const mainX = x - 52 * s + lunge * 10 * s;
+          const mainY = y - 56 * s + Math.sin(t * 2.6) * 3.5 * s;
+          this.drawWeaponSprite(skin, mainX, mainY, baseSize * 1.14, t * 0.75 + lunge * 1.2, 0.98);
         }
         for (let i = 1; i < n; i += 1) {
           const ang = t * 1.45 + (i - 1) * Math.PI;
-          const isFront = Math.sin(ang) > 0.25;
+          const isFront = Math.sin(ang) > 0.3;
           if ((layer === 'front') !== isFront) continue;
-          const ox = x - 8 * s + Math.cos(ang) * 44 * s;
-          const oy = y - 30 * s + Math.sin(ang) * 14 * s;
-          this.drawWeaponSprite(skin, ox, oy, baseSize * (isFront ? 0.68 : 0.6), -t * 1.8, isFront ? 0.92 : 0.78);
+          const ox = x - 8 * s + Math.cos(ang) * 60 * s;
+          const oy = y - 34 * s + Math.sin(ang) * 16 * s;
+          this.drawWeaponSprite(skin, ox, oy, baseSize * (isFront ? 0.68 : 0.62), -t * 1.8, isFront ? 0.94 : 0.84);
         }
         break;
       }
       case 'crossed_guard': {
-        // 镇魔剑仙：重刃护背阵列（威严斜立，攻击时重劈前压）
+        // 镇魔剑仙：重刃护背阵列（拉开距离昂扬斜立，剑锋完整露出不与身躯重叠）
         if (layer !== 'back') return;
         const n = Math.min(4, Math.max(2, count));
         for (let i = 0; i < n; i += 1) {
           const offset = i - (n - 1) / 2;
           const hover = Math.sin(t * 2.8 + i * 1.4) * 2.8 * s;
-          const wx = x - (34 + Math.abs(offset) * 6) * s + lunge * 24 * s;
-          const wy = y - 38 * s + offset * 14 * s + hover;
-          const rot = Math.PI / 4 - 0.35 + offset * 0.2 + lunge * 0.45;
-          this.drawWeaponSprite(skin, wx, wy, baseSize * 1.06, rot, 0.96);
+          const wx = x - (56 + Math.abs(offset) * 6.5) * s + lunge * 24 * s;
+          const wy = y - 44 * s + offset * 15.5 * s + hover;
+          const rot = Math.PI / 4 - 0.52 + offset * 0.16 + lunge * 0.45;
+          this.drawWeaponSprite(skin, wx, wy, baseSize * 1.06, rot, 0.98);
         }
         break;
       }
       case 'crystal_ring': {
-        // 太虚剑祖：贴图背后已自带 3 柄青剑，外圈再环绕 2~4 柄冰晶飞剑组成立体剑阵（不遮挡立绘）
+        // 太虚剑祖：大半径外圈立体冰晶剑阵，完全避开立绘身躯与背后自带三剑
         const n = Math.min(4, Math.max(2, count));
         for (let i = 0; i < n; i += 1) {
           const ang = t * 1.35 + (i * Math.PI * 2) / n;
-          const isFront = Math.sin(ang) > 0.35;
+          const isFront = Math.sin(ang) > 0.4;
           if ((layer === 'front') !== isFront) continue;
-          const ox = x - 4 * s + Math.cos(ang) * 48 * s + lunge * 14 * s;
-          const oy = y - 34 * s + Math.sin(ang) * 17 * s;
+          const ox = x - 6 * s + Math.cos(ang) * 62 * s + lunge * 14 * s;
+          const oy = y - 38 * s + Math.sin(ang) * 20 * s;
           const rot = Math.PI / 4 + Math.sin(ang) * 0.22;
-          this.drawWeaponSprite(skin, ox, oy, baseSize * (isFront ? 0.9 : 0.8), rot, isFront ? 0.92 : 0.82);
+          this.drawWeaponSprite(skin, ox, oy, baseSize * (isFront ? 0.9 : 0.82), rot, isFront ? 0.94 : 0.86);
         }
         break;
       }
       case 'war_arsenal': {
-        // 洪荒战尊：焚天龙戟斜列披风之后，出招猛然前倾突刺
+        // 洪荒战尊：焚天龙戟在披风外侧霸气斜列，炽焰戟刃完全清晰外露
         if (layer !== 'back') return;
         const n = Math.min(3, Math.max(2, Math.ceil(count * 0.7)));
         for (let i = 0; i < n; i += 1) {
           const offset = i - (n - 1) / 2;
           const hover = Math.sin(t * 3.1 + i * 1.5) * 3 * s;
-          const wx = x - (35 + Math.abs(offset) * 5) * s + lunge * 25 * s;
-          const wy = y - 40 * s + offset * 16 * s + hover;
-          const rot = 0.22 + offset * 0.26 + lunge * 0.55;
-          this.drawWeaponSprite(skin, wx, wy, baseSize * 1.12, rot, 0.98);
+          const wx = x - (58 + Math.abs(offset) * 6) * s + lunge * 25 * s;
+          const wy = y - 46 * s + offset * 16.5 * s + hover;
+          const rot = 0.08 + offset * 0.24 + lunge * 0.52;
+          this.drawWeaponSprite(skin, wx, wy, baseSize * 1.1, rot, 0.98);
         }
         break;
       }
       case 'bell_chime': {
-        // 万妖共主：青灵御兽铃凌空悬摆，出招时清脆摇荡
+        // 万妖共主：青灵御兽铃清晰凌空悬摆于左后与高空，不与鹿角和青袍重叠
         if (layer !== 'back') return;
         const n = Math.min(3, Math.max(1, Math.ceil(count * 0.65)));
         const anchors: Array<[number, number, number]> = [
-          [-38, -48, 1.02],
-          [-20, -68, 0.82],
-          [-46, -24, 0.8],
+          [-56, -54, 1.0],
+          [-38, -78, 0.82],
+          [-64, -26, 0.82],
         ];
         for (let i = 0; i < n; i += 1) {
           const [ax, ay, sc] = anchors[i];
           const hover = Math.sin(t * 3.2 + i * 2.1) * 3.8 * s;
           const swing = Math.sin(t * 3.6 + i * 1.7) * 0.16 + Math.sin(lunge * Math.PI * 3) * 0.28;
-          this.drawWeaponSprite(skin, x + ax * s + lunge * 8 * s, y + ay * s + hover, baseSize * sc, swing, 0.96);
+          this.drawWeaponSprite(skin, x + ax * s + lunge * 8 * s, y + ay * s + hover, baseSize * sc, swing, 0.98);
         }
         break;
       }
       case 'constellation_orbit': {
-        // 周天星君：避开头顶星环，紫微星矛沿倾斜周天星轨环伺并直指强敌
+        // 周天星君：避开头顶星环与长袍，宽轨周天星矛凌空环伺直指前方
         const n = Math.min(4, Math.max(2, count));
         for (let i = 0; i < n; i += 1) {
           const ang = t * 1.15 + (i * Math.PI * 2) / n;
-          const isFront = Math.sin(ang) > 0.35;
+          const isFront = Math.sin(ang) > 0.4;
           if ((layer === 'front') !== isFront) continue;
-          const ox = x - 6 * s + Math.cos(ang) * 50 * s + lunge * 16 * s;
-          const oy = y - 28 * s + Math.sin(ang) * 15 * s;
+          const ox = x - 6 * s + Math.cos(ang) * 64 * s + lunge * 16 * s;
+          const oy = y - 34 * s + Math.sin(ang) * 18 * s;
           const rot = Math.PI / 4 - 0.1 + Math.cos(ang) * 0.12;
-          this.drawWeaponSprite(skin, ox, oy, baseSize * (isFront ? 0.94 : 0.82), rot, isFront ? 0.94 : 0.82);
+          this.drawWeaponSprite(skin, ox, oy, baseSize * (isFront ? 0.94 : 0.84), rot, isFront ? 0.95 : 0.86);
         }
         break;
       }
       case 'scythe_orbit': {
-        // 血海修罗：修罗血镰凌厉悬舞，攻击时旋刃前斩
+        // 血海修罗：修罗血镰拉开在飘带之外舒展悬舞，完整露出弧形血镰刃
         if (layer !== 'back') return;
         const n = Math.min(3, Math.max(2, Math.ceil(count * 0.7)));
         for (let i = 0; i < n; i += 1) {
           const offset = i - (n - 1) / 2;
           const hover = Math.sin(t * 4.2 + i * 1.8) * 3.5 * s;
-          const wx = x - (36 + Math.abs(offset) * 6) * s + lunge * 24 * s;
-          const wy = y - 36 * s + offset * 16 * s + hover;
-          const rot = Math.PI / 4 + offset * 0.32 + Math.sin(t * 2.5 + i) * 0.12 + lunge * 0.9;
-          this.drawWeaponSprite(skin, wx, wy, baseSize * 1.06, rot, 0.96);
+          const wx = x - (58 + Math.abs(offset) * 6.5) * s + lunge * 24 * s;
+          const wy = y - 42 * s + offset * 17.5 * s + hover;
+          const rot = Math.PI / 4 - 0.45 + offset * 0.26 + Math.sin(t * 2.5 + i) * 0.12 + lunge * 0.85;
+          this.drawWeaponSprite(skin, wx, wy, baseSize * 1.06, rot, 0.98);
         }
         break;
       }
       case 'taiji_wheel': {
-        // 鸿蒙道主：贴图头顶已自带道主光环，背后偏左下置巨型鸿蒙太极轮缓转 + 辅轮逆转
+        // 鸿蒙道主：巨型鸿蒙太极轮与逆转辅轮完整舒展于人物左后侧，与头顶光环层次分明
         if (layer !== 'back') return;
-        const mainX = x - 37 * s + lunge * 12 * s;
-        const mainY = y - 38 * s + Math.sin(t * 2.2) * 3 * s;
-        this.drawWeaponSprite(skin, mainX, mainY, baseSize * 1.24, t * 0.9 + lunge * 1.6, 0.96);
+        const mainX = x - 54 * s + lunge * 12 * s;
+        const mainY = y - 48 * s + Math.sin(t * 2.2) * 3 * s;
+        this.drawWeaponSprite(skin, mainX, mainY, baseSize * 1.2, t * 0.9 + lunge * 1.6, 0.98);
         if (count >= 3) {
-          const subX = x - 24 * s + lunge * 8 * s;
-          const subY = y - 62 * s + Math.cos(t * 2.6) * 2.5 * s;
-          this.drawWeaponSprite(skin, subX, subY, baseSize * 0.74, -t * 1.4, 0.86);
+          const subX = x - 40 * s + lunge * 8 * s;
+          const subY = y - 76 * s + Math.cos(t * 2.6) * 2.5 * s;
+          this.drawWeaponSprite(skin, subX, subY, baseSize * 0.74, -t * 1.4, 0.9);
         }
         if (count >= 5) {
-          const sub2X = x - 48 * s + lunge * 10 * s;
-          const sub2Y = y - 16 * s + Math.sin(t * 2.9 + 1.2) * 2.5 * s;
-          this.drawWeaponSprite(skin, sub2X, sub2Y, baseSize * 0.7, -t * 1.6, 0.84);
+          const sub2X = x - 64 * s + lunge * 10 * s;
+          const sub2Y = y - 20 * s + Math.sin(t * 2.9 + 1.2) * 2.5 * s;
+          this.drawWeaponSprite(skin, sub2X, sub2Y, baseSize * 0.7, -t * 1.6, 0.88);
         }
         break;
       }
@@ -1849,11 +1848,11 @@ export class BattleCanvas {
     if (activeList.length === 0) return;
 
     const offsets: Array<[number, number]> = [
-      [58, -74],
-      [-52, -78],
-      [14, -108],
-      [-26, -112],
-      [62, -118],
+      [62, -78],
+      [-46, -98],
+      [14, -112],
+      [-22, -124],
+      [64, -120],
     ];
     const s = this.getStageScale();
     const p = this.getPlayerAnchor();
