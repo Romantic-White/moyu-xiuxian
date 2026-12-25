@@ -102,7 +102,7 @@ export const PLAYER_SKINS: Record<PlayerSkinId, PlayerSkinDef> = {
     spriteKey: 'player_asura_blood',
     swordColor: '#ff5266',
     swordGlow: '#c92238',
-    unlockDesc: '达成成就「万妖伏诛」',
+    unlockDesc: '达成成就「妖界公敌」',
     unlockAchievementId: 'ach_kills_10k',
   },
   primordial_lord: {
@@ -112,7 +112,7 @@ export const PLAYER_SKINS: Record<PlayerSkinId, PlayerSkinDef> = {
     spriteKey: 'player_primordial_lord',
     swordColor: '#a8fff8',
     swordGlow: '#5ce6d8',
-    unlockDesc: '达成成就「三世兵解」或「登临千五」',
+    unlockDesc: '达成成就「梅开三度」',
     unlockAchievementId: 'ach_primordial_path',
   },
 };
@@ -148,6 +148,7 @@ export const ACHIEVEMENTS: AchievementDef[] = [
   { id: 'ach_floor_50', name: '踏破五十重', category: 'floor', desc: '秘境最高抵达第 50 层', target: 50, getCurrent: bestEverFloor },
   { id: 'ach_floor_280', name: '公费旅游', category: 'floor', desc: '秘境最高抵达第 280 层（遍览二十八大秘境）', target: 280, getCurrent: bestEverFloor },
   { id: 'ach_floor_1000', name: '千层问道', category: 'floor', desc: '秘境最高抵达第 1000 层', target: 1000, getCurrent: bestEverFloor },
+  { id: 'ach_floor_1500', name: '登临千五', category: 'floor', desc: '秘境最高抵达第 1500 层', target: 1500, getCurrent: bestEverFloor },
   { id: 'ach_floor_5000', name: '山顶洞人', category: 'floor', desc: '秘境最高抵达第 5000 层（上面风好大）', target: 5000, getCurrent: bestEverFloor },
 
   // 四大历练
@@ -171,9 +172,9 @@ export const ACHIEVEMENTS: AchievementDef[] = [
     id: 'ach_primordial_path',
     name: '梅开三度',
     category: 'talent',
-    desc: '完成 3 次兵解飞升 或 最高层达 1500 层（明知是坑还要跳）',
+    desc: '完成 3 次兵解飞升（明知是坑还要跳）',
     target: 3,
-    getCurrent: (s) => (bestEverFloor(s) >= 1500 ? 3 : Math.min(3, s.ascensionCount ?? 0)),
+    getCurrent: (s) => s.ascensionCount ?? 0,
     rewardSkinId: 'primordial_lord',
   },
 
@@ -183,7 +184,34 @@ export const ACHIEVEMENTS: AchievementDef[] = [
   { id: 'ach_boss_500', name: '妖王质检员', category: 'slay', desc: '累计斩杀 500 尊妖王与首领', target: 500, getCurrent: (s) => s.totalBossKills },
 ];
 
-export const ACHIEVEMENT_ORDER = ACHIEVEMENTS.map((a) => a.id);
+/** 存档位图顺序仅追加不重排，保证历史存档码与新成就 100% 兼容 */
+export const ACHIEVEMENT_ORDER: string[] = [
+  'ach_lv_50',
+  'ach_lv_200',
+  'ach_lv_900',
+  'ach_lv_3600',
+  'ach_floor_50',
+  'ach_floor_280',
+  'ach_floor_1000',
+  'ach_floor_5000',
+  'ach_tower_1',
+  'ach_tower_6',
+  'ach_tower_12',
+  'ach_herb_5',
+  'ach_sword_4',
+  'ach_hunt_3',
+  'ach_bestiary_30',
+  'ach_bestiary_100',
+  'ach_bestiary_175',
+  'ach_ascend_1',
+  'ach_stars_120',
+  'ach_stars_300',
+  'ach_primordial_path',
+  'ach_kills_1k',
+  'ach_kills_10k',
+  'ach_boss_500',
+  'ach_floor_1500',
+];
 
 export function getPlayerSkin(skinId?: PlayerSkinId | null): PlayerSkinDef {
   if (skinId && PLAYER_SKINS[skinId]) return PLAYER_SKINS[skinId];
