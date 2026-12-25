@@ -6660,3 +6660,15 @@ button:disabled {
     font-size: 12.5px;
   }
 }
+
+/* Subtle Author Signature */
+.brand-author {
+  display: block;
+  margin-top: 1px;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  color: rgba(214, 226, 222, 0.48);
+  line-height: 1.1;
+  user-select: none;
+}

@@ -228,6 +228,7 @@ export class AppView {
             <span class="brand-seal">道</span>
             <div class="brand-copy">
               <h1>摸鱼问道</h1>
+              <span class="brand-author">by Romantic-White</span>
             </div>
           </div>
 
@@ -2762,7 +2763,7 @@ export class AppView {
           <div class="modal-card" data-save-modal>
             <div class="modal-head-row">
               <h2 class="serif">设置</h2>
-              <span class="version-tag mono">V0.6.0</span>
+              <span class="version-tag mono">V0.6.0 · by Romantic-White</span>
             </div>
 
             <div class="setting-row">
