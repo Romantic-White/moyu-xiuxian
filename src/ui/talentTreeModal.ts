@@ -55,6 +55,7 @@ export class TalentTreeModal {
   private width = 960;
   private height = 600;
   private dpr = 1;
+  private lastTouchEndAt = 0;
 
   mount(host: HTMLElement, engine: GameEngine, onClose: () => void): void {
     this.unmount();
@@ -97,11 +98,14 @@ export class TalentTreeModal {
               <div class="talent-stats-body" data-t-stats-body></div>
             </aside>
             <div class="talent-tooltip hidden" data-t-tip></div>
-            <div class="talent-hint-bar">
-              <span><kbd>悬停</kbd> 预览效果与路径</span>
-              <span><kbd>左键</kbd> 加点 / 连点路径</span>
-              <span><kbd>右键</kbd> 退回节点</span>
-              <span><kbd>拖动 / 滚轮</kbd> 移动缩放</span>
+            <div class="talent-hint-bar" data-t-hint>
+              <span class="hint-desktop"><kbd>悬停</kbd> 预览效果与路径</span>
+              <span class="hint-desktop"><kbd>左键</kbd> 加点 / 连点路径</span>
+              <span class="hint-desktop"><kbd>右键</kbd> 退回节点</span>
+              <span class="hint-desktop"><kbd>拖动 / 滚轮</kbd> 移动缩放</span>
+              <span class="hint-mobile"><kbd>单指</kbd> 拖动</span>
+              <span class="hint-mobile"><kbd>双指</kbd> 缩放</span>
+              <span class="hint-mobile"><kbd>轻点星点</kbd> 查看与加退点</span>
             </div>
           </div>
         </div>
@@ -207,6 +211,35 @@ export class TalentTreeModal {
 
     this.searchInputEl?.addEventListener('input', () => {
       this.updateSearch(this.searchInputEl?.value ?? '');
+    });
+
+    // 移动端底部节点卡片操作（点亮 / 退回 / 关闭）
+    this.tooltipEl?.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      const btn = (ev.target as HTMLElement).closest<HTMLButtonElement>('[data-tip-act]');
+      if (!btn || !this.engine) return;
+      const act = btn.dataset.tipAct;
+      const nodeId = btn.dataset.nodeId;
+      if (act === 'close') {
+        this.hoveredId = null;
+        this.previewPath = [];
+        this.hideTooltip();
+        this.requestDraw();
+        return;
+      }
+      if (!nodeId) return;
+      const node = TALENT_TREE.byId.get(nodeId) ?? null;
+      if (act === 'alloc' && this.engine.allocateTalentNode(nodeId)) {
+        this.invalidateNodeCache();
+        this.syncHeaderMeta();
+        if (node) this.updateHoverPreview(node, this.width * 0.5, this.height * 0.5);
+        this.requestDraw();
+      } else if (act === 'refund' && this.engine.refundTalentNode(nodeId)) {
+        this.invalidateNodeCache();
+        this.syncHeaderMeta();
+        if (node) this.updateHoverPreview(node, this.width * 0.5, this.height * 0.5);
+        this.requestDraw();
+      }
     });
 
     this.bindCanvasEvents();
@@ -389,9 +422,10 @@ export class TalentTreeModal {
     };
   }
 
-  private hitTestNode(wx: number, wy: number): TalentNodeDef | null {
+  private hitTestNode(wx: number, wy: number, isTouch = false): TalentNodeDef | null {
     let best: TalentNodeDef | null = null;
     let bestDist = Infinity;
+    const extraPad = isTouch ? 14 / this.zoom : 4 / this.zoom;
     for (const n of TALENT_TREE.nodes) {
       const r =
         n.tier === 'origin' || n.tier === 'keystone'
@@ -400,7 +434,7 @@ export class TalentTreeModal {
             ? 19
             : 14;
       const d = Math.hypot(wx - n.x, wy - n.y);
-      if (d <= r + 4 / this.zoom && d < bestDist) {
+      if (d <= r + extraPad && d < bestDist) {
         best = n;
         bestDist = d;
       }
@@ -494,11 +528,27 @@ export class TalentTreeModal {
     });
 
     canvas.addEventListener('click', (ev) => {
+      if (Date.now() - this.lastTouchEndAt < 450) return;
       if (this.dragMoved || !this.engine) return;
       const rect = canvas.getBoundingClientRect();
       const w = this.screenToWorld(ev.clientX - rect.left, ev.clientY - rect.top);
-      const hit = this.hitTestNode(w.x, w.y);
-      if (!hit) return;
+      const isCompact = window.innerWidth <= 960;
+      const hit = this.hitTestNode(w.x, w.y, isCompact);
+      if (!hit) {
+        if (isCompact) {
+          this.hoveredId = null;
+          this.previewPath = [];
+          this.hideTooltip();
+          this.requestDraw();
+        }
+        return;
+      }
+      if (isCompact && this.hoveredId !== hit.id) {
+        this.hoveredId = hit.id;
+        this.updateHoverPreview(hit, ev.clientX - rect.left, ev.clientY - rect.top);
+        this.requestDraw();
+        return;
+      }
       if (this.engine.allocateTalentNode(hit.id)) {
         this.invalidateNodeCache();
         this.syncHeaderMeta();
@@ -598,13 +648,14 @@ export class TalentTreeModal {
       { passive: false }
     );
     canvas.addEventListener('touchend', (ev) => {
+      this.lastTouchEndAt = Date.now();
       if (!touchMoved && ev.changedTouches.length === 1 && this.engine) {
         const t = ev.changedTouches[0];
         const rect = canvas.getBoundingClientRect();
         const sx = t.clientX - rect.left;
         const sy = t.clientY - rect.top;
         const w = this.screenToWorld(sx, sy);
-        const hit = this.hitTestNode(w.x, w.y);
+        const hit = this.hitTestNode(w.x, w.y, true);
         if (hit) {
           if (this.hoveredId === hit.id && this.engine.allocateTalentNode(hit.id)) {
             this.invalidateNodeCache();
@@ -615,7 +666,9 @@ export class TalentTreeModal {
           this.requestDraw();
         } else {
           this.hoveredId = null;
+          this.previewPath = [];
           this.hideTooltip();
+          this.requestDraw();
         }
       }
       if (ev.touches.length === 0) {
@@ -659,6 +712,13 @@ export class TalentTreeModal {
 
   private positionTooltip(sx: number, sy: number): void {
     if (!this.tooltipEl) return;
+    if (window.innerWidth <= 960) {
+      this.tooltipEl.classList.add('mobile-sheet');
+      this.tooltipEl.style.left = '';
+      this.tooltipEl.style.top = '';
+      return;
+    }
+    this.tooltipEl.classList.remove('mobile-sheet');
     const tipW = this.tooltipEl.offsetWidth || 330;
     const tipH = this.tooltipEl.offsetHeight || 175;
     const rawLeft = sx + 18 + tipW > this.width - 10 ? sx - tipW - 14 : sx + 18;
@@ -681,6 +741,7 @@ export class TalentTreeModal {
     const path = isAlloc ? null : findShortestPathToNode(allocated, hit.id);
     this.previewPath = path ?? [];
     const pathCost = path ? getPathTalentCost(path) : 0;
+    const isMobile = window.innerWidth <= 960;
 
     const ringNames = ['原点', '内环', '中环', '外环', '天冠环', '星宿域', '太初穹顶'];
     const tierLabel =
@@ -694,18 +755,33 @@ export class TalentTreeModal {
     const sector = SECTOR_META[hit.sector];
 
     let statusHtml = '';
+    let mobileActionsHtml = '';
     if (hit.id === 'origin') {
       statusHtml = `<div class="tip-status ok">原点常驻激活</div>`;
     } else if (isAlloc) {
       const canRef = canRefundTalentNode(allocated, hit.id);
       statusHtml = canRef
-        ? `<div class="tip-status ok">已激活 · 右键可退回 ${hit.cost} 点</div>`
+        ? `<div class="tip-status ok">${isMobile ? `已激活 · 可退回 ${hit.cost} 点` : `已激活 · 右键可退回 ${hit.cost} 点`}</div>`
         : `<div class="tip-status warn">已激活（被外层星点依赖，请先退外层）</div>`;
+      if (isMobile && canRef) {
+        mobileActionsHtml = `<button class="talent-mini-btn close-x" type="button" data-tip-act="refund" data-node-id="${hit.id}">退回此点 (+${hit.cost}点)</button>`;
+      }
     } else if (path && pathCost <= avail) {
-      statusHtml = `<div class="tip-status ready">左键点亮${path.length > 1 ? `最省路径（${path.length} 星，共耗 ${pathCost} 点）` : `（消耗 ${hit.cost} 点）`}</div>`;
+      const allocLabel =
+        path.length > 1
+          ? `连点路径（${path.length}星 · ${pathCost}点）`
+          : `点亮此星（${hit.cost}点）`;
+      statusHtml = `<div class="tip-status ready">${isMobile ? `可${allocLabel}` : `左键${allocLabel}`}</div>`;
+      if (isMobile) {
+        mobileActionsHtml = `<button class="talent-mini-btn auto-alloc ready" type="button" data-tip-act="alloc" data-node-id="${hit.id}">${allocLabel}</button>`;
+      }
     } else if (path) {
       statusHtml = `<div class="tip-status lack">道果不足（需 ${pathCost} 点，当前可用 ${avail} 点 · 兵解飞升获取）</div>`;
     }
+
+    const mobileFoot = isMobile
+      ? `<div class="tip-mobile-actions">${mobileActionsHtml}<button class="talent-mini-btn" type="button" data-tip-act="close">关闭</button></div>`
+      : '';
 
     this.tooltipEl.innerHTML = `
       <div class="tip-head">
@@ -715,6 +791,7 @@ export class TalentTreeModal {
       <div class="tip-sector">${sector.name} · ${ringNames[hit.ringTier] ?? ''}${hit.cost > 0 ? ` · 单点 ${hit.cost} 道果` : ''}</div>
       <div class="tip-desc">${hit.desc}</div>
       ${statusHtml}
+      ${mobileFoot}
     `;
     this.tooltipEl.classList.remove('hidden');
     this.positionTooltip(sx, sy);

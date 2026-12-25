@@ -2052,7 +2052,12 @@ export class AppView {
     this.closeSalvagePopover();
   };
 
+  private lastWinWidth = typeof window !== 'undefined' ? window.innerWidth : 1280;
+
   private handleWindowResize = (): void => {
+    const nextW = window.innerWidth;
+    if (Math.abs(nextW - this.lastWinWidth) < 2) return;
+    this.lastWinWidth = nextW;
     if (this.salvagePopoverOpen) {
       this.closeSalvagePopover();
     }
@@ -2127,6 +2132,7 @@ export class AppView {
     }).join('');
 
     this.popoverHostEl.innerHTML = `
+      <div class="salvage-mobile-mask" data-pop-act="close"></div>
       <div class="salvage-popover" style="top:${this.salvagePopoverAnchor.top}px;right:${this.salvagePopoverAnchor.right}px">
         <div class="sal-pop-head">
           <strong class="serif">自动炼化条件</strong>
