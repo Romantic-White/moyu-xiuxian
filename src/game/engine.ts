@@ -369,14 +369,18 @@ export class GameEngine {
         elapsedSec: Math.min(maxOfflineSec, prev.elapsedSec + report.elapsedSec),
         capped: prev.capped || report.capped || prev.elapsedSec + report.elapsedSec > maxOfflineSec,
         floor: report.floor,
+        floorBefore: prev.floorBefore ?? prev.floor,
         levelBefore: prev.levelBefore,
         levelAfter: report.levelAfter,
+        tribulationsCleared: (prev.tribulationsCleared ?? 0) + (report.tribulationsCleared ?? 0),
         kills: prev.kills + report.kills,
         qiGained: safeAdd(prev.qiGained, report.qiGained, SAFE_RESOURCE_CAP),
         stonesGained: safeAdd(prev.stonesGained, report.stonesGained, SAFE_RESOURCE_CAP),
         herbsGained: safeAdd(prev.herbsGained, report.herbsGained, SAFE_RESOURCE_CAP),
         itemsKept: mergedItems,
         itemsSalvaged: prev.itemsSalvaged + report.itemsSalvaged,
+        overflowDropsSalvaged:
+          (prev.overflowDropsSalvaged ?? 0) + (report.overflowDropsSalvaged ?? 0),
         salvageStones: safeAdd(prev.salvageStones, report.salvageStones, SAFE_RESOURCE_CAP),
       };
     } else {
@@ -1731,7 +1735,7 @@ export class GameEngine {
   /** 兵解飞升（轮回闭环）：重置层数、道行等级/修为、身上装备与行囊及战斗运行态；永久保留养成、图鉴、历练与星图 */
   performAscension(): boolean {
     const preview = calcAscensionPreview(this.save);
-    if (!preview.canAscend) return false;
+    if (!preview.canAscend || preview.pointsGain <= 0) return false;
     const nextBest = Math.max(this.save.ascensionBestFloor ?? 0, this.save.maxFloor);
     this.save.highestTribulationStage = Math.max(
       this.save.highestTribulationStage ?? 0,

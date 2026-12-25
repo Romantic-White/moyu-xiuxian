@@ -142,6 +142,28 @@ function positionTooltip(target: HTMLElement, mode: 'pointer' | 'focus'): void {
   el.style.top = `${clampedTop}px`;
 }
 
+function renderTooltipText(el: HTMLDivElement, text: string): void {
+  if (el.dataset.lastTipText === text) return;
+  el.dataset.lastTipText = text;
+  const lines = text
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean);
+  el.textContent = '';
+  if (lines.length <= 1) {
+    el.classList.remove('multi');
+    el.textContent = lines[0] ?? text;
+    return;
+  }
+  el.classList.add('multi');
+  lines.forEach((line, idx) => {
+    const row = document.createElement('div');
+    row.className = idx === 0 ? 'gtip-head' : 'gtip-line';
+    row.textContent = line;
+    el.appendChild(row);
+  });
+}
+
 function showTooltipNow(target: HTMLElement, text: string, mode: 'pointer' | 'focus'): void {
   if (!target.isConnected || isInsideBossOverlay(target)) {
     hideGameTooltip();
@@ -154,9 +176,7 @@ function showTooltipNow(target: HTMLElement, text: string, mode: 'pointer' | 'fo
   }
 
   const el = ensureTooltipEl();
-  if (el.textContent !== latestText) {
-    el.textContent = latestText;
-  }
+  renderTooltipText(el, latestText);
 
   activeTarget = target;
   lastTriggerMode = mode;
@@ -170,8 +190,8 @@ function showTooltipNow(target: HTMLElement, text: string, mode: 'pointer' | 'fo
 function scheduleTooltip(target: HTMLElement, text: string, mode: 'pointer' | 'focus'): void {
   if (activeTarget === target && visible) {
     const el = tooltipEl;
-    if (el && el.textContent !== text) {
-      el.textContent = text;
+    if (el && el.dataset.lastTipText !== text) {
+      renderTooltipText(el, text);
       positionTooltip(target, lastTriggerMode);
     }
     return;
@@ -244,7 +264,7 @@ export function setElementTooltip(el: HTMLElement | null | undefined, text: stri
   if (activeTarget === el && visible) {
     if (trimmed) {
       const tip = ensureTooltipEl();
-      tip.textContent = trimmed;
+      renderTooltipText(tip, trimmed);
       positionTooltip(el, lastTriggerMode);
     } else {
       hideGameTooltip();

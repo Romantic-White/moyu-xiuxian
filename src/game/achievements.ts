@@ -325,8 +325,8 @@ export const ACHIEVEMENTS: AchievementDef[] = [
   { id: 'ach_lv_3600', name: '上班成仙', category: 'realm', desc: '道行等级达到 Lv.3600（老板以为你在做报表）', target: 3600, getCurrent: (s) => s.playerLevel },
   { id: 'ach_lv_10000', name: '万载道祖', category: 'realm', desc: '道行等级达到 Lv.10000（一代道祖，全服仰望）', target: 10000, getCurrent: (s) => s.playerLevel },
   { id: 'ach_lv_50000', name: '岁月史书', category: 'realm', desc: '道行等级达到 Lv.50000（凡尘沧海桑田，唯我长存）', target: 50000, getCurrent: (s) => s.playerLevel },
-  { id: 'ach_trib_10', name: '避雷针本针', category: 'realm', desc: '累计成功渡过 10 次天劫突破', target: 10, getCurrent: (s) => s.tribulationStage ?? 0 },
-  { id: 'ach_trib_50', name: '天雷当搓澡', category: 'realm', desc: '累计成功渡过 50 次天劫突破（雷劫来了都不带躲的）', target: 50, getCurrent: (s) => s.tribulationStage ?? 0 },
+  { id: 'ach_trib_10', name: '避雷针本针', category: 'realm', desc: '累计成功渡过 10 次天劫突破', target: 10, getCurrent: (s) => Math.max(s.tribulationStage ?? 0, s.highestTribulationStage ?? 0) },
+  { id: 'ach_trib_50', name: '天雷当搓澡', category: 'realm', desc: '累计成功渡过 50 次天劫突破（雷劫来了都不带躲的）', target: 50, getCurrent: (s) => Math.max(s.tribulationStage ?? 0, s.highestTribulationStage ?? 0) },
 
   // 推层探索（9项，取当前最高层与飞升历史最高层较大值，避免兵解重置进度条与旧档漏发）
   { id: 'ach_floor_50', name: '踏破五十重', category: 'floor', desc: '秘境最高抵达第 50 层', target: 50, getCurrent: bestEverFloor },

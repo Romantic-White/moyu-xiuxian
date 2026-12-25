@@ -2480,7 +2480,8 @@ export class AppView {
     }
     if (this.towerModalOpen) {
       const ch = this.engine.runtime.activeChallenge;
-      return `tower#${this.engine.save.towerCleared}#${this.engine.save.herbCleared}#${this.engine.save.swordCleared}#${this.engine.save.huntCleared}#${ch ? `${ch.mode}:${ch.stage}` : '-'}`;
+      const pwrSig = formatNum(this.engine.stats.combatPower);
+      return `tower#${fmt}#${pwrSig}#${this.engine.save.towerCleared}#${this.engine.save.herbCleared}#${this.engine.save.swordCleared}#${this.engine.save.huntCleared}#${ch ? `${ch.mode}:${ch.stage}` : '-'}`;
     }
     if (this.bestiaryModalOpen) {
       return `bestiary#${fmt}#${this.engine.save.totalKills}`;

@@ -380,7 +380,7 @@ export class TalentTreeModal {
       this.ptsBadgeEl.innerHTML = `可用 <strong class="accent-jade">${avail}</strong> · 已耗 <span>${spent}</span>/${TALENT_TREE.totalCost}点 · ${nodeCnt}/${TALENT_TREE.nodes.length - 1}星`;
       setElementTooltip(
         this.ptsBadgeEl,
-        '星图道果点仅通过右上角「兵解飞升」获取（最高层数达 50 层起可飞升）'
+        '道果星图点数\n通过右上角「兵解飞升」获取\n首次最高层达第 50 层即可开启飞升'
       );
     }
     if (this.resetBtnEl) {
@@ -394,8 +394,8 @@ export class TalentTreeModal {
       setElementTooltip(
         this.autoAllocBtnEl,
         plan.count > 0
-          ? `按从内到外顺序自动点亮 ${plan.count} 颗星辰（消耗 ${plan.cost} 点道果）`
-          : '道果不足，请通过右上角「兵解飞升」获取星图点数'
+          ? `一键星图加点\n按从内到外自动点亮 ${plan.count} 颗星辰\n预计消耗 ${plan.cost} 点道果`
+          : '一键星图加点\n可用道果不足，请先通过「兵解飞升」获取'
       );
     }
     if (this.ascBtnEl) {
@@ -409,27 +409,29 @@ export class TalentTreeModal {
         this.ascBtnEl.textContent = `飞升(${this.engine.save.maxFloor}/${pv.minFloorRequired}层)`;
         setElementTooltip(
           this.ascBtnEl,
-          `本轮最高层达第 ${pv.minFloorRequired} 层即可兵解飞升（历史最高层的 50%，最低 50 层）`
+          `兵解飞升门槛\n本轮需达第 ${pv.minFloorRequired} 层（历史最高 50%，最低 50 层）\n当前本轮最高：第 ${this.engine.save.maxFloor} 层`
         );
       } else if (noGainBlocked) {
         this.ascBtnEl.textContent = `轮回已满 · 冲${pv.bracketResetTarget}层`;
         setElementTooltip(
           this.ascBtnEl,
-          `本层段圆满轮回已领满 (${pv.bracketUsed}/${pv.bracketQuota}) · 冲至第 ${pv.bracketResetTarget} 层解锁下一阶满额轮回与巨额破纪录道果`
+          `本层段圆满轮回已领满 (${pv.bracketUsed}/${pv.bracketQuota})\n继续冲至第 ${pv.bracketResetTarget} 层\n解锁下一阶满额轮回与巨额破纪录道果`
         );
       } else {
         this.ascBtnEl.textContent =
           pv.recordPointsGain > 0
             ? `兵解飞升 +${pv.pointsGain}点(首通)`
             : `兵解飞升 +${pv.pointsGain}点`;
-        const bracketTip = pv.isQuotaExhausted
-          ? `本层段圆满轮回已领满 (${pv.bracketUsed}/${pv.bracketQuota}) · 冲至第 ${pv.bracketResetTarget} 层解锁下一阶满额轮回与巨额破纪录道果`
-          : pv.willRefreshBracket
-            ? `跨入第 ${pv.bracketResetTarget} 层新阶，飞升后刷新 ${pv.bracketQuota}/${pv.bracketQuota} 次圆满轮回额度`
-            : `圆满轮回余 ${pv.bracketRemaining}/${pv.bracketQuota} 次（冲至第 ${pv.bracketResetTarget} 层刷新）`;
+        const gainLine =
+          pv.recordPointsGain > 0
+            ? `破纪录首通 +${pv.recordPointsGain} · 轮回 +${pv.repeatPointsGain}`
+            : `轮回道果 +${pv.repeatPointsGain}（深潜 ${pv.depthPct}%）`;
+        const bracketLine = pv.willRefreshBracket
+          ? `突破新阶：飞升后刷新 ${pv.bracketQuota}/${pv.bracketQuota} 次圆满轮回`
+          : `圆满轮回：余 ${pv.bracketRemaining}/${pv.bracketQuota} 次（冲 ${pv.bracketResetTarget} 层刷新）`;
         setElementTooltip(
           this.ascBtnEl,
-          `本次飞升获 +${pv.pointsGain} 点道果（${pv.recordPointsGain > 0 ? `破纪录首通 +${pv.recordPointsGain} · ` : ''}轮回 +${pv.repeatPointsGain} · 深潜 ${pv.depthPct}%），轮回乘区 ×${pv.nextAscensionMult.toFixed(2)} · ${bracketTip}`
+          `兵解飞升 · 预计 +${pv.pointsGain} 道果\n${gainLine}\n轮回乘区：×${pv.nextAscensionMult.toFixed(2)}\n${bracketLine}`
         );
       }
     }
