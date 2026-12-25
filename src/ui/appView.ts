@@ -72,7 +72,7 @@ import type {
 import { BattleCanvas } from '../render/battleCanvas';
 import { AchievementModal } from './achievementModal';
 import { BestiaryModal } from './bestiaryModal';
-import { showConfirmModal } from './confirmModal';
+import { dismissConfirmModal, showConfirmModal } from './confirmModal';
 import { FloorJumpModal } from './floorJumpModal';
 import { formatDuration, formatModifier, formatNum, formatPct } from './format';
 import { TalentTreeModal } from './talentTreeModal';
@@ -493,8 +493,8 @@ export class AppView {
       this.sideTabsEl.querySelectorAll('[data-tab]').forEach((b) => {
         b.classList.toggle('active', (b as HTMLElement).dataset.tab === tab);
       });
-      this.lastPanelSig = '';
       this.renderSidePanel();
+      this.lastPanelSig = this.computePanelSignature();
       if (this.activeTab === 'bag') {
         this.scheduleBagFitCheck();
       }
@@ -579,20 +579,6 @@ export class AppView {
       }
     });
 
-    const releaseSidePointer = (): void => {
-      if (!this.sidePointerDown) return;
-      if (this.sideReleaseTimerId !== null) {
-        window.clearTimeout(this.sideReleaseTimerId);
-      }
-      this.sideReleaseTimerId = window.setTimeout(() => {
-        this.sideReleaseTimerId = null;
-        this.sidePointerDown = false;
-        if (this.sideRenderDeferred) {
-          this.sideRenderDeferred = false;
-          this.syncAll(true);
-        }
-      }, 0);
-    };
     this.sideBodyEl.addEventListener('pointerdown', (ev) => {
       if (ev.button !== 0) return;
       if ((ev.target as HTMLElement).closest('[data-act]')) {
@@ -603,15 +589,29 @@ export class AppView {
         this.sidePointerDown = true;
       }
     });
-    this.sideBodyEl.addEventListener('contextmenu', releaseSidePointer);
-    window.addEventListener('pointerup', releaseSidePointer);
-    window.addEventListener('pointercancel', releaseSidePointer);
-    window.addEventListener('blur', releaseSidePointer);
+    this.sideBodyEl.addEventListener('contextmenu', this.handleSidePointerRelease);
+    window.addEventListener('pointerup', this.handleSidePointerRelease);
+    window.addEventListener('pointercancel', this.handleSidePointerRelease);
+    window.addEventListener('blur', this.handleSidePointerRelease);
 
     this.sideBodyEl.addEventListener('click', (ev) => {
+      if (this.sideReleaseTimerId !== null) {
+        window.clearTimeout(this.sideReleaseTimerId);
+        this.sideReleaseTimerId = null;
+      }
       const target = (ev.target as HTMLElement).closest<HTMLElement>('[data-act]');
-      if (!target) return;
-      if ((target as HTMLButtonElement).disabled) return;
+      if (!target || (target as HTMLButtonElement).disabled) {
+        this.sidePointerDown = false;
+        if (this.sideRenderDeferred) {
+          this.sideRenderDeferred = false;
+          this.renderSidePanel();
+          this.lastPanelSig = this.computePanelSignature();
+          if (this.activeTab === 'bag') {
+            this.scheduleBagFitCheck();
+          }
+        }
+        return;
+      }
       this.sidePointerDown = false;
       this.sideRenderDeferred = false;
       this.inSideClickAction = true;
@@ -639,19 +639,18 @@ export class AppView {
           } else {
             this.openSalvagePopover(target);
           }
-        } else if (act === 'set-auto-salvage') this.engine.setAutoSalvageRarity(Number(id));
-        else if (act === 'set-bulk-mode') {
+        } else if (act === 'set-bulk-mode') {
           this.bulkMode = id as BulkMode;
-          this.lastPanelSig = '';
           this.renderSidePanel();
+          this.lastPanelSig = this.computePanelSignature();
         } else if (act === 'set-skill-sub') {
           this.skillSubTab = id as SkillSubTab;
-          this.lastPanelSig = '';
           this.renderSidePanel();
+          this.lastPanelSig = this.computePanelSignature();
         } else if (act === 'set-cult-sub') {
           this.cultivateSubTab = id as CultivateSubTab;
-          this.lastPanelSig = '';
           this.renderSidePanel();
+          this.lastPanelSig = this.computePanelSignature();
         } else if (act === 'avg-equipped-skills') this.engine.upgradeEquippedSkillsAverage();
         else if (act === 'avg-passives') this.engine.upgradePassivesAverage();
         else if (act === 'avg-active-pets') this.engine.upgradeActivePetsAverage();
@@ -668,12 +667,14 @@ export class AppView {
         else if (act === 'brew-pill') this.engine.brewPill(id as PillId, this.bulkMode);
         else if (act === 'bag-prev') {
           this.bagPage = Math.max(0, this.bagPage - 1);
-          this.lastPanelSig = '';
           this.renderSidePanel();
+          this.lastPanelSig = this.computePanelSignature();
+          this.scheduleBagFitCheck();
         } else if (act === 'bag-next') {
           this.bagPage += 1;
-          this.lastPanelSig = '';
           this.renderSidePanel();
+          this.lastPanelSig = this.computePanelSignature();
+          this.scheduleBagFitCheck();
         }
       } finally {
         this.inSideClickAction = false;
@@ -719,8 +720,8 @@ export class AppView {
           this.bagFitShrankForState = true;
           this.bagFitPassCount += 1;
           this.bagPageSize -= 1;
-          this.lastPanelSig = '';
           this.renderSidePanel();
+          this.lastPanelSig = this.computePanelSignature();
           this.scheduleBagFitCheck();
           return;
         }
@@ -736,8 +737,8 @@ export class AppView {
         if (maxFit > this.bagPageSize && remainingH >= avgUnit + 14) {
           this.bagFitPassCount += 1;
           this.bagPageSize = Math.min(this.bagPageSize + 1, maxFit);
-          this.lastPanelSig = '';
           this.renderSidePanel();
+          this.lastPanelSig = this.computePanelSignature();
           this.scheduleBagFitCheck();
         }
       } else {
@@ -1041,7 +1042,7 @@ export class AppView {
           } else if (this.activeTab === 'bag') {
             const forgeBtn = this.sideBodyEl.querySelector<HTMLButtonElement>('[data-act="forge"]');
             if (forgeBtn) {
-              const forgeCost = getForgeCost(save.floor);
+              const forgeCost = getForgeCost(Math.max(save.floor, save.maxFloor));
               const nextForgeTxt = `炼宝·${formatNum(forgeCost)}`;
               if (forgeBtn.textContent !== nextForgeTxt) forgeBtn.textContent = nextForgeTxt;
               const disabled = save.stones < forgeCost;
@@ -1149,7 +1150,7 @@ export class AppView {
     const { save } = this.engine;
     const fmt = save.numberFormat;
     if (this.activeTab === 'bag') {
-      const canForge = save.stones >= getForgeCost(save.floor) ? 1 : 0;
+      const canForge = save.stones >= getForgeCost(Math.max(save.floor, save.maxFloor)) ? 1 : 0;
       const canExpand =
         save.bagCapacity < MAX_BAG_CAPACITY && save.stones >= getBagExpandCost(save.bagCapacity)
           ? 1
@@ -1222,7 +1223,7 @@ export class AppView {
       return `${lv}:${p.count}:${p.canAfford ? 1 : 0}`;
     }).join(',');
     const avgEnh = this.engine.previewAverageEnhance();
-    return `refine#${fmt}#${this.bulkMode}#${avgEnh}#${save.playerLevel}#${save.maxFloor}#${this.engine.stats.combatPower}#${enhSig}`;
+    return `refine#${fmt}#${this.bulkMode}#${avgEnh}#${save.playerLevel}#${save.maxFloor}#${save.totalKills}#${this.engine.stats.combatPower}#${enhSig}`;
   }
 
   private renderSidePanel(): void {
@@ -1261,12 +1262,13 @@ export class AppView {
       deltaById.set(it.id, evalDelta(it));
     }
 
-    const forgeCost = getForgeCost(save.floor);
+    const forgeCost = getForgeCost(Math.max(save.floor, save.maxFloor));
     const expandCost = getBagExpandCost(save.bagCapacity);
     const canExpand = save.bagCapacity < MAX_BAG_CAPACITY && save.stones >= expandCost;
     const lockedCount = save.bag.filter((it) => it.locked).length;
+    const bagFull = save.bag.length >= save.bagCapacity;
 
-    const loadoutSig = `${save.playerLevel}#${SLOT_ORDER.map((s) => save.equipped[s]?.id ?? '').join(',')}#${save.bag.length}#${save.bag[0]?.id ?? ''}#${save.bag[save.bag.length - 1]?.id ?? ''}`;
+    const loadoutSig = `${save.playerLevel}#${stats.combatPower}#${stats.setBonusScale.toFixed(3)}#${SLOT_ORDER.map((s) => save.slotEnhance[s] ?? 0).join(',')}#${SLOT_ORDER.map((s) => save.equipped[s]?.id ?? '').join(',')}#${save.bag.length}#${save.bag[0]?.id ?? ''}#${save.bag[save.bag.length - 1]?.id ?? ''}`;
     if (loadoutSig !== this.cachedLoadoutSig) {
       this.cachedLoadoutSig = loadoutSig;
       const bestSolved = findBestLoadout(save);
@@ -1290,7 +1292,7 @@ export class AppView {
             <span class="slot-tag">${meta.name}${enh > 0 ? ` +${enh}` : ''} ${setTag}</span>
             ${
               item
-                ? `<button class="mini-link" type="button" data-act="unequip" data-id="${slot}">卸下</button>`
+                ? `<button class="mini-link" type="button" data-act="unequip" data-id="${slot}" ${bagFull ? 'disabled title="行囊已满，请先炼化或扩充"' : ''}>卸下</button>`
                 : `<span class="slot-empty">空</span>`
             }
           </div>
@@ -1957,7 +1959,10 @@ export class AppView {
     this.updateBattleCanvasPause();
     if (!active) {
       this.lastPanelSig = '';
-      this.syncAll(true);
+      if (this.talentModalOpen) {
+        this.talentModal.syncHeaderMeta();
+      }
+      this.syncAll(false);
     }
   }
 
@@ -1993,13 +1998,13 @@ export class AppView {
       return `tower#${this.engine.save.towerCleared}#${this.engine.save.herbCleared}#${this.engine.save.swordCleared}#${this.engine.save.huntCleared}#${ch ? `${ch.mode}:${ch.stage}` : '-'}`;
     }
     if (this.bestiaryModalOpen) {
-      return `bestiary#${fmt}`;
+      return `bestiary#${fmt}#${this.engine.save.totalKills}`;
     }
     if (this.achievementModalOpen) {
       return `ach#${this.engine.save.activeSkin ?? 'default'}#${(this.engine.save.unlockedSkins ?? []).length}#${(this.engine.save.achievements ?? []).length}`;
     }
     if (this.floorJumpModalOpen) {
-      return 'floorjump#open';
+      return `floorjump#${this.engine.save.floor}#${this.engine.save.maxFloor}`;
     }
     if (this.saveModalOpen) {
       return `save#${fmt}#${Boolean(this.engine.save.powerSaver)}#${this.saveToast}`;
@@ -2017,14 +2022,15 @@ export class AppView {
     if (anyModalOpen) this.closeSalvagePopover();
     this.updateBattleCanvasPause();
     if (justClosedModal) {
-      this.lastPanelSig = '';
       this.renderSidePanel();
+      this.lastPanelSig = this.computePanelSignature();
       if (this.activeTab === 'bag') this.scheduleBagFitCheck();
     }
     if (!this.floorJumpModalOpen || report) {
       this.floorJumpModal.unmount();
     }
     if (report) {
+      dismissConfirmModal();
       this.talentModal.unmount();
       const realmName = getSecretRealmTheme(report.floor).name;
       const leveledUp = report.levelAfter > report.levelBefore;
@@ -2102,11 +2108,15 @@ export class AppView {
     }
 
     if (this.talentModalOpen) {
-      this.talentModal.mount(this.modalHostEl, this.engine, () => {
-        this.talentModalOpen = false;
-        this.talentModal.unmount();
-        this.renderModals();
-      });
+      if (this.modalHostEl.querySelector('.talent-shell')) {
+        this.talentModal.syncHeaderMeta();
+      } else {
+        this.talentModal.mount(this.modalHostEl, this.engine, () => {
+          this.talentModalOpen = false;
+          this.talentModal.unmount();
+          this.renderModals();
+        });
+      }
       return;
     }
 
@@ -2244,9 +2254,11 @@ export class AppView {
       `;
       this.modalHostEl.querySelectorAll<HTMLButtonElement>('[data-fmt]').forEach((btn) => {
         btn.addEventListener('click', () => {
+          const nextFmt = btn.dataset.fmt as NumberFormatMode;
+          if (this.engine.save.numberFormat === nextFmt) return;
           this.lastPanelSig = '';
           this.lastModalSig = '';
-          this.engine.setNumberFormat(btn.dataset.fmt as NumberFormatMode);
+          this.engine.setNumberFormat(nextFmt);
         });
       });
       this.modalHostEl.querySelectorAll<HTMLButtonElement>('[data-power-saver]').forEach((btn) => {
@@ -2321,8 +2333,28 @@ export class AppView {
       this.modalHostEl.querySelector('[data-modal-act="import-save"]')?.addEventListener('click', () => {
         if (!box) return;
         const ok = this.engine.importSave(box.value);
-        this.saveToast = ok ? '导入成功' : '格式无效';
-        this.renderModals();
+        if (ok) {
+          this.saveToast = '导入成功';
+          this.renderModals();
+        } else {
+          this.saveToast = '格式无效';
+          const modalCard = this.modalHostEl.querySelector<HTMLElement>('.modal-card[data-save-modal]');
+          let toastEl = modalCard?.querySelector<HTMLElement>('.save-toast') ?? null;
+          if (!toastEl && modalCard) {
+            toastEl = document.createElement('div');
+            toastEl.className = 'save-toast';
+            const actionsEl = modalCard.querySelector('.modal-actions');
+            if (actionsEl) {
+              modalCard.insertBefore(toastEl, actionsEl);
+            } else {
+              modalCard.appendChild(toastEl);
+            }
+          }
+          if (toastEl) {
+            toastEl.textContent = this.saveToast;
+          }
+          this.lastModalSig = this.computeModalSignature();
+        }
       });
       this.modalHostEl.querySelector('[data-modal-act="reset-save"]')?.addEventListener('click', async () => {
         const confirmed = await showConfirmModal({
@@ -2365,6 +2397,27 @@ export class AppView {
 
     this.modalHostEl.innerHTML = '';
   }
+
+  private handleSidePointerRelease = (ev?: Event): void => {
+    if (!this.sidePointerDown) return;
+    if (this.sideReleaseTimerId !== null) {
+      window.clearTimeout(this.sideReleaseTimerId);
+    }
+    const delayMs = ev instanceof PointerEvent && ev.pointerType === 'touch' ? 120 : 0;
+    this.sideReleaseTimerId = window.setTimeout(() => {
+      this.sideReleaseTimerId = null;
+      this.sidePointerDown = false;
+      if (this.sideRenderDeferred) {
+        this.sideRenderDeferred = false;
+        this.lastPanelSig = '';
+        this.renderSidePanel();
+        this.lastPanelSig = this.computePanelSignature();
+        if (this.activeTab === 'bag') {
+          this.scheduleBagFitCheck();
+        }
+      }
+    }, delayMs);
+  };
 
   private handleDocumentMouseDown = (ev: MouseEvent): void => {
     if (!this.salvagePopoverOpen) return;
@@ -2472,6 +2525,8 @@ export class AppView {
       this.popoverHostEl.innerHTML = '';
       return;
     }
+    const prevPopoverScroll =
+      this.popoverHostEl.querySelector<HTMLElement>('.salvage-popover')?.scrollTop ?? 0;
     const cfg = this.engine.save.autoSalvage;
     const preview = cfg.enabled ? this.engine.previewAutoSalvageBag() : { count: 0, stones: 0 };
     const rangeHint = this.formatRarityThresholdHint(cfg.maxRarity);
@@ -2554,12 +2609,23 @@ export class AppView {
         </div>
       </div>
     `;
+    if (prevPopoverScroll > 0) {
+      const nextPopover = this.popoverHostEl.querySelector<HTMLElement>('.salvage-popover');
+      if (nextPopover) nextPopover.scrollTop = prevPopoverScroll;
+    }
   }
 
   destroy(): void {
     document.body.classList.remove('modal-open');
     document.removeEventListener('mousedown', this.handleDocumentMouseDown);
     window.removeEventListener('resize', this.handleWindowResize);
+    window.removeEventListener('pointerup', this.handleSidePointerRelease);
+    window.removeEventListener('pointercancel', this.handleSidePointerRelease);
+    window.removeEventListener('blur', this.handleSidePointerRelease);
+    if (this.sideReleaseTimerId !== null) {
+      window.clearTimeout(this.sideReleaseTimerId);
+      this.sideReleaseTimerId = null;
+    }
     this.talentModal?.unmount();
     this.floorJumpModal?.unmount();
     this.sideResizeObserver?.disconnect();

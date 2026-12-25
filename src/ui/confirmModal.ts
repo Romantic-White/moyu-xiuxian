@@ -18,6 +18,10 @@ export interface ConfirmModalOptions {
 
 let activeDismiss: (() => void) | null = null;
 
+export function dismissConfirmModal(): void {
+  activeDismiss?.();
+}
+
 function escapeHtml(text: string): string {
   return text
     .replace(/&/g, '&amp;')
@@ -28,7 +32,7 @@ function escapeHtml(text: string): string {
 }
 
 /**
- * 统一修仙风格确认弹窗（挂在 document.body 顶层，支持 Esc / 点击遮罩 / 按钮确认与取消）
+ * 统一修仙风格确认弹窗（挂在 document.body 顶层，支持点击遮罩 / 按钮确认与取消；不拦截 Esc，保障老板键随时生效）
  */
 export function showConfirmModal(opts: ConfirmModalOptions): Promise<boolean> {
   if (activeDismiss) {
@@ -89,7 +93,6 @@ export function showConfirmModal(opts: ConfirmModalOptions): Promise<boolean> {
     const finish = (result: boolean): void => {
       if (settled) return;
       settled = true;
-      window.removeEventListener('keydown', onKeyDown, true);
       backdrop.remove();
       if (activeDismiss === dismissAsCancel) {
         activeDismiss = null;
@@ -99,14 +102,6 @@ export function showConfirmModal(opts: ConfirmModalOptions): Promise<boolean> {
 
     const dismissAsCancel = (): void => finish(false);
     activeDismiss = dismissAsCancel;
-
-    const onKeyDown = (ev: KeyboardEvent): void => {
-      if (ev.key === 'Escape') {
-        ev.preventDefault();
-        ev.stopPropagation();
-        finish(false);
-      }
-    };
 
     backdrop.addEventListener('click', (ev) => {
       if (ev.target === backdrop) {
@@ -120,7 +115,6 @@ export function showConfirmModal(opts: ConfirmModalOptions): Promise<boolean> {
     cancelBtn?.addEventListener('click', () => finish(false));
     okBtn?.addEventListener('click', () => finish(true));
 
-    window.addEventListener('keydown', onKeyDown, true);
     document.body.appendChild(backdrop);
 
     // 危险操作默认聚焦取消，常规操作聚焦确认，防止误触回车

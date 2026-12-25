@@ -22,6 +22,86 @@ import { formatNum } from './format';
 export class TowerModal {
   private activeMode: ChallengeMode = 'tower';
   private lastRenderedMode: ChallengeMode | null = null;
+  private hostRef: HTMLElement | null = null;
+  private engineRef: GameEngine | null = null;
+  private onCloseRef: (() => void) | null = null;
+  private onStartTrialRef: ((mode: ChallengeMode, stage: number) => void) | null = null;
+  private lastProgText = '';
+  private lastHeadActionsHtml = '';
+  private lastTabsHtml = '';
+  private lastRuleText = '';
+  private lastExtraHtml = '';
+  private lastGridHtml = '';
+
+  private mountShell(host: HTMLElement): void {
+    host.innerHTML = `
+      <div class="modal-backdrop" data-tower-backdrop>
+        <div class="modal-card tower-modal">
+          <div class="modal-head-row">
+            <div class="bestiary-title-wrap">
+              <h2 class="serif">秘境历练 · 四大试炼</h2>
+              <span class="version-tag mono" data-tower-prog></span>
+            </div>
+            <div class="tower-head-actions" data-tower-head-actions></div>
+          </div>
+
+          <div class="trial-mode-tabs" data-trial-tabs></div>
+          <div class="trial-rule-banner" data-trial-rule></div>
+          <div data-trial-extra class="hidden" style="flex:0 0 auto"></div>
+
+          <div class="tower-grid" data-tower-grid></div>
+        </div>
+      </div>
+    `;
+
+    this.lastRenderedMode = null;
+    this.lastProgText = '';
+    this.lastHeadActionsHtml = '';
+    this.lastTabsHtml = '';
+    this.lastRuleText = '';
+    this.lastExtraHtml = '';
+    this.lastGridHtml = '';
+
+    const backdrop = host.querySelector<HTMLElement>('[data-tower-backdrop]');
+    backdrop?.addEventListener('click', (ev) => {
+      if (ev.target === backdrop) {
+        this.onCloseRef?.();
+        return;
+      }
+      const el = ev.target as HTMLElement;
+      if (el.closest('[data-tower-close]')) {
+        this.onCloseRef?.();
+        return;
+      }
+      if (el.closest('[data-trial-mode-cycle]')) {
+        if (this.engineRef && this.hostRef && this.onCloseRef && this.onStartTrialRef) {
+          this.engineRef.cycleTrialMode();
+          this.render(this.hostRef, this.engineRef, this.onCloseRef, this.onStartTrialRef);
+        }
+        return;
+      }
+      if (el.closest('[data-tower-exit]')) {
+        this.engineRef?.exitChallenge();
+        this.onCloseRef?.();
+        return;
+      }
+      const tabBtn = el.closest<HTMLButtonElement>('[data-trial-tab]');
+      if (tabBtn) {
+        const nextMode = tabBtn.dataset.trialTab as ChallengeMode;
+        if (nextMode !== this.activeMode && this.hostRef && this.engineRef && this.onCloseRef && this.onStartTrialRef) {
+          this.activeMode = nextMode;
+          this.render(this.hostRef, this.engineRef, this.onCloseRef, this.onStartTrialRef);
+        }
+        return;
+      }
+      const goBtn = el.closest<HTMLButtonElement>('[data-trial-go]');
+      if (goBtn && !goBtn.disabled) {
+        const raw = goBtn.dataset.trialGo ?? '';
+        const [mode, stStr] = raw.split(':');
+        this.onStartTrialRef?.(mode as ChallengeMode, Number(stStr) || 1);
+      }
+    });
+  }
 
   render(
     host: HTMLElement,
@@ -29,10 +109,20 @@ export class TowerModal {
     onClose: () => void,
     onStartTrial: (mode: ChallengeMode, stage: number) => void
   ): void {
+    this.hostRef = host;
+    this.engineRef = engine;
+    this.onCloseRef = onClose;
+    this.onStartTrialRef = onStartTrial;
+
+    if (!host.querySelector('[data-tower-backdrop]')) {
+      this.mountShell(host);
+    }
+
     const existingModal = host.querySelector<HTMLElement>('.tower-modal');
-    const sameMode = existingModal !== null && this.lastRenderedMode === this.activeMode;
-    const prevGridScroll = sameMode ? (host.querySelector<HTMLElement>('.tower-grid')?.scrollTop ?? 0) : 0;
-    const prevModalScroll = sameMode ? (existingModal.scrollTop ?? 0) : 0;
+    const gridEl = host.querySelector<HTMLElement>('[data-tower-grid]');
+    const sameMode = this.lastRenderedMode === this.activeMode;
+    const prevGridScroll = sameMode ? (gridEl?.scrollTop ?? 0) : 0;
+    const prevModalScroll = sameMode ? (existingModal?.scrollTop ?? 0) : 0;
     this.lastRenderedMode = this.activeMode;
 
     const save = engine.save;
@@ -405,71 +495,60 @@ export class TowerModal {
         ? '停止重刷'
         : '退出试炼';
 
-    host.innerHTML = `
-      <div class="modal-backdrop" data-tower-backdrop>
-        <div class="modal-card tower-modal">
-          <div class="modal-head-row">
-            <div class="bestiary-title-wrap">
-              <h2 class="serif">秘境历练 · 四大试炼</h2>
-              <span class="version-tag mono">${headerProgressText}</span>
-            </div>
-            <div class="tower-head-actions">
-              <button class="act-btn ${trialMode === 'auto_next' ? 'gold' : trialMode === 'auto_repeat' ? 'primary' : ''}" type="button" data-trial-mode-cycle
-                      title="${modeTitle}">
-                ${modeLabel}
-              </button>
-              ${
-                activeCh !== null
-                  ? `<button class="act-btn danger-btn" type="button" data-tower-exit>${exitLabel}</button>`
-                  : ''
-              }
-              <button class="act-btn" type="button" data-tower-close>关闭</button>
-            </div>
-          </div>
-
-          <div class="trial-mode-tabs">${tabsHtml}</div>
-          <div class="trial-rule-banner">${ruleBanner}</div>
-          ${extraBar}
-
-          <div class="tower-grid ${this.activeMode !== 'tower' ? 'cols-2' : ''}">${cardsHtml}</div>
-        </div>
-      </div>
+    const headActionsHtml = `
+      <button class="act-btn ${trialMode === 'auto_next' ? 'gold' : trialMode === 'auto_repeat' ? 'primary' : ''}" type="button" data-trial-mode-cycle
+              title="${modeTitle}">
+        ${modeLabel}
+      </button>
+      ${
+        activeCh !== null
+          ? `<button class="act-btn danger-btn" type="button" data-tower-exit>${exitLabel}</button>`
+          : ''
+      }
+      <button class="act-btn" type="button" data-tower-close>关闭</button>
     `;
 
-    if (sameMode) {
-      const nextGrid = host.querySelector<HTMLElement>('.tower-grid');
-      if (nextGrid) nextGrid.scrollTop = prevGridScroll;
-      const nextModal = host.querySelector<HTMLElement>('.tower-modal');
-      if (nextModal) nextModal.scrollTop = prevModalScroll;
+    const progEl = host.querySelector<HTMLElement>('[data-tower-prog]');
+    if (progEl && headerProgressText !== this.lastProgText) {
+      this.lastProgText = headerProgressText;
+      progEl.textContent = headerProgressText;
     }
 
-    const backdrop = host.querySelector<HTMLElement>('[data-tower-backdrop]');
-    backdrop?.addEventListener('click', (ev) => {
-      if (ev.target === backdrop) onClose();
-    });
-    host.querySelector('[data-tower-close]')?.addEventListener('click', onClose);
-    host.querySelector('[data-trial-mode-cycle]')?.addEventListener('click', () => {
-      engine.cycleTrialMode();
-      this.render(host, engine, onClose, onStartTrial);
-    });
-    host.querySelector('[data-tower-exit]')?.addEventListener('click', () => {
-      engine.exitChallenge();
-      onClose();
-    });
-    host.querySelectorAll<HTMLButtonElement>('[data-trial-tab]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const nextMode = btn.dataset.trialTab as ChallengeMode;
-        if (nextMode === this.activeMode) return;
-        this.activeMode = nextMode;
-        this.render(host, engine, onClose, onStartTrial);
-      });
-    });
-    host.querySelectorAll<HTMLButtonElement>('[data-trial-go]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const raw = btn.dataset.trialGo ?? '';
-        const [mode, stStr] = raw.split(':');
-        onStartTrial(mode as ChallengeMode, Number(stStr) || 1);
-      });
-    });
+    const headActionsEl = host.querySelector<HTMLElement>('[data-tower-head-actions]');
+    if (headActionsEl && headActionsHtml !== this.lastHeadActionsHtml) {
+      this.lastHeadActionsHtml = headActionsHtml;
+      headActionsEl.innerHTML = headActionsHtml;
+    }
+
+    const tabsEl = host.querySelector<HTMLElement>('[data-trial-tabs]');
+    if (tabsEl && tabsHtml !== this.lastTabsHtml) {
+      this.lastTabsHtml = tabsHtml;
+      tabsEl.innerHTML = tabsHtml;
+    }
+
+    const ruleEl = host.querySelector<HTMLElement>('[data-trial-rule]');
+    if (ruleEl && ruleBanner !== this.lastRuleText) {
+      this.lastRuleText = ruleBanner;
+      ruleEl.textContent = ruleBanner;
+    }
+
+    const extraEl = host.querySelector<HTMLElement>('[data-trial-extra]');
+    if (extraEl && extraBar !== this.lastExtraHtml) {
+      this.lastExtraHtml = extraBar;
+      extraEl.innerHTML = extraBar;
+      extraEl.classList.toggle('hidden', extraBar.length === 0);
+    }
+
+    if (gridEl) {
+      gridEl.classList.toggle('cols-2', this.activeMode !== 'tower');
+      if (cardsHtml !== this.lastGridHtml) {
+        this.lastGridHtml = cardsHtml;
+        gridEl.innerHTML = cardsHtml;
+      }
+      gridEl.scrollTop = sameMode ? prevGridScroll : 0;
+    }
+    if (existingModal) {
+      existingModal.scrollTop = sameMode ? prevModalScroll : 0;
+    }
   }
 }

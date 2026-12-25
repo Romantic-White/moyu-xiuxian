@@ -694,22 +694,20 @@ function computeSmartRetreatDelta(save: SaveData, stats: ComputedStats): number 
   const curReady = estimateFloorReadiness(save.floor, save, stats);
   if (curReady >= 1.15) return 1;
 
-  // 向下搜寻第一个达到稳健标准（readiness >= 1.25）的安全层
+  // O(log N) 二分查找 [1, save.floor - 1] 内达到稳健标准（readiness >= 1.25）的最高安全层
   let safeFloor = 1;
-  let step = 10;
-  let probe = save.floor - 1;
-  while (probe > 1) {
-    if (estimateFloorReadiness(probe, save, stats) >= 1.25) {
-      // 在 [probe, min(save.floor-1, probe+step-1)] 区间精细定位最高安全层
-      let hi = Math.min(save.floor - 1, probe + step - 1);
-      while (hi > probe && estimateFloorReadiness(hi, save, stats) < 1.25) {
-        hi -= 1;
+  if (estimateFloorReadiness(1, save, stats) >= 1.25) {
+    let lo = 1;
+    let hi = save.floor - 1;
+    while (lo <= hi) {
+      const mid = Math.floor((lo + hi) * 0.5);
+      if (estimateFloorReadiness(mid, save, stats) >= 1.25) {
+        safeFloor = mid;
+        lo = mid + 1;
+      } else {
+        hi = mid - 1;
       }
-      safeFloor = hi;
-      break;
     }
-    probe = Math.max(1, probe - step);
-    if (save.floor - probe >= 60) step = 20;
   }
 
   const gap = save.floor - safeFloor;
@@ -911,6 +909,7 @@ function handleWaveCleared(
       }
       runtime.activeTowerStage = null;
       runtime.activeChallenge = null;
+      save.wave = 1;
       runtime.playerHp = Math.min(stats.maxHp, runtime.playerHp + Math.round(stats.maxHp * 0.5));
       runtime.enemies = spawnWave(save.floor, false);
       runtime.bossTimer = BOSS_TIME_LIMIT;
@@ -975,6 +974,7 @@ function handleWaveCleared(
         return;
       }
       runtime.activeChallenge = null;
+      save.wave = 1;
       runtime.playerHp = stats.maxHp;
       runtime.enemies = spawnWave(save.floor, false);
       runtime.bossTimer = BOSS_TIME_LIMIT;
@@ -1062,6 +1062,7 @@ function handleWaveCleared(
         return;
       }
       runtime.activeChallenge = null;
+      save.wave = 1;
       runtime.playerHp = stats.maxHp;
       runtime.enemies = spawnWave(save.floor, false);
       runtime.bossTimer = BOSS_TIME_LIMIT;
@@ -1164,6 +1165,7 @@ function handleWaveCleared(
         return;
       }
       runtime.activeChallenge = null;
+      save.wave = 1;
       runtime.playerHp = stats.maxHp;
       runtime.enemies = spawnWave(save.floor, false);
       runtime.bossTimer = BOSS_TIME_LIMIT;
@@ -1173,6 +1175,7 @@ function handleWaveCleared(
 
   if (runtime.activeTowerStage !== null) {
     runtime.activeTowerStage = null;
+    save.wave = 1;
     runtime.playerHp = Math.min(stats.maxHp, runtime.playerHp + Math.round(stats.maxHp * 0.5));
     runtime.enemies = spawnWave(save.floor, false);
     runtime.bossTimer = BOSS_TIME_LIMIT;
@@ -1765,6 +1768,7 @@ function executeSkillCastCore(
   const baseCd = def.cooldown * (1 - stats.cdReduce);
   const refunded = stats.skillCdRefundChance > 0 && Math.random() < stats.skillCdRefundChance;
   runtime.skillCooldowns[skillId] = Number((refunded ? baseCd * 0.55 : baseCd).toFixed(2));
+  const castGen = runtime.waveGeneration ?? 0;
   const playerArmorK = getArmorKMult(getActiveCombatFloor(save, runtime));
 
   if (skillId === 'sword_slash') {
@@ -1772,6 +1776,7 @@ function executeSkillCastCore(
     const targets = alive.slice(0, 3);
     cb.onVisual({ type: 'skill_sword', targetSlots: targets.map((e) => e.slotIndex) });
     targets.forEach((enemy, idx) => {
+      if ((runtime.waveGeneration ?? 0) !== castGen || enemy.hp <= 0) return;
       const ratio = idx === 0 ? 1.0 : 0.55;
       const vuln = enemy.debuffVulnTimer > 0 ? 0.3 : 0;
       const hit = calculateDamage(
@@ -1805,6 +1810,7 @@ function executeSkillCastCore(
     const targets = alive.slice(0, 3);
     cb.onVisual({ type: 'skill_thunder', targetSlots: targets.map((e) => e.slotIndex) });
     targets.forEach((enemy, idx) => {
+      if ((runtime.waveGeneration ?? 0) !== castGen || enemy.hp <= 0) return;
       enemy.debuffVulnTimer = 5.0;
       const hit = calculateDamage(
         safeMul(stats.atk, mult, SAFE_STAT_CAP),
@@ -1845,6 +1851,7 @@ function executeSkillCastCore(
     const mult = safeMul(1.45 + level * 0.18, stats.skillPowerMult, SAFE_STAT_CAP);
     cb.onVisual({ type: 'skill_flame', targetSlots: alive.map((e) => e.slotIndex) });
     alive.forEach((enemy, idx) => {
+      if ((runtime.waveGeneration ?? 0) !== castGen || enemy.hp <= 0) return;
       const vuln = enemy.debuffVulnTimer > 0 ? 0.3 : 0;
       const hit = calculateDamage(
         safeMul(stats.atk, mult, SAFE_STAT_CAP),
@@ -1876,6 +1883,7 @@ function executeSkillCastCore(
     const mult = safeMul(2.35 + level * 0.28, stats.skillPowerMult, SAFE_STAT_CAP);
     cb.onVisual({ type: 'skill_myriad', targetSlots: alive.map((e) => e.slotIndex) });
     alive.forEach((enemy, idx) => {
+      if ((runtime.waveGeneration ?? 0) !== castGen || enemy.hp <= 0) return;
       const vuln = enemy.debuffVulnTimer > 0 ? 0.3 : 0;
       const hit = calculateDamage(
         safeMul(stats.atk, mult, SAFE_STAT_CAP),
@@ -1933,6 +1941,7 @@ function executeSkillCastCore(
     const mult = safeMul(1.7 + level * 0.22, stats.skillPowerMult, SAFE_STAT_CAP);
     cb.onVisual({ type: 'skill_frost', targetSlots: alive.map((e) => e.slotIndex) });
     alive.forEach((enemy, idx) => {
+      if ((runtime.waveGeneration ?? 0) !== castGen || enemy.hp <= 0) return;
       enemy.freezeTimer = 1.8;
       enemy.atkTimer += 1.8;
       const vuln = enemy.debuffVulnTimer > 0 ? 0.3 : 0;
@@ -1966,6 +1975,7 @@ function executeSkillCastCore(
     const mult = safeMul(3.2 + level * 0.38, stats.skillPowerMult, SAFE_STAT_CAP);
     cb.onVisual({ type: 'skill_star', targetSlots: alive.map((e) => e.slotIndex) });
     alive.forEach((enemy, idx) => {
+      if ((runtime.waveGeneration ?? 0) !== castGen || enemy.hp <= 0) return;
       const vuln = enemy.debuffVulnTimer > 0 ? 0.3 : 0;
       const hit = calculateDamage(
         safeMul(stats.atk, mult, SAFE_STAT_CAP),
@@ -2024,6 +2034,7 @@ function executeSkillCastCore(
     cb.onVisual({ type: 'skill_thunder', targetSlots: slots.slice(0, 3) });
     let totalDmg = 0;
     alive.forEach((enemy, idx) => {
+      if ((runtime.waveGeneration ?? 0) !== castGen || enemy.hp <= 0) return;
       enemy.debuffVulnTimer = Math.max(enemy.debuffVulnTimer, 6.0);
       const hit = calculateDamage(
         safeMul(stats.atk, mult, SAFE_STAT_CAP),
@@ -2065,6 +2076,7 @@ function executeSkillCastCore(
     cb.onVisual({ type: 'skill_myriad', targetSlots: slots });
     const mult = safeMul(3.6 + level * 0.34, stats.skillPowerMult, SAFE_STAT_CAP);
     alive.forEach((enemy, idx) => {
+      if ((runtime.waveGeneration ?? 0) !== castGen || enemy.hp <= 0) return;
       const vuln = enemy.debuffVulnTimer > 0 ? 0.3 : 0;
       const hit = calculateDamage(
         safeMul(stats.atk, mult, SAFE_STAT_CAP),
@@ -2098,6 +2110,7 @@ function executeSkillCastCore(
     cb.onVisual({ type: 'skill_thunder', targetSlots: slots });
     cb.onVisual({ type: 'skill_frost', targetSlots: slots });
     alive.forEach((enemy, idx) => {
+      if ((runtime.waveGeneration ?? 0) !== castGen || enemy.hp <= 0) return;
       enemy.freezeTimer = Math.max(enemy.freezeTimer, 1.2);
       enemy.atkTimer += 1.2;
       const vuln = enemy.debuffVulnTimer > 0 ? 0.3 : 0;
@@ -2137,6 +2150,7 @@ function executeSkillCastCore(
     runtime.petAtkTimer = 0; // 立即重置灵兽攻冷，触发连携爆发
     cb.onVisual({ type: 'skill_myriad', targetSlots: slots });
     alive.forEach((enemy, idx) => {
+      if ((runtime.waveGeneration ?? 0) !== castGen || enemy.hp <= 0) return;
       const vuln = enemy.debuffVulnTimer > 0 ? 0.3 : 0;
       const hit = calculateDamage(
         safeMul(stats.atk, mult, SAFE_STAT_CAP),
@@ -2170,6 +2184,7 @@ function executeSkillCastCore(
     cb.onVisual({ type: 'skill_star', targetSlots: slots });
     cb.onVisual({ type: 'skill_myriad', targetSlots: slots });
     alive.forEach((enemy, idx) => {
+      if ((runtime.waveGeneration ?? 0) !== castGen || enemy.hp <= 0) return;
       const vuln = enemy.debuffVulnTimer > 0 ? 0.3 : 0;
       const hit = calculateDamage(
         safeMul(stats.atk, mult, SAFE_STAT_CAP),
@@ -2300,8 +2315,10 @@ export function stepCombat(
                 : `洪荒猎场第 ${ch.stage} 阶`;
         runtime.activeTowerStage = null;
         runtime.activeChallenge = null;
+        save.wave = 1;
         cb.onLog(`${modeLabel}超时未过，退回第 ${save.floor} 层挂机`, 'system');
         runtime.playerHp = stats.maxHp;
+        runtime.playerShield = 0;
         runtime.enemies = spawnWave(save.floor, false);
         runtime.bossTimer = BOSS_TIME_LIMIT;
         return;
@@ -2309,6 +2326,7 @@ export function stepCombat(
       if (save.floor > 1) {
         const retreat = Math.max(1, computeSmartRetreatDelta(save, stats));
         save.floor = Math.max(1, save.floor - retreat);
+        cb.onStatsDirty?.();
         cb.onLog(`超时未斩妖王，退守第 ${save.floor} 层稳健挂机`, 'system');
       } else {
         cb.onLog(`超时未斩妖王，调息后再战第 1 层`, 'system');
@@ -2323,6 +2341,8 @@ export function stepCombat(
     }
   }
 
+  const tickGen = runtime.waveGeneration ?? 0;
+
   // 自动释放已装配的主动神通（0.5s 轮转节拍，避免开场同帧齐爆秒怪）
   runtime.skillAutoCastTimer = Math.max(0, (runtime.skillAutoCastTimer ?? 0) - dt);
   if (runtime.skillAutoCastTimer <= 0) {
@@ -2336,6 +2356,7 @@ export function stepCombat(
       }
     }
   }
+  if ((runtime.waveGeneration ?? 0) !== tickGen) return;
 
   const combatFloor = getActiveCombatFloor(save, runtime);
   const playerArmorK = getArmorKMult(combatFloor);
@@ -2424,6 +2445,7 @@ export function stepCombat(
       }
     }
   }
+  if ((runtime.waveGeneration ?? 0) !== tickGen) return;
 
   // 出战灵兽协战（支持多灵兽同时出战 + 御兽星域兽灵减冷）
   const activePetList =
@@ -2440,10 +2462,13 @@ export function stepCombat(
       executeActivePetsAttack(save, runtime, stats, cb, 1);
     }
   }
+  if ((runtime.waveGeneration ?? 0) !== tickGen) return;
 
   // 1vN 多怪轮番进攻（玩家护体采用同量纲比值缓和模型，永不在高层归零）
   const playerDefKRef = getPlayerDefReferenceK(combatFloor);
   for (const enemy of getAliveEnemies(runtime.enemies)) {
+    if ((runtime.waveGeneration ?? 0) !== tickGen) return;
+    if (enemy.hp <= 0) continue;
     enemy.atkTimer -= dt;
     if (enemy.atkTimer <= 0) {
       enemy.atkTimer = enemy.atkInterval;
@@ -2540,6 +2565,7 @@ export function stepCombat(
         if (save.floor > 1) {
           const retreat = Math.max(1, computeSmartRetreatDelta(save, stats));
           save.floor = Math.max(1, save.floor - retreat);
+          cb.onStatsDirty?.();
           if (retreat >= 10) {
             cb.onLog(`战力差距较大，智能回退 ${retreat} 层至第 ${save.floor} 层稳健挂机`, 'system');
           } else if (wasBoss) {

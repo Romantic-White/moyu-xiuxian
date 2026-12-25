@@ -16,7 +16,7 @@ import {
   TALENT_TREE,
   type TalentNodeDef,
 } from '../game/talents';
-import { showConfirmModal } from './confirmModal';
+import { dismissConfirmModal, showConfirmModal } from './confirmModal';
 
 export class TalentTreeModal {
   private canvas: HTMLCanvasElement | null = null;
@@ -25,6 +25,7 @@ export class TalentTreeModal {
   private ptsBadgeEl: HTMLElement | null = null;
   private ascBtnEl: HTMLButtonElement | null = null;
   private autoAllocBtnEl: HTMLButtonElement | null = null;
+  private resetBtnEl: HTMLButtonElement | null = null;
   private statsBodyEl: HTMLElement | null = null;
   private statsPanelEl: HTMLElement | null = null;
   private statsToggleBtnEl: HTMLButtonElement | null = null;
@@ -53,6 +54,7 @@ export class TalentTreeModal {
   private cachedAllocatedSet = new Set<string>(['origin']);
   private cachedReachableSet = new Set<string>();
   private rafId: number | null = null;
+  private needsRedraw = false;
   private resizeObs: ResizeObserver | null = null;
   private width = 960;
   private height = 600;
@@ -120,6 +122,7 @@ export class TalentTreeModal {
     this.ptsBadgeEl = host.querySelector<HTMLElement>('[data-t-pts]');
     this.ascBtnEl = host.querySelector<HTMLButtonElement>('[data-t-ascend]');
     this.autoAllocBtnEl = host.querySelector<HTMLButtonElement>('[data-t-auto-alloc]');
+    this.resetBtnEl = host.querySelector<HTMLButtonElement>('[data-t-reset]');
     this.statsPanelEl = host.querySelector<HTMLElement>('[data-t-stats-panel]');
     this.statsBodyEl = host.querySelector<HTMLElement>('[data-t-stats-body]');
     this.statsToggleBtnEl = host.querySelector<HTMLButtonElement>('[data-t-stats-toggle]');
@@ -142,6 +145,11 @@ export class TalentTreeModal {
     }
 
     this.syncHeaderMeta();
+
+    const backdrop = host.querySelector<HTMLElement>('.talent-backdrop');
+    backdrop?.addEventListener('click', (ev) => {
+      if (ev.target === backdrop) onClose();
+    });
 
     host.querySelector('[data-t-close]')?.addEventListener('click', onClose);
     this.autoAllocBtnEl?.addEventListener('click', () => {
@@ -184,7 +192,7 @@ export class TalentTreeModal {
       this.zoom = 1.08;
       this.requestDraw();
     });
-    host.querySelector('[data-t-reset]')?.addEventListener('click', async () => {
+    this.resetBtnEl?.addEventListener('click', async () => {
       if (!this.engine) return;
       const spent = getSpentTalentPoints(this.engine.save);
       if (spent <= 0) return;
@@ -289,11 +297,19 @@ export class TalentTreeModal {
     const nodeCnt = getAllocatedNodeCount(this.engine.save);
     const chaosLv = Math.max(0, Math.floor(this.engine.save.chaosInfusion ?? 0));
     const metaSig = `${avail}:${spent}:${nodeCnt}:${chaosLv}:${this.engine.save.maxFloor}:${this.engine.save.ascensionCount ?? 0}:${this.engine.save.ascensionBestFloor ?? 0}`;
-    if (metaSig === this.lastMetaSig) return;
+    if (metaSig === this.lastMetaSig) {
+      if (this.needsRedraw || (this.searchMatches.length > 0 && this.rafId === null)) {
+        this.requestDraw();
+      }
+      return;
+    }
     this.lastMetaSig = metaSig;
     if (this.ptsBadgeEl) {
       this.ptsBadgeEl.innerHTML = `可用 <strong class="accent-jade">${avail}</strong> · 已耗 <span>${spent}</span>/${TALENT_TREE.totalCost}点 · ${nodeCnt}/${TALENT_TREE.nodes.length - 1}星`;
       this.ptsBadgeEl.title = '星图道果点仅通过右上角「兵解飞升」获取（最高层数达 50 层起可飞升）';
+    }
+    if (this.resetBtnEl) {
+      this.resetBtnEl.disabled = spent <= 0;
     }
     if (this.autoAllocBtnEl) {
       const plan = this.engine.previewAutoAllocateTalents();
@@ -852,19 +868,36 @@ export class TalentTreeModal {
     this.tooltipEl?.classList.add('hidden');
   }
 
+  resumeIfVisible(): void {
+    if (!this.engine || !this.ctx) return;
+    if (this.needsRedraw || (this.searchMatches.length > 0 && this.rafId === null)) {
+      this.requestDraw();
+    }
+  }
+
   private lastSearchPulseDrawAt = 0;
 
   private requestDraw(): void {
-    if (this.rafId !== null || !this.ctx || !this.engine) return;
+    if (!this.ctx || !this.engine) return;
+    if (this.engine.isDisguised()) {
+      this.needsRedraw = true;
+      return;
+    }
+    if (this.rafId !== null) return;
+    this.needsRedraw = false;
     const tick = (now: number, isPulseLoop: boolean): void => {
       this.rafId = null;
       if (!this.ctx || !this.engine) return;
+      if (this.engine.isDisguised()) {
+        this.needsRedraw = true;
+        return;
+      }
       const pulseInterval = this.engine.save.powerSaver ? 100 : 42;
       if (!isPulseLoop || now - this.lastSearchPulseDrawAt >= pulseInterval) {
         this.lastSearchPulseDrawAt = now;
         this.draw(now * 0.001);
       }
-      if (this.searchMatches.length > 0) {
+      if (this.searchMatches.length > 0 && !this.engine.isDisguised()) {
         this.rafId = window.requestAnimationFrame((nextNow) => tick(nextNow, true));
       }
     };
@@ -1258,10 +1291,12 @@ export class TalentTreeModal {
   }
 
   unmount(): void {
+    dismissConfirmModal();
     if (this.rafId !== null) {
       window.cancelAnimationFrame(this.rafId);
       this.rafId = null;
     }
+    this.needsRedraw = false;
     window.removeEventListener('mouseup', this.handleWindowMouseUp);
     this.resizeObs?.disconnect();
     this.resizeObs = null;
@@ -1270,7 +1305,13 @@ export class TalentTreeModal {
     this.tooltipEl = null;
     this.ptsBadgeEl = null;
     this.ascBtnEl = null;
+    this.autoAllocBtnEl = null;
+    this.resetBtnEl = null;
+    this.statsBodyEl = null;
+    this.statsPanelEl = null;
+    this.statsToggleBtnEl = null;
     this.searchInputEl = null;
+    this.searchCountEl = null;
     this.engine = null;
     this.invalidateNodeCache();
   }

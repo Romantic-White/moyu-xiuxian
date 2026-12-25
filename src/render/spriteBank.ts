@@ -12,12 +12,25 @@ const ESSENTIAL_SPRITE_KEYS: string[] = [
 ];
 
 const BG_COUNT = 12;
+const RETRY_COOLDOWN_MS = 30_000;
+const MAX_LOAD_RETRIES = 2;
 
 interface LoadedSprite {
   img: HTMLImageElement;
   ready: boolean;
+  failed: boolean;
+  retries: number;
+  retryAfter: number;
   flashCanvas: HTMLCanvasElement | null;
   variants: Map<string, HTMLCanvasElement>;
+}
+
+interface LoadedBackground {
+  img: HTMLImageElement;
+  ready: boolean;
+  failed: boolean;
+  retries: number;
+  retryAfter: number;
 }
 
 /** 保持黑墨描边与纯白高光不变的像素级色相/饱和度偏移 */
@@ -73,7 +86,7 @@ function shiftPixelHsl(
 
 class SpriteBank {
   private entries = new Map<string, LoadedSprite>();
-  private backgrounds = new Map<number, { img: HTMLImageElement; ready: boolean }>();
+  private backgrounds = new Map<number, LoadedBackground>();
   private initialized = false;
 
   preloadAll(): void {
@@ -87,21 +100,30 @@ class SpriteBank {
     this.ensureBackground(0, base);
   }
 
-  private ensureBackground(idx: number, base?: string): { img: HTMLImageElement; ready: boolean } {
+  private ensureBackground(idx: number, base?: string): LoadedBackground {
     const slot = ((idx % BG_COUNT) + BG_COUNT) % BG_COUNT;
     const existing = this.backgrounds.get(slot);
-    if (existing) return existing;
+    if (existing) {
+      if (existing.failed && existing.retries < MAX_LOAD_RETRIES && Date.now() >= existing.retryAfter) {
+        const prefix = base ?? (import.meta.env.BASE_URL || './');
+        existing.failed = false;
+        existing.retries += 1;
+        existing.img.src = `${prefix}backgrounds/realm_${slot}.png`;
+      }
+      return existing;
+    }
     const prefix = base ?? (import.meta.env.BASE_URL || './');
     const img = new Image();
     img.decoding = 'async';
-    const bgEntry = { img, ready: false };
+    const bgEntry: LoadedBackground = { img, ready: false, failed: false, retries: 0, retryAfter: 0 };
     img.onload = () => {
       bgEntry.ready = img.naturalWidth > 0 && img.naturalHeight > 0;
+      bgEntry.failed = false;
     };
     img.onerror = () => {
-      if (this.backgrounds.get(slot) === bgEntry) {
-        this.backgrounds.delete(slot);
-      }
+      bgEntry.ready = false;
+      bgEntry.failed = true;
+      bgEntry.retryAfter = Date.now() + RETRY_COOLDOWN_MS;
     };
     img.src = `${prefix}backgrounds/realm_${slot}.png`;
     this.backgrounds.set(slot, bgEntry);
@@ -110,18 +132,35 @@ class SpriteBank {
 
   private ensureLoaded(key: string, base?: string): LoadedSprite {
     const existing = this.entries.get(key);
-    if (existing) return existing;
+    if (existing) {
+      if (existing.failed && existing.retries < MAX_LOAD_RETRIES && Date.now() >= existing.retryAfter) {
+        const prefix = base ?? (import.meta.env.BASE_URL || './');
+        existing.failed = false;
+        existing.retries += 1;
+        existing.img.src = `${prefix}sprites/${key}.png`;
+      }
+      return existing;
+    }
     const prefix = base ?? (import.meta.env.BASE_URL || './');
     const img = new Image();
     img.decoding = 'async';
-    const entry: LoadedSprite = { img, ready: false, flashCanvas: null, variants: new Map() };
+    const entry: LoadedSprite = {
+      img,
+      ready: false,
+      failed: false,
+      retries: 0,
+      retryAfter: 0,
+      flashCanvas: null,
+      variants: new Map(),
+    };
     img.onload = () => {
       entry.ready = img.naturalWidth > 0 && img.naturalHeight > 0;
+      entry.failed = false;
     };
     img.onerror = () => {
-      if (this.entries.get(key) === entry) {
-        this.entries.delete(key);
-      }
+      entry.ready = false;
+      entry.failed = true;
+      entry.retryAfter = Date.now() + RETRY_COOLDOWN_MS;
     };
     img.src = `${prefix}sprites/${key}.png`;
     this.entries.set(key, entry);

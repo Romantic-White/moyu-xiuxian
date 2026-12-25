@@ -341,7 +341,7 @@ const BLUEPRINTS: SectorBlueprint[] = [
     ],
     outerKeystone: {
       name: '诛仙剑意',
-      desc: '【终极基石】主动神通槽 +1 · 独立总攻 ×1.07 · 斩神真伤+0.5% · 妖王血量低于 3% 触发斩杀爆发(全局上限15%)',
+      desc: '【终极基石】主动神通槽 +1 · 独立总攻 ×1.07 · 最终伤害+6% · 斩神真伤+0.5% · 妖王血量低于 3% 触发斩杀爆发(全局上限15%)',
       fx: { maxSkillsBonus: 1, dmgMore: 0.07, pctHpDmg: 0.005, bossExecutePct: 0.03, finalDmgPct: 0.06 },
     },
     apexNotables: [
@@ -350,7 +350,7 @@ const BLUEPRINTS: SectorBlueprint[] = [
     ],
     apexKeystone: {
       name: '万古剑祖',
-      desc: '【至圣基石】独立总攻 ×1.08 · 斩神真伤+0.6% · 剑影+10% · 妖王斩杀线+3% · 对妖王增伤+8%',
+      desc: '【至圣基石】独立总攻 ×1.08 · 攻速+10% · 斩神真伤+0.6% · 剑影+10% · 妖王斩杀线+3% · 对妖王增伤+8%',
       fx: { dmgMore: 0.08, pctHpDmg: 0.006, extraSlashChance: 0.1, bossExecutePct: 0.03, bossDmgBonus: 0.08, atkSpeed: 0.1 },
     },
     starNotables: [
@@ -359,7 +359,7 @@ const BLUEPRINTS: SectorBlueprint[] = [
     ],
     starKeystone: {
       name: '星河寂灭剑',
-      desc: '【星宿基石】独立总攻 ×1.09 · 斩神真伤+0.8% · 妖王斩杀线+3% · 剑意每层+1%伤',
+      desc: '【星宿基石】独立总攻 ×1.09 · 最终伤害+10% · 斩神真伤+0.8% · 妖王斩杀线+3% · 剑意每层+1%伤',
       fx: { dmgMore: 0.09, pctHpDmg: 0.008, bossExecutePct: 0.03, swordIntentPerStack: 0.01, finalDmgPct: 0.1 },
     },
     primNotables: [
@@ -368,7 +368,7 @@ const BLUEPRINTS: SectorBlueprint[] = [
     ],
     primKeystone: {
       name: '太初剑道主宰',
-      desc: '【太初神格】独立总攻 ×1.10 · 斩神真伤+1.0% · 妖王斩杀线+3%(全树共12%/上限15%) · 剑意每层+1.2%伤',
+      desc: '【太初神格】独立总攻 ×1.10 · 最终伤害+12% · 斩神真伤+1.0% · 妖王斩杀线+3%(全树共15%/上限15%) · 剑意每层+1.2%伤',
       fx: { dmgMore: 0.1, pctHpDmg: 0.01, swordIntentPerStack: 0.012, bossExecutePct: 0.03, finalDmgPct: 0.12 },
     },
   },
@@ -444,7 +444,7 @@ const BLUEPRINTS: SectorBlueprint[] = [
     },
     midKeystone: {
       name: '不灭金身',
-      desc: '【天道基石】独立气血 ×1.08 · 溢疗/吸血 15% 化为护盾 · 持盾增伤+8% · 0.6% 气血转攻击',
+      desc: '【天道基石】独立气血 ×1.08 · 减伤+4% · 溢疗/吸血 15% 化为护盾 · 持盾增伤+8% · 0.6% 气血转攻击',
       fx: { hpMore: 0.08, overhealShieldRatio: 0.15, shieldDmgBonus: 0.08, hpToAtkRatio: 0.006, dmgReduce: 0.04 },
     },
     leftNotable: {
@@ -505,7 +505,7 @@ const BLUEPRINTS: SectorBlueprint[] = [
     },
     midKeystone: {
       name: '时光道果',
-      desc: '【天道基石】套装共鸣+10% · 妖王天机双宝+10% · 离线收益+45% · 离线时长+12小时',
+      desc: '【天道基石】星图修为灵石+18% · 套装共鸣+10% · 妖王天机双宝+10% · 离线收益+45% · 离线时长+12小时',
       fx: { setEffectMult: 0.1, bossDoubleLootChance: 0.1, offlineMultAdd: 0.45, extraOfflineHours: 12, resMultAdd: 0.18 },
     },
     leftNotable: {
@@ -542,7 +542,7 @@ const BLUEPRINTS: SectorBlueprint[] = [
     ],
     starKeystone: {
       name: '天衍万宝尊',
-      desc: '【星宿基石】独立气血 ×1.08 · 套装共鸣+16% · 妖王天机双宝+10% · 掉宝+40%',
+      desc: '【星宿基石】独立气血 ×1.08 · 星图修为灵石+35% · 套装共鸣+16% · 妖王天机双宝+10% · 掉宝+40%',
       fx: { hpMore: 0.08, setEffectMult: 0.16, bossDoubleLootChance: 0.1, dropLuck: 0.4, resMultAdd: 0.35 },
     },
     primNotables: [
@@ -551,7 +551,7 @@ const BLUEPRINTS: SectorBlueprint[] = [
     ],
     primKeystone: {
       name: '太初气运天尊',
-      desc: '【太初神格】独立总攻 ×1.05 · 独立气血 ×1.08 · 套装共鸣+20% · 妖王天机双宝+12% · 离线+75%',
+      desc: '【太初神格】独立总攻 ×1.05 · 独立气血 ×1.08 · 套装共鸣+20% · 妖王天机双宝+12% · 掉宝+45% · 离线+75% · 离线+16时',
       fx: { dmgMore: 0.05, hpMore: 0.08, setEffectMult: 0.2, bossDoubleLootChance: 0.12, offlineMultAdd: 0.75, extraOfflineHours: 16, dropLuck: 0.45 },
     },
   },
@@ -1062,21 +1062,21 @@ function buildConstellation(): {
     },
     {
       name: '财体双修',
-      desc: '【双修基石】独立气血 ×1.08 · 套装共鸣+12% · 持盾增伤+8% · 妖王双宝+8%',
+      desc: '【双修基石】独立气血 ×1.08 · 星图修为灵石+20% · 套装共鸣+12% · 持盾增伤+8% · 妖王双宝+8%',
       fx: { hpMore: 0.08, setEffectMult: 0.12, shieldDmgBonus: 0.08, bossDoubleLootChance: 0.08, resMultAdd: 0.2 },
       notA: { name: '金身纳财', desc: '【名宿】星图修为灵石+16% · 星图气血+12% · 减伤+3.5%', fx: { resMultAdd: 0.16, hpMultAdd: 0.12, dmgReduce: 0.035 } },
       notB: { name: '福泽道躯', desc: '【名宿】掉宝气运+16% · 气血+12% · 离线+20%', fx: { dropLuck: 0.16, hpMultAdd: 0.12, offlineMultAdd: 0.2 } },
     },
     {
       name: '天雷招财',
-      desc: '【双修基石】独立神通 ×1.08 · 套装共鸣+10% · 会心引雷+8% · 掉宝+24%',
+      desc: '【双修基石】独立神通 ×1.08 · 星图修为灵石+20% · 套装共鸣+10% · 会心引雷+8% · 掉宝+24%',
       fx: { skillMore: 0.08, setEffectMult: 0.1, critLightningChance: 0.08, dropLuck: 0.24, resMultAdd: 0.2 },
       notA: { name: '紫电聚宝', desc: '【名宿】掉宝+16% · 星图神通+16% · 妖王双宝+6%', fx: { dropLuck: 0.16, skillMultAdd: 0.16, bossDoubleLootChance: 0.06 } },
       notB: { name: '雷劫悟道', desc: '【名宿】星图修为灵石+16% · 冷却-3.5% · 神通重鸣+5%', fx: { resMultAdd: 0.16, cdReduce: 0.035, skillEchoChance: 0.05 } },
     },
     {
       name: '雷剑无双',
-      desc: '【双修基石】独立总攻 ×1.07 · 独立神通 ×1.08 · 会心引雷+8% · 剑意每层+0.8%伤',
+      desc: '【双修基石】独立总攻 ×1.07 · 独立神通 ×1.08 · 会心+4% · 会心引雷+8% · 剑意每层+0.8%伤',
       fx: { dmgMore: 0.07, skillMore: 0.08, critLightningChance: 0.08, swordIntentPerStack: 0.008, critChance: 0.04 },
       notA: { name: '剑引九霄', desc: '【名宿】星图攻击+10% · 破甲+5% · 冷却-3%', fx: { dmgMultAdd: 0.1, penetration: 0.05, cdReduce: 0.03 } },
       notB: { name: '雷刃齐鸣', desc: '【名宿】星图神通+18% · 会伤+26% · 攻速+6%', fx: { skillMultAdd: 0.18, critMult: 0.26, atkSpeed: 0.06 } },
@@ -1256,7 +1256,7 @@ function buildConstellation(): {
         ],
         keystone: {
           name: '混沌开天剑祖',
-          desc: '【混沌基石】独立总攻 ×1.14 · 斩神真伤+1.2% · 妖王斩杀线+3%(达15%全局上限) · 剑影+10%',
+          desc: '【混沌基石】独立总攻 ×1.14 · 最终伤害+16% · 斩神真伤+1.2% · 妖王斩杀线+3%(达15%全局上限) · 剑影+10%',
           fx: { dmgMore: 0.14, pctHpDmg: 0.012, bossExecutePct: 0.03, extraSlashChance: 0.1, finalDmgPct: 0.16 },
         },
       },
@@ -1315,7 +1315,7 @@ function buildConstellation(): {
         ],
         keystone: {
           name: '鸿蒙不朽圣躯',
-          desc: '【鸿蒙基石】独立气血 ×1.18 · 独立总攻 ×1.06 · 额外 1.2% 气血转攻击 · 金刚反震+2%气血',
+          desc: '【鸿蒙基石】独立气血 ×1.18 · 独立总攻 ×1.06 · 减伤+8% · 额外 1.2% 气血转攻击 · 金刚反震+2%气血',
           fx: { hpMore: 0.18, dmgMore: 0.06, hpToAtkRatio: 0.012, thornsReflectPct: 0.02, dmgReduce: 0.08 },
         },
       },
@@ -1326,7 +1326,7 @@ function buildConstellation(): {
         ],
         keystone: {
           name: '混沌永恒金身',
-          desc: '【混沌基石】独立气血 ×1.20 · 独立总攻 ×1.07 · 额外 1.5% 气血转攻击 · 减伤+10%',
+          desc: '【混沌基石】独立气血 ×1.20 · 独立总攻 ×1.07 · 额外 1.5% 气血转攻击 · 减伤+10% · 闪避+8%',
           fx: { hpMore: 0.2, dmgMore: 0.07, hpToAtkRatio: 0.015, dmgReduce: 0.1, dodgeChance: 0.08 },
         },
       },
@@ -1350,7 +1350,7 @@ function buildConstellation(): {
         ],
         keystone: {
           name: '鸿蒙天机圣尊',
-          desc: '【鸿蒙基石】独立总攻 ×1.06 · 独立气血 ×1.10 · 套装共鸣+22% · 离线+80% · 离线+24时',
+          desc: '【鸿蒙基石】独立总攻 ×1.06 · 独立气血 ×1.10 · 星图修为灵石+65% · 套装共鸣+22% · 离线+80% · 离线+24时',
           fx: { dmgMore: 0.06, hpMore: 0.1, setEffectMult: 0.22, offlineMultAdd: 0.8, extraOfflineHours: 24, resMultAdd: 0.65 },
         },
       },
@@ -1361,7 +1361,7 @@ function buildConstellation(): {
         ],
         keystone: {
           name: '混沌气运帝尊',
-          desc: '【混沌基石】独立总攻 ×1.07 · 独立气血 ×1.12 · 套装共鸣+24% · 离线+100% · 掉宝+75%',
+          desc: '【混沌基石】独立总攻 ×1.07 · 独立气血 ×1.12 · 星图修为灵石+85% · 套装共鸣+24% · 离线+100% · 掉宝+75%',
           fx: { dmgMore: 0.07, hpMore: 0.12, setEffectMult: 0.24, offlineMultAdd: 1.0, dropLuck: 0.75, resMultAdd: 0.85 },
         },
       },
@@ -1372,7 +1372,7 @@ function buildConstellation(): {
         ],
         keystone: {
           name: '永恒天机道主',
-          desc: '【永恒神格】独立总攻 ×1.08 · 独立气血 ×1.14 · 星图修为灵石+120% · 最终伤害+24%',
+          desc: '【永恒神格】独立总攻 ×1.08 · 独立气血 ×1.14 · 星图修为灵石+120% · 离线+120% · 最终伤害+24%',
           fx: { dmgMore: 0.08, hpMore: 0.14, resMultAdd: 1.2, finalDmgPct: 0.24, offlineMultAdd: 1.2 },
         },
       },

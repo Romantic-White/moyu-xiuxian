@@ -7,12 +7,15 @@ import {
   ACTIVE_SKILL_ORDER,
   BASE_BAG_CAPACITY,
   CLASSIC_REALM_LEVEL_CAP,
+  GEAR_SETS,
   GEAR_SET_ORDER,
   getMaxActivePets,
   getMaxEquippedSkills,
   INFINITE_UPGRADE_CAP,
   MAX_BAG_CAPACITY,
   PET_ORDER,
+  SLOTS,
+  STAT_LABELS,
 } from './data';
 import { createStarterWeapon } from './loot';
 import { SAFE_RESOURCE_CAP, SAFE_STAT_CAP, safeInt, safeNum } from './mathSafe';
@@ -29,10 +32,14 @@ import {
 import type {
   ActiveSkillId,
   AutoSalvageConfig,
+  EquipSlot,
+  GearSetId,
   PetId,
   PlayerSkinId,
   RarityId,
   SaveData,
+  StatKey,
+  StatModifier,
 } from './types';
 
 const STORAGE_KEY = 'moyu_xiuxian_save_v1';
@@ -193,23 +200,56 @@ function sanitizeSave(raw: unknown): SaveData {
   const needsSlotStarMigration = rawVersion < 4;
   const needsV5TalentComp = rawVersion < 5;
 
+  const now = Date.now();
   const sanitizeItem = (it: SaveData['bag'][number] | null | undefined) => {
     if (!it || typeof it !== 'object') return null;
-    const baseVal = safeNum(it.baseMod?.value, 1, SAFE_STAT_CAP);
-    const cleanAffixes = Array.isArray(it.affixes)
-      ? it.affixes.map((a) => ({
-          ...a,
-          value: safeNum(a?.value, 0, SAFE_STAT_CAP),
-        }))
+    if (typeof it.slot !== 'string' || !(it.slot in SLOTS)) return null;
+    const slot = it.slot as EquipSlot;
+    const rawId = typeof it.id === 'string' ? it.id.trim() : '';
+    const id = rawId.length > 0 ? rawId : `eq_${slot}_${Math.random().toString(36).slice(2, 10)}`;
+    const rawName = typeof it.name === 'string' ? it.name.trim() : '';
+    const name = rawName.length > 0 ? rawName : SLOTS[slot].name;
+    const setId: GearSetId | undefined =
+      typeof it.setId === 'string' && it.setId in GEAR_SETS ? (it.setId as GearSetId) : undefined;
+    const rawBase = it.baseMod && typeof it.baseMod === 'object' ? it.baseMod : undefined;
+    const baseStat: StatKey =
+      rawBase && typeof rawBase.stat === 'string' && rawBase.stat in STAT_LABELS
+        ? (rawBase.stat as StatKey)
+        : SLOTS[slot].primaryStat;
+    const baseKind: StatModifier['kind'] = rawBase?.kind === 'pct' ? 'pct' : 'flat';
+    const baseVal = safeNum(rawBase?.value, 1, SAFE_STAT_CAP);
+    const cleanAffixes: StatModifier[] = Array.isArray(it.affixes)
+      ? it.affixes
+          .filter(
+            (a): a is StatModifier =>
+              Boolean(a) &&
+              typeof a === 'object' &&
+              typeof a.stat === 'string' &&
+              a.stat in STAT_LABELS &&
+              (a.kind === 'flat' || a.kind === 'pct') &&
+              Number.isFinite(Number(a.value))
+          )
+          .map((a) => ({
+            stat: a.stat,
+            kind: a.kind,
+            value: safeNum(a.value, 0, SAFE_STAT_CAP),
+          }))
       : [];
+    const rawObtained = Number(it.obtainedAt);
+    const obtainedAt =
+      Number.isFinite(rawObtained) && rawObtained > 0 ? Math.floor(rawObtained) : now;
     return {
-      ...it,
+      id,
+      name,
+      slot,
       rarity: safeInt(it.rarity, 0, 0, 11) as RarityId,
       itemLevel: safeInt(it.itemLevel, 1, 1, 1e9),
-      baseMod: { ...it.baseMod, value: Math.max(1, baseVal) },
+      ...(setId ? { setId } : {}),
+      baseMod: { stat: baseStat, kind: baseKind, value: Math.max(1, baseVal) },
       affixes: cleanAffixes,
       power: safeNum(it.power, 1, SAFE_STAT_CAP),
       locked: isLegacyV1 ? false : Boolean(it.locked),
+      obtainedAt,
     };
   };
 
@@ -234,23 +274,26 @@ function sanitizeSave(raw: unknown): SaveData {
   }
 
   const rawPlayerLv = Number(obj.playerLevel);
-  const legacyRealmTier = Math.max(0, Math.floor(Number(obj.realmTier) || 0));
+  const legacyRealmTier = safeInt(obj.realmTier, 0, 0, 1e9);
   const playerLevel =
     Number.isFinite(rawPlayerLv) && rawPlayerLv >= 1
-      ? Math.floor(rawPlayerLv)
-      : Math.max(1, legacyRealmTier * 5 + 1);
+      ? safeInt(rawPlayerLv, 1, 1, 1e9)
+      : Math.max(1, safeInt(legacyRealmTier * 5 + 1, 1, 1, 1e9));
   // 与每 100 级一次阶段渡劫对齐（0~99 => 0, 100~199 => 1, ..., 8100+ => 81）
   const maxTribStage = Math.floor(CLASSIC_REALM_LEVEL_CAP / 100);
   const tribulationStage = Math.min(maxTribStage, Math.floor(playerLevel / 100));
-  const ascensionCount = Math.max(0, Math.floor(Number(obj.ascensionCount) || 0));
-  let ascensionPoints = Math.max(0, Math.floor(Number(obj.ascensionPoints) || 0));
-  const ascensionBestFloor = Math.max(0, Math.floor(Number(obj.ascensionBestFloor) || 0));
-  const towerCleared = Math.max(0, Math.floor(Number(obj.towerCleared) || 0));
-  const herbCleared = Math.max(0, Math.floor(Number(obj.herbCleared) || 0));
-  const swordCleared = Math.max(0, Math.floor(Number(obj.swordCleared) || 0));
-  const huntCleared = Math.max(0, Math.floor(Number(obj.huntCleared) || 0));
-  const rawMaxFloor = Math.max(1, Math.floor(Number(obj.maxFloor) || Number(obj.floor) || 1));
-  let migrationTalentBonus = Math.max(0, Math.floor(Number(obj.migrationTalentBonus) || 0));
+  const ascensionCount = safeInt(obj.ascensionCount, 0, 0, 1e9);
+  let ascensionPoints = safeInt(obj.ascensionPoints, 0, 0, 1e12);
+  const ascensionBestFloor = safeInt(obj.ascensionBestFloor, 0, 0, 1e9);
+  const towerCleared = safeInt(obj.towerCleared, 0, 0, 1e9);
+  const herbCleared = safeInt(obj.herbCleared, 0, 0, 1e9);
+  const swordCleared = safeInt(obj.swordCleared, 0, 0, 1e9);
+  const huntCleared = safeInt(obj.huntCleared, 0, 0, 1e9);
+  const rawMaxFloor = Math.max(
+    safeInt(obj.maxFloor, 1, 1, 1e9),
+    safeInt(obj.floor, 1, 1, 1e9)
+  );
+  let migrationTalentBonus = safeInt(obj.migrationTalentBonus, 0, 0, 1e12);
 
   // v4→v5 旧档一次性星图道果补偿：按历史最高层数与历练进度补发等值飞升道果，解决旧档切入“仅兵解获取”后星图点数归零的问题
   if (
@@ -389,7 +432,7 @@ function sanitizeSave(raw: unknown): SaveData {
   const bestiary: Record<string, number> = {};
   if (obj.bestiary && typeof obj.bestiary === 'object') {
     for (const [k, v] of Object.entries(obj.bestiary as Record<string, unknown>)) {
-      const cnt = Math.floor(Number(v) || 0);
+      const cnt = safeInt(v, 0, 0, 1e12);
       if (cnt > 0) {
         bestiary[k] = cnt;
       }
@@ -444,13 +487,20 @@ function sanitizeSave(raw: unknown): SaveData {
       : null;
 
   const rawEqObj = (obj.equipped as Partial<SaveData['equipped']>) ?? {};
+  const sanitizeEquippedSlot = (
+    slot: EquipSlot,
+    rawItem: SaveData['bag'][number] | null | undefined
+  ) => {
+    const clean = sanitizeItem(rawItem);
+    return clean && clean.slot === slot ? clean : null;
+  };
   const cleanEquipped: SaveData['equipped'] = {
-    weapon: sanitizeItem('weapon' in rawEqObj ? rawEqObj.weapon : fresh.equipped.weapon),
-    armor: sanitizeItem(rawEqObj.armor),
-    seal: sanitizeItem(rawEqObj.seal),
-    jade: sanitizeItem(rawEqObj.jade),
-    boots: sanitizeItem(rawEqObj.boots),
-    artifact: sanitizeItem(rawEqObj.artifact),
+    weapon: sanitizeEquippedSlot('weapon', 'weapon' in rawEqObj ? rawEqObj.weapon : fresh.equipped.weapon),
+    armor: sanitizeEquippedSlot('armor', rawEqObj.armor),
+    seal: sanitizeEquippedSlot('seal', rawEqObj.seal),
+    jade: sanitizeEquippedSlot('jade', rawEqObj.jade),
+    boots: sanitizeEquippedSlot('boots', rawEqObj.boots),
+    artifact: sanitizeEquippedSlot('artifact', rawEqObj.artifact),
   };
 
   const cleanSlotEnhance: SaveData['slotEnhance'] = {
@@ -504,13 +554,22 @@ function sanitizeSave(raw: unknown): SaveData {
   }
   const achievements = Array.from(achSet);
 
+  const rawDaoName = typeof obj.daoName === 'string' ? obj.daoName.trim().slice(0, 24) : '';
+  const daoName = rawDaoName.length > 0 ? rawDaoName : fresh.daoName;
+  const rawCreatedAt = Number(obj.createdAt);
+  const createdAt =
+    Number.isFinite(rawCreatedAt) && rawCreatedAt > 0 ? Math.min(Math.floor(rawCreatedAt), now) : now;
+
   const merged: SaveData = {
     ...fresh,
     ...(obj as Partial<SaveData>),
     version: 5,
+    daoName,
     playerLevel,
     tribulationStage,
     bagCapacity: computedCap,
+    autoAdvance: obj.autoAdvance !== undefined ? Boolean(obj.autoAdvance) : fresh.autoAdvance,
+    autoBreakthrough: Boolean(obj.autoBreakthrough),
     trialAutoRepeat: trialMode === 'auto_repeat',
     trialMode,
     autoSalvage,
@@ -537,13 +596,15 @@ function sanitizeSave(raw: unknown): SaveData {
     swordCleared,
     huntCleared,
     bag: migratedBag,
-    breakthroughFailStreak: Math.max(0, Math.floor(Number(obj.breakthroughFailStreak) || 0)),
-    pityMid: Math.max(0, Math.floor(Number(obj.pityMid ?? obj.pityEpic ?? 0) || 0)),
-    pityHigh: Math.max(0, Math.floor(Number(obj.pityHigh ?? obj.pityLegend ?? 0) || 0)),
+    breakthroughFailStreak: safeInt(obj.breakthroughFailStreak, 0, 0, 1e6),
+    pityMid: safeInt(obj.pityMid ?? obj.pityEpic, 0, 0, 1e6),
+    pityHigh: safeInt(obj.pityHigh ?? obj.pityLegend, 0, 0, 1e6),
+    soundEnabled: Boolean(obj.soundEnabled),
     powerSaver: Boolean(obj.powerSaver),
     activeSkin,
     unlockedSkins,
     achievements,
+    createdAt,
   };
 
   merged.floor = safeInt(merged.floor, 1, 1, 1e9);
@@ -584,7 +645,6 @@ function sanitizeSave(raw: unknown): SaveData {
     obj.numberFormat === 'en' || obj.numberFormat === 'sci' || obj.numberFormat === 'zh'
       ? obj.numberFormat
       : 'zh';
-  const now = Date.now();
   const rawLastSaved = Number(merged.lastSavedAt);
   // 防系统时钟倒拨导致 lastSavedAt 晚于当前时间而长期无法结算离线
   merged.lastSavedAt =
