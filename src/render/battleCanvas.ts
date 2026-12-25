@@ -326,9 +326,10 @@ export class BattleCanvas {
     this.resizeObserver?.disconnect();
   }
 
-  /** 画布自适应缩放因子（0.92~1.80）：小屏不挤，2K/4K大屏饱满不发虚 */
+  /** 画布自适应缩放因子（移动端下限 0.62 防矮画布裁顶/叠怪，桌面 0.92~1.80） */
   private getStageScale(): number {
-    return Math.max(0.92, Math.min(1.8, Math.min(this.width / 540, this.height / 310)));
+    const minScale = this.isMobile ? 0.62 : 0.92;
+    return Math.max(minScale, Math.min(1.8, Math.min(this.width / 540, this.height / 310)));
   }
 
   private getPlayerAnchor(): { x: number; y: number } {

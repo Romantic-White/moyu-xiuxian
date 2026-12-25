@@ -161,6 +161,8 @@ export class TalentTreeModal {
     });
     this.statsPanelEl?.addEventListener('mousedown', (ev) => ev.stopPropagation());
     this.statsPanelEl?.addEventListener('wheel', (ev) => ev.stopPropagation());
+    this.statsPanelEl?.addEventListener('touchstart', (ev) => ev.stopPropagation(), { passive: true });
+    this.statsPanelEl?.addEventListener('touchmove', (ev) => ev.stopPropagation(), { passive: true });
     this.statsBodyEl?.addEventListener('click', (ev) => {
       const btn = (ev.target as HTMLElement).closest<HTMLButtonElement>('[data-chaos-act]');
       if (!btn || !this.engine) return;
@@ -394,15 +396,15 @@ export class TalentTreeModal {
 
   private resizeCanvas(stage: HTMLElement): void {
     if (!this.canvas || !this.ctx) return;
+    this.canvas.style.width = '100%';
+    this.canvas.style.height = '100%';
     const rect = stage.getBoundingClientRect();
-    this.width = Math.max(320, Math.floor(rect.width));
+    this.width = Math.max(240, Math.floor(rect.width));
     this.height = Math.max(240, Math.floor(rect.height));
     const isMobile = window.innerWidth <= 960;
     this.dpr = Math.min(window.devicePixelRatio || 1, isMobile ? 1.5 : 2);
     this.canvas.width = Math.floor(this.width * this.dpr);
     this.canvas.height = Math.floor(this.height * this.dpr);
-    this.canvas.style.width = `${this.width}px`;
-    this.canvas.style.height = `${this.height}px`;
     this.ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     this.requestDraw();
   }

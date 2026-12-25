@@ -162,6 +162,10 @@ export class BestiaryModal {
     `;
 
     host.querySelector('[data-bestiary-close]')?.addEventListener('click', onClose);
+    if (window.innerWidth <= 960 && !isFiltering) {
+      const activeTab = host.querySelector<HTMLElement>('.bestiary-realm-tab.active');
+      activeTab?.scrollIntoView({ inline: 'center', block: 'nearest' });
+    }
     host.querySelectorAll<HTMLButtonElement>('[data-b-realm]').forEach((btn) => {
       btn.addEventListener('click', () => {
         this.selectedGroupIdx = Number(btn.dataset.bRealm) || 0;

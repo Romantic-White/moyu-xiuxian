@@ -1782,13 +1782,14 @@ export class AppView {
   private renderModals(): void {
     this.lastModalSig = this.computeModalSignature();
     const report = this.engine.runtime.pendingOfflineReport;
-    this.battleCanvas?.setPaused(
+    const anyModalOpen =
       this.talentModalOpen ||
-        this.towerModalOpen ||
-        this.bestiaryModalOpen ||
-        this.saveModalOpen ||
-        Boolean(report)
-    );
+      this.towerModalOpen ||
+      this.bestiaryModalOpen ||
+      this.saveModalOpen ||
+      Boolean(report);
+    document.body.classList.toggle('modal-open', anyModalOpen);
+    this.battleCanvas?.setPaused(anyModalOpen);
     if (report) {
       this.talentModal.unmount();
       const realmName = getSecretRealmTheme(report.floor).name;
@@ -2197,6 +2198,7 @@ export class AppView {
   }
 
   destroy(): void {
+    document.body.classList.remove('modal-open');
     document.removeEventListener('mousedown', this.handleDocumentMouseDown);
     window.removeEventListener('resize', this.handleWindowResize);
     this.talentModal.unmount();
