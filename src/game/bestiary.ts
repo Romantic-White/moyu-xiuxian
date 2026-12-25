@@ -47,7 +47,7 @@ export function getNextStarKills(kills: number, isTowerExclusive = false): numbe
   return null;
 }
 
-/** 按 20 大秘境（120 种）+ 1 镇妖塔专属试炼组（12 尊至尊 Boss）= 132 种可收录妖兽 */
+/** 按 24 大秘境（144 种）+ 1 镇妖塔专属试炼组（12 尊至尊 Boss）= 156 种可收录妖兽 */
 export const REALM_BESTIARY_GROUPS: RealmBestiaryGroup[] = [
   ...SECRET_REALMS.map((realm, idx) => {
     const startFloor = idx * 10 + 1;
@@ -115,7 +115,7 @@ export const REALM_BESTIARY_GROUPS: RealmBestiaryGroup[] = [
   },
 ];
 
-/** 全局去重后的 132 种独立妖兽与镇妖至尊清单 */
+/** 全局去重后的 156 种独立妖兽与镇妖至尊清单 */
 export const UNIQUE_BESTIARY_ENTRIES: BestiaryEntry[] = (() => {
   const seen = new Map<string, BestiaryEntry>();
   for (const group of REALM_BESTIARY_GROUPS) {

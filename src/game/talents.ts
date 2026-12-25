@@ -231,17 +231,17 @@ const SECTOR_MINOR_BUILDERS: Record<Exclude<TalentSectorId, 'origin'>, MinorFact
     if (idx === 0) {
       const res = Number((0.024 * s).toFixed(3));
       const dmg = Number((0.01 * s).toFixed(3));
-      return { name: `${pre}纳灵`, desc: `星图修石+${fmtPct(res)} · 星图攻击+${fmtPct(dmg)}`, fx: { resMultAdd: res, dmgMultAdd: dmg } };
+      return { name: `${pre}纳灵`, desc: `星图修为灵石+${fmtPct(res)} · 星图攻击+${fmtPct(dmg)}`, fx: { resMultAdd: res, dmgMultAdd: dmg } };
     }
     if (idx === 1) {
       const luck = Number((0.022 * s).toFixed(3));
       const res = Number((0.018 * s).toFixed(3));
-      return { name: `${pre}福缘`, desc: `掉宝气运+${fmtPct(luck)} · 星图修石+${fmtPct(res)}`, fx: { dropLuck: luck, resMultAdd: res } };
+      return { name: `${pre}福缘`, desc: `掉宝气运+${fmtPct(luck)} · 星图修为灵石+${fmtPct(res)}`, fx: { dropLuck: luck, resMultAdd: res } };
     }
     if (idx === 2) {
       const off = Number((0.04 * s).toFixed(3));
       const res = Number((0.016 * s).toFixed(3));
-      return { name: `${pre}悟道`, desc: `离线收益+${fmtPct(off)} · 星图修石+${fmtPct(res)}`, fx: { offlineMultAdd: off, resMultAdd: res } };
+      return { name: `${pre}悟道`, desc: `离线收益+${fmtPct(off)} · 星图修为灵石+${fmtPct(res)}`, fx: { offlineMultAdd: off, resMultAdd: res } };
     }
     if (idx === 3) {
       const dbl = Number((0.008 * s).toFixed(3));
@@ -398,7 +398,7 @@ const BLUEPRINTS: SectorBlueprint[] = [
     },
     outerNotables: [
       { name: '苍龙震啸', desc: '【名宿】星图灵兽+20% · 灵兽协战+5% · 会伤+20%', fx: { petMultAdd: 0.2, skillPetFollowupChance: 0.05, critMult: 0.2 } },
-      { name: '仙鹤赐灵', desc: '【名宿】星图修石+16% · 掉宝+16% · 灵兽攻速+5%', fx: { resMultAdd: 0.16, dropLuck: 0.16, petSpeedBoost: 0.05 } },
+      { name: '仙鹤赐灵', desc: '【名宿】星图修为灵石+16% · 掉宝+16% · 灵兽攻速+5%', fx: { resMultAdd: 0.16, dropLuck: 0.16, petSpeedBoost: 0.05 } },
     ],
     outerKeystone: {
       name: '洪荒祖兽',
@@ -497,10 +497,10 @@ const BLUEPRINTS: SectorBlueprint[] = [
   {
     id: 'fortune',
     angleDeg: 126,
-    gate: { name: '天机初开', desc: '星图修石+6% · 掉宝气运+4%', fx: { resMultAdd: 0.06, dropLuck: 0.04 } },
+    gate: { name: '天机初开', desc: '星图修为灵石+6% · 掉宝气运+4%', fx: { resMultAdd: 0.06, dropLuck: 0.04 } },
     innerNotable: {
       name: '天道酬勤',
-      desc: '【名宿】星图修石+15% · 掉宝+12% · 套装共鸣+6% · 离线+15%',
+      desc: '【名宿】星图修为灵石+15% · 掉宝+12% · 套装共鸣+6% · 离线+15%',
       fx: { resMultAdd: 0.15, dropLuck: 0.12, setEffectMult: 0.06, offlineMultAdd: 0.15 },
     },
     midKeystone: {
@@ -515,21 +515,21 @@ const BLUEPRINTS: SectorBlueprint[] = [
     },
     rightNotable: {
       name: '道韵长存',
-      desc: '【名宿】星图修石+22% · 离线+25% · 离线+8时 · 星图气血+10%',
+      desc: '【名宿】星图修为灵石+22% · 离线+25% · 离线+8时 · 星图气血+10%',
       fx: { resMultAdd: 0.22, offlineMultAdd: 0.25, extraOfflineHours: 8, hpMultAdd: 0.1 },
     },
     outerNotables: [
       { name: '仙器通灵', desc: '【名宿】套装共鸣+10% · 妖王双宝+6% · 星图攻击+10%', fx: { setEffectMult: 0.1, bossDoubleLootChance: 0.06, dmgMultAdd: 0.1 } },
-      { name: '灵脉千秋', desc: '【名宿】星图修石+26% · 离线+30% · 掉宝+22%', fx: { resMultAdd: 0.26, offlineMultAdd: 0.3, dropLuck: 0.22 } },
+      { name: '灵脉千秋', desc: '【名宿】星图修为灵石+26% · 离线+30% · 掉宝+22%', fx: { resMultAdd: 0.26, offlineMultAdd: 0.3, dropLuck: 0.22 } },
     ],
     outerKeystone: {
       name: '气运之子',
-      desc: '【终极基石】套装共鸣+14% · 妖王天机双宝+12% · 掉宝+30% · 星图修石+30%',
+      desc: '【终极基石】套装共鸣+14% · 妖王天机双宝+12% · 掉宝+30% · 星图修为灵石+30%',
       fx: { setEffectMult: 0.14, bossDoubleLootChance: 0.12, dropLuck: 0.3, resMultAdd: 0.3 },
     },
     apexNotables: [
       { name: '道运加身', desc: '【王冠名宿】星图攻血+12% · 套装共鸣+10% · 最终伤害+8%', fx: { dmgMultAdd: 0.12, hpMultAdd: 0.12, setEffectMult: 0.1, finalDmgPct: 0.08 } },
-      { name: '福缘通天', desc: '【王冠名宿】掉宝气运+30% · 星图修石+28% · 离线+35%', fx: { dropLuck: 0.3, resMultAdd: 0.28, offlineMultAdd: 0.35 } },
+      { name: '福缘通天', desc: '【王冠名宿】掉宝气运+30% · 星图修为灵石+28% · 离线+35%', fx: { dropLuck: 0.3, resMultAdd: 0.28, offlineMultAdd: 0.35 } },
     ],
     apexKeystone: {
       name: '大道鸿运',
@@ -538,7 +538,7 @@ const BLUEPRINTS: SectorBlueprint[] = [
     },
     starNotables: [
       { name: '星机百宝', desc: '【星宿名宿】套装共鸣+12% · 妖王双宝+8% · 星图攻血+14%', fx: { setEffectMult: 0.12, bossDoubleLootChance: 0.08, dmgMultAdd: 0.14, hpMultAdd: 0.14 } },
-      { name: '岁星长明', desc: '【星宿名宿】离线+45% · 离线+12时 · 星图修石+35%', fx: { offlineMultAdd: 0.45, extraOfflineHours: 12, resMultAdd: 0.35 } },
+      { name: '岁星长明', desc: '【星宿名宿】离线+45% · 离线+12时 · 星图修为灵石+35%', fx: { offlineMultAdd: 0.45, extraOfflineHours: 12, resMultAdd: 0.35 } },
     ],
     starKeystone: {
       name: '天衍万宝尊',
@@ -547,7 +547,7 @@ const BLUEPRINTS: SectorBlueprint[] = [
     },
     primNotables: [
       { name: '万法归源', desc: '【太初名宿】星图攻血+16% · 套装共鸣+14% · 最终伤害+10%', fx: { dmgMultAdd: 0.16, hpMultAdd: 0.16, setEffectMult: 0.14, finalDmgPct: 0.1 } },
-      { name: '乾坤宝藏', desc: '【太初名宿】掉宝+45% · 星图修石+45% · 离线+16时', fx: { dropLuck: 0.45, resMultAdd: 0.45, extraOfflineHours: 16 } },
+      { name: '乾坤宝藏', desc: '【太初名宿】掉宝+45% · 星图修为灵石+45% · 离线+16时', fx: { dropLuck: 0.45, resMultAdd: 0.45, extraOfflineHours: 16 } },
     ],
     primKeystone: {
       name: '太初气运天尊',
@@ -702,7 +702,7 @@ function buildConstellation(): {
     'origin',
     0,
     0,
-    '道果星图原点：星图攻击+10% · 星图气血+10% · 星图修石+10%',
+    '道果星图原点：星图攻击+10% · 星图气血+10% · 星图修为灵石+10%',
     { dmgMultAdd: 0.1, hpMultAdd: 0.1, resMultAdd: 0.1 }
   );
 
@@ -1050,7 +1050,7 @@ function buildConstellation(): {
       name: '财体双修',
       desc: '【双修基石】独立气血 ×1.08 · 套装共鸣+12% · 持盾增伤+8% · 妖王双宝+8%',
       fx: { hpMore: 0.08, setEffectMult: 0.12, shieldDmgBonus: 0.08, bossDoubleLootChance: 0.08, resMultAdd: 0.2 },
-      notA: { name: '金身纳财', desc: '【名宿】星图修石+16% · 星图气血+12% · 减伤+3.5%', fx: { resMultAdd: 0.16, hpMultAdd: 0.12, dmgReduce: 0.035 } },
+      notA: { name: '金身纳财', desc: '【名宿】星图修为灵石+16% · 星图气血+12% · 减伤+3.5%', fx: { resMultAdd: 0.16, hpMultAdd: 0.12, dmgReduce: 0.035 } },
       notB: { name: '福泽道躯', desc: '【名宿】掉宝气运+16% · 气血+12% · 离线+20%', fx: { dropLuck: 0.16, hpMultAdd: 0.12, offlineMultAdd: 0.2 } },
     },
     {
@@ -1058,7 +1058,7 @@ function buildConstellation(): {
       desc: '【双修基石】独立神通 ×1.08 · 套装共鸣+10% · 会心引雷+8% · 掉宝+24%',
       fx: { skillMore: 0.08, setEffectMult: 0.1, critLightningChance: 0.08, dropLuck: 0.24, resMultAdd: 0.2 },
       notA: { name: '紫电聚宝', desc: '【名宿】掉宝+16% · 星图神通+16% · 妖王双宝+6%', fx: { dropLuck: 0.16, skillMultAdd: 0.16, bossDoubleLootChance: 0.06 } },
-      notB: { name: '雷劫悟道', desc: '【名宿】星图修石+16% · 冷却-3.5% · 神通重鸣+5%', fx: { resMultAdd: 0.16, cdReduce: 0.035, skillEchoChance: 0.05 } },
+      notB: { name: '雷劫悟道', desc: '【名宿】星图修为灵石+16% · 冷却-3.5% · 神通重鸣+5%', fx: { resMultAdd: 0.16, cdReduce: 0.035, skillEchoChance: 0.05 } },
     },
     {
       name: '雷剑无双',
@@ -1095,7 +1095,7 @@ function buildConstellation(): {
       'notable',
       pMidBr.x,
       pMidBr.y,
-      '【星桥名宿】星图攻血+7% · 星图修石+8% · 攻速+4%',
+      '【星桥名宿】星图攻血+7% · 星图修为灵石+8% · 攻速+4%',
       { dmgMultAdd: 0.07, hpMultAdd: 0.07, resMultAdd: 0.08, atkSpeed: 0.04 }
     );
     link(midRightAnchors[i], r2a);

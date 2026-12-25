@@ -271,7 +271,7 @@ export interface AutoSalvageConfig {
 export interface SaveData {
   version: 5;
   daoName: string;
-  playerLevel: number; // 道行等级 Lv.1 ~ 无限（每 10 级一次大劫突破）
+  playerLevel: number; // 道行等级 Lv.1 ~ 无限（每 100 级一次大劫突破）
   tribulationStage: number; // 已完成的渡劫次数（0, 1, 2...）
   qi: number;
   stones: number;

@@ -328,7 +328,7 @@ export class TalentTreeModal {
     if (b.hpMult > 1.0001) multRows.push(['气血乘区', `×${b.hpMult.toFixed(2)}`]);
     if (b.skillMult > 1.0001) multRows.push(['神通乘区', `×${b.skillMult.toFixed(2)}`]);
     if (b.petMult > 1.0001) multRows.push(['灵兽乘区', `×${b.petMult.toFixed(2)}`]);
-    if (b.resMult > 1.0001) multRows.push(['修石增幅', pct(b.resMult - 1)]);
+    if (b.resMult > 1.0001) multRows.push(['修为灵石', pct(b.resMult - 1)]);
     if (b.finalDmgPct > 0) multRows.push(['最终伤害', pct(b.finalDmgPct)]);
 
     const statRows: Array<[string, string]> = [];

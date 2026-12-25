@@ -1012,8 +1012,12 @@ export function estimatePlayerDpsForFloor(
 ): number {
   const f = Math.max(1, targetFloor);
   const pMult = enemyPowerMult(f);
-  const enemyDef = targetDef ?? Math.min(SAFE_STAT_CAP, 80 * levelScale(f) * pMult);
-  const kPlayer = Math.min(SAFE_STAT_CAP, 120 * levelScale(Math.max(1, save.playerLevel)) * pMult);
+  const enemyDef = targetDef ?? safeMul(safeMul(80, levelScale(f), SAFE_STAT_CAP), pMult, SAFE_STAT_CAP);
+  const kPlayer = safeMul(
+    safeMul(120, levelScale(Math.max(1, save.playerLevel)), SAFE_STAT_CAP),
+    pMult,
+    SAFE_STAT_CAP
+  );
   const pMit = calcArmorMitigation(enemyDef, kPlayer, stats.penetration, false);
 
   const avgCrit = 1 + stats.critChance * (stats.critMult - 1);

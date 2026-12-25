@@ -132,7 +132,7 @@ const AFFIX_POOL: AffixTemplate[] = [
 ];
 
 /**
- * 全层均可掉落全部 9 阶稀有度（不设秘境层数锁死），
+ * 全层均可掉落全部 12 阶稀有度（不设秘境层数锁死），
  * 仅靠严格稀有权重与气运加成拉开稀缺度。
  */
 export function rollRarity(

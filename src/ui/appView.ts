@@ -447,6 +447,13 @@ export class AppView {
 
     const switchSideTab = (tab: SideTab): void => {
       this.activeTab = tab;
+      if (this.mobilePane !== 'battle') {
+        this.mobilePane = tab;
+        this.shellEl.dataset.mobilePane = tab;
+        this.mobileNavEl.querySelectorAll<HTMLElement>('[data-mpane]').forEach((b) => {
+          b.classList.toggle('active', b.dataset.mpane === tab);
+        });
+      }
       if (this.activeTab !== 'bag') {
         this.closeSalvagePopover();
       }
@@ -871,6 +878,7 @@ export class AppView {
       ? `${this.realmTitleEl.textContent} · ${this.floorTextEl.textContent}`
       : `第 ${save.floor} 层 · ${getSecretRealmTheme(save.floor).name} ▾`;
     this.miniFloorBtn.disabled = ch !== null;
+    (this.floorTextEl as HTMLButtonElement).disabled = ch !== null;
     this.breakthroughBtn.disabled = !canBreak;
     this.breakthroughBtn.classList.toggle('ready', canBreak);
     this.miniBreakBtn.disabled = !canBreak;
@@ -1348,7 +1356,7 @@ export class AppView {
             <span class="rarity-pill" style="color:${r.color};border-color:${r.border}">${r.name}</span>
             ${setBadge}
             <strong class="item-name" style="color:${r.color}">${item.name}</strong>
-            <span class="item-meta mono">${slotMeta.name}·Lv.${item.itemLevel}</span>
+            <span class="item-meta mono">${equippable ? `${slotMeta.name}·Lv.${item.itemLevel}` : slotMeta.name}</span>
             ${!equippable ? `<span class="req-lv-tag mono">Lv.${item.itemLevel}</span>` : ''}
             ${deltaHtml}
           </div>
@@ -1700,13 +1708,12 @@ export class AppView {
           <div class="pill-head">
             <div class="skill-head-left">
               <strong style="color:${unlocked ? meta.color : 'var(--ink-muted)'}">${meta.name}</strong>
-              ${!unlocked ? `<span class="skill-tag tower-tag">${meta.tag}</span>` : ''}
             </div>
             <span class="mono pill-count">${meta.maxCount >= INFINITE_UPGRADE_CAP ? `${eaten}颗` : `${eaten}/${meta.maxCount}`}</span>
           </div>
           <div class="pill-desc">${meta.effectText(Math.max(1, eaten))}</div>
           <div class="pill-foot">
-            <span class="mono pill-cost">${!unlocked ? '通关灵药秘境解锁古丹方' : maxed ? '已满' : `${formatNum(plan.herbs)}灵草 · ${formatNum(plan.stones)}灵石`}</span>
+            <span class="mono pill-cost">${!unlocked ? (meta.unlockHerbStage ? '通关灵药秘境解锁' : `道行 Lv.${meta.unlockLevel} 解锁`) : maxed ? '已满' : `${formatNum(plan.herbs)}灵草 · ${formatNum(plan.stones)}灵石`}</span>
             <button class="mini-act-btn ${canBrew ? 'primary' : ''}" type="button" data-act="brew-pill" data-id="${id}" ${
               !canBrew ? 'disabled' : ''
             }>${btnText}</button>
@@ -1875,7 +1882,7 @@ export class AppView {
       return `bestiary#${fmt}`;
     }
     if (this.floorJumpModalOpen) {
-      return `floorjump#${this.engine.save.floor}#${this.engine.save.maxFloor}`;
+      return 'floorjump#open';
     }
     if (this.saveModalOpen) {
       return `save#${fmt}#${Boolean(this.engine.save.powerSaver)}#${this.saveToast}`;
@@ -1895,8 +1902,9 @@ export class AppView {
       this.floorJumpModalOpen ||
       Boolean(report);
     document.body.classList.toggle('modal-open', anyModalOpen);
+    if (anyModalOpen) this.closeSalvagePopover();
     this.updateBattleCanvasPause();
-    if (!this.floorJumpModalOpen) {
+    if (!this.floorJumpModalOpen || report) {
       this.floorJumpModal?.unmount();
     }
     if (report) {
@@ -2011,7 +2019,15 @@ export class AppView {
           (mode, stage) => {
             if (this.engine.challengeTrial(mode, stage)) {
               this.towerModalOpen = false;
+              if (this.mobilePane !== 'battle') {
+                this.mobilePane = 'battle';
+                this.shellEl.dataset.mobilePane = 'battle';
+                this.mobileNavEl.querySelectorAll<HTMLElement>('[data-mpane]').forEach((b) => {
+                  b.classList.toggle('active', b.dataset.mpane === 'battle');
+                });
+              }
               this.renderModals();
+              this.updateBattleCanvasPause();
             }
           }
         );
@@ -2054,9 +2070,9 @@ export class AppView {
           this.engine.save.floor,
           this.engine.save.maxFloor,
           (targetFloor) => {
-            this.engine.jumpToFloor(targetFloor);
             this.floorJumpModalOpen = false;
             modal.unmount();
+            this.engine.jumpToFloor(targetFloor);
             this.renderModals();
           },
           () => {
@@ -2373,7 +2389,7 @@ export class AppView {
           <button class="sal-cond-row ${cfg.keepSets ? 'on' : ''}" type="button" data-pop-act="toggle-keep-sets">
             <div class="sal-cond-copy">
               <strong>保留套装装备</strong>
-              <small>${cfg.salvageLowerPower ? '仅防品质误炼；低战力套装仍由上方规则清除' : '青莲 / 九霄 / 玄武 / 太虚套装不被品质炼化'}</small>
+              <small>${cfg.salvageLowerPower ? '仅防品质误炼；低战力套装仍由上方规则清除' : '全部 8 大套装装备不被品质炼化'}</small>
             </div>
             <span class="sal-cond-pill">${cfg.keepSets ? '✓ 保留' : '不保留'}</span>
           </button>

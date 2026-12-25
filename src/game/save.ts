@@ -193,7 +193,7 @@ function sanitizeSave(raw: unknown): SaveData {
       itemLevel: safeInt(it.itemLevel, 1, 1, 1e9),
       baseMod: { ...it.baseMod, value: Math.max(1, baseVal) },
       affixes: cleanAffixes,
-      power: safeInt(it.power, 1, 1, 1e12),
+      power: safeNum(it.power, 1, SAFE_STAT_CAP),
       locked: isLegacyV1 ? false : Boolean(it.locked),
     };
   };
@@ -430,7 +430,7 @@ function sanitizeSave(raw: unknown): SaveData {
 
   const rawEqObj = (obj.equipped as Partial<SaveData['equipped']>) ?? {};
   const cleanEquipped: SaveData['equipped'] = {
-    weapon: sanitizeItem(rawEqObj.weapon ?? fresh.equipped.weapon),
+    weapon: sanitizeItem('weapon' in rawEqObj ? rawEqObj.weapon : fresh.equipped.weapon),
     armor: sanitizeItem(rawEqObj.armor),
     seal: sanitizeItem(rawEqObj.seal),
     jade: sanitizeItem(rawEqObj.jade),
@@ -558,12 +558,13 @@ export function loadSave(): SaveData {
         ? Number((parsed as Record<string, unknown>).lastSavedAt)
         : NaN;
     const clockRolledBack = Number.isFinite(rawLastSaved) && rawLastSaved > now;
+    const rawVersion =
+      parsed && typeof parsed === 'object' ? Number((parsed as Record<string, unknown>).version) || 1 : 1;
     const sanitized = sanitizeSave(parsed);
-    if (
-      clockRolledBack ||
-      (parsed && typeof parsed === 'object' && (Number((parsed as Record<string, unknown>).version) || 1) < 5)
-    ) {
-      writeSave(sanitized);
+    if (clockRolledBack) {
+      writeSave(sanitized, false);
+    } else if (rawVersion < 5) {
+      writeSave(sanitized, true);
     }
     return sanitized;
   } catch {
@@ -571,13 +572,15 @@ export function loadSave(): SaveData {
   }
 }
 
-export function writeSave(save: SaveData): void {
+export function writeSave(save: SaveData, preserveTimestamp = false): void {
   try {
     // 落盘前强护栏：杜绝任何 Infinity/NaN 被 JSON.stringify 写成 null 损坏存档
     save.qi = safeNum(save.qi, 0, SAFE_RESOURCE_CAP);
     save.stones = Math.floor(safeNum(save.stones, 0, SAFE_RESOURCE_CAP));
     save.herbs = Math.floor(safeNum(save.herbs, 0, SAFE_RESOURCE_CAP));
-    save.lastSavedAt = Date.now();
+    if (!preserveTimestamp) {
+      save.lastSavedAt = Date.now();
+    }
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(save));
   } catch {
     // ignore

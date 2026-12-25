@@ -12,6 +12,7 @@ export const SAFE_LOG10_CAP = 240;
 /** 将任意未知输入清洗为有限非负数，并封顶至 max */
 export function safeNum(v: unknown, fallback = 0, max = SAFE_STAT_CAP): number {
   const n = typeof v === 'number' ? v : Number(v);
+  if (n === Number.POSITIVE_INFINITY) return max;
   if (!Number.isFinite(n)) return fallback;
   if (n <= 0) return 0;
   return n > max ? max : n;

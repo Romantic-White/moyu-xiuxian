@@ -263,6 +263,7 @@ export class BattleCanvas {
     this.canvas.style.width = '100%';
     this.canvas.style.height = '100%';
     const rect = parent.getBoundingClientRect();
+    if (rect.width < 10 || rect.height < 10) return;
     this.width = Math.max(240, Math.floor(rect.width));
     this.height = Math.max(170, Math.floor(rect.height));
     this.isMobile =
@@ -272,6 +273,7 @@ export class BattleCanvas {
     this.canvas.width = Math.floor(this.width * this.dpr);
     this.canvas.height = Math.floor(this.height * this.dpr);
     this.ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    this.drawAccum = 1;
   }
 
   private isPowerSaver(): boolean {
@@ -281,7 +283,7 @@ export class BattleCanvas {
   start(): void {
     if (this.paused || this.rafId !== null) return;
     this.lastTime = performance.now();
-    this.drawAccum = 0;
+    this.drawAccum = 1;
     const loop = (now: number): void => {
       if (this.paused) {
         this.rafId = null;

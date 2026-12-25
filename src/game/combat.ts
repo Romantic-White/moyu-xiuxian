@@ -1085,7 +1085,7 @@ function triggerMetalWaterFlow(
   if (!target) return;
   const playerArmorK = getArmorKMult(getActiveCombatFloor(save, runtime));
   const hit = calculateDamage(
-    stats.atk * waveMult,
+    safeMul(stats.atk, waveMult, SAFE_STAT_CAP),
     target.def,
     save.playerLevel,
     stats.critChance,
@@ -1133,10 +1133,13 @@ function triggerEarthMetalCounter(
 ): void {
   if (stats.mainRoot !== 'earth' || enemy.hp <= 0 || runtime.playerHp <= 0) return;
   const { primaryVal: atkMult, secondaryVal: hpRatio } = ELEMENT_SYNERGY_MAP.earth.getParams(stats.rootSynergyLv);
-  const hpExtra = Math.min(stats.atk * 6, stats.maxHp * hpRatio);
+  const hpExtra = Math.min(
+    safeMul(stats.atk, 6, SAFE_STAT_CAP),
+    safeMul(stats.maxHp, hpRatio, SAFE_STAT_CAP)
+  );
   const playerArmorK = getArmorKMult(getActiveCombatFloor(save, runtime));
   const hit = calculateDamage(
-    stats.atk * atkMult + hpExtra,
+    safeAdd(safeMul(stats.atk, atkMult, SAFE_STAT_CAP), hpExtra, SAFE_STAT_CAP),
     enemy.def,
     save.playerLevel,
     stats.critChance,
@@ -1202,8 +1205,12 @@ function executeActivePetsAttack(
     chosen.forEach((t, idx) => {
       if ((runtime.waveGeneration ?? 0) !== startGen || t.hp <= 0) return;
       const vuln = t.debuffVulnTimer > 0 ? 0.3 : 0;
-      const petRaw =
-        stats.atk * petMeta.attackMult(softActionScale(petLv)) * stats.petPowerMult * dmgScale * springBoost;
+      const petMult = safeMul(
+        safeMul(petMeta.attackMult(softActionScale(petLv)), stats.petPowerMult, SAFE_STAT_CAP),
+        dmgScale * springBoost,
+        SAFE_STAT_CAP
+      );
+      const petRaw = safeMul(stats.atk, petMult, SAFE_STAT_CAP);
       const petHit = calculateDamage(
         petRaw,
         t.def,
@@ -1395,7 +1402,7 @@ function hitEnemy(
       fireTargets.forEach((e, idx) => {
         if ((runtime.waveGeneration ?? 0) !== startGen || e.hp <= 0) return;
         const fHit = calculateDamage(
-          stats.atk * burstMult,
+          safeMul(stats.atk, burstMult, SAFE_STAT_CAP),
           e.def,
           save.playerLevel,
           stats.critChance,
@@ -1439,7 +1446,7 @@ function hitEnemy(
       arcTargets.forEach((e, idx) => {
         if ((runtime.waveGeneration ?? 0) !== startGen || e.hp <= 0) return;
         const arcHit = calculateDamage(
-          stats.atk * (0.95 + (stats.skillPowerMult - 1) * 0.6),
+          safeMul(stats.atk, 0.95 + (stats.skillPowerMult - 1) * 0.6, SAFE_STAT_CAP),
           e.def,
           save.playerLevel,
           stats.critChance * 0.5,
@@ -1492,12 +1499,16 @@ export function tryCastSkill(
     const echoTargets = getAliveEnemies(runtime.enemies).slice(0, 3);
     if (echoTargets.length > 0) {
       const playerArmorK = getArmorKMult(getActiveCombatFloor(save, runtime));
-      const echoScale = (1.35 + softActionScale(save.skills[skillId] ?? 1) * 0.14) * stats.skillPowerMult * 0.65;
+      const echoScale = safeMul(
+        1.35 + softActionScale(save.skills[skillId] ?? 1) * 0.14,
+        stats.skillPowerMult * 0.65,
+        SAFE_STAT_CAP
+      );
       cb.onVisual({ type: 'skill_star', targetSlots: echoTargets.map((e) => e.slotIndex) });
       echoTargets.forEach((enemy, idx) => {
         if ((runtime.waveGeneration ?? 0) !== startGen || enemy.hp <= 0) return;
         const hit = calculateDamage(
-          stats.atk * echoScale,
+          safeMul(stats.atk, echoScale, SAFE_STAT_CAP),
           enemy.def,
           save.playerLevel,
           stats.critChance,
@@ -1558,14 +1569,14 @@ function executeSkillCastCore(
   const playerArmorK = getArmorKMult(getActiveCombatFloor(save, runtime));
 
   if (skillId === 'sword_slash') {
-    const mult = (1.65 + level * 0.18) * stats.skillPowerMult;
+    const mult = safeMul(1.65 + level * 0.18, stats.skillPowerMult, SAFE_STAT_CAP);
     const targets = alive.slice(0, 3);
     cb.onVisual({ type: 'skill_sword', targetSlots: targets.map((e) => e.slotIndex) });
     targets.forEach((enemy, idx) => {
       const ratio = idx === 0 ? 1.0 : 0.55;
       const vuln = enemy.debuffVulnTimer > 0 ? 0.3 : 0;
       const hit = calculateDamage(
-        stats.atk * mult * ratio,
+        safeMul(stats.atk, safeMul(mult, ratio, SAFE_STAT_CAP), SAFE_STAT_CAP),
         enemy.def,
         save.playerLevel,
         Math.min(0.95, stats.critChance + 0.12),
@@ -1591,13 +1602,13 @@ function executeSkillCastCore(
   }
 
   if (skillId === 'sky_thunder') {
-    const mult = (1.8 + level * 0.22) * stats.skillPowerMult;
+    const mult = safeMul(1.8 + level * 0.22, stats.skillPowerMult, SAFE_STAT_CAP);
     const targets = alive.slice(0, 3);
     cb.onVisual({ type: 'skill_thunder', targetSlots: targets.map((e) => e.slotIndex) });
     targets.forEach((enemy, idx) => {
       enemy.debuffVulnTimer = 5.0;
       const hit = calculateDamage(
-        stats.atk * mult,
+        safeMul(stats.atk, mult, SAFE_STAT_CAP),
         enemy.def,
         save.playerLevel,
         stats.critChance,
@@ -1632,12 +1643,12 @@ function executeSkillCastCore(
   }
 
   if (skillId === 'flame_ring') {
-    const mult = (1.45 + level * 0.18) * stats.skillPowerMult;
+    const mult = safeMul(1.45 + level * 0.18, stats.skillPowerMult, SAFE_STAT_CAP);
     cb.onVisual({ type: 'skill_flame', targetSlots: alive.map((e) => e.slotIndex) });
     alive.forEach((enemy, idx) => {
       const vuln = enemy.debuffVulnTimer > 0 ? 0.3 : 0;
       const hit = calculateDamage(
-        stats.atk * mult,
+        safeMul(stats.atk, mult, SAFE_STAT_CAP),
         enemy.def,
         save.playerLevel,
         stats.critChance,
@@ -1663,12 +1674,12 @@ function executeSkillCastCore(
   }
 
   if (skillId === 'myriad_swords') {
-    const mult = (2.35 + level * 0.28) * stats.skillPowerMult;
+    const mult = safeMul(2.35 + level * 0.28, stats.skillPowerMult, SAFE_STAT_CAP);
     cb.onVisual({ type: 'skill_myriad', targetSlots: alive.map((e) => e.slotIndex) });
     alive.forEach((enemy, idx) => {
       const vuln = enemy.debuffVulnTimer > 0 ? 0.3 : 0;
       const hit = calculateDamage(
-        stats.atk * mult,
+        safeMul(stats.atk, mult, SAFE_STAT_CAP),
         enemy.def,
         save.playerLevel,
         Math.min(0.95, stats.critChance + 0.1),
@@ -1695,10 +1706,10 @@ function executeSkillCastCore(
 
   if (skillId === 'blood_blade') {
     const target = alive[0];
-    const mult = (3.1 + level * 0.36) * stats.skillPowerMult;
+    const mult = safeMul(3.1 + level * 0.36, stats.skillPowerMult, SAFE_STAT_CAP);
     const vuln = target.debuffVulnTimer > 0 ? 0.3 : 0;
     const hit = calculateDamage(
-      stats.atk * mult,
+      safeMul(stats.atk, mult, SAFE_STAT_CAP),
       target.def,
       save.playerLevel,
       Math.min(0.95, stats.critChance + 0.08),
@@ -1720,14 +1731,14 @@ function executeSkillCastCore(
   }
 
   if (skillId === 'frost_bind') {
-    const mult = (1.7 + level * 0.22) * stats.skillPowerMult;
+    const mult = safeMul(1.7 + level * 0.22, stats.skillPowerMult, SAFE_STAT_CAP);
     cb.onVisual({ type: 'skill_frost', targetSlots: alive.map((e) => e.slotIndex) });
     alive.forEach((enemy, idx) => {
       enemy.freezeTimer = 1.8;
       enemy.atkTimer += 1.8;
       const vuln = enemy.debuffVulnTimer > 0 ? 0.3 : 0;
       const hit = calculateDamage(
-        stats.atk * mult,
+        safeMul(stats.atk, mult, SAFE_STAT_CAP),
         enemy.def,
         save.playerLevel,
         stats.critChance,
@@ -1753,12 +1764,12 @@ function executeSkillCastCore(
   }
 
   if (skillId === 'star_fall') {
-    const mult = (3.2 + level * 0.38) * stats.skillPowerMult;
+    const mult = safeMul(3.2 + level * 0.38, stats.skillPowerMult, SAFE_STAT_CAP);
     cb.onVisual({ type: 'skill_star', targetSlots: alive.map((e) => e.slotIndex) });
     alive.forEach((enemy, idx) => {
       const vuln = enemy.debuffVulnTimer > 0 ? 0.3 : 0;
       const hit = calculateDamage(
-        stats.atk * mult,
+        safeMul(stats.atk, mult, SAFE_STAT_CAP),
         enemy.def,
         save.playerLevel,
         Math.min(0.95, stats.critChance + 0.1),
@@ -1785,10 +1796,10 @@ function executeSkillCastCore(
 
   if (skillId === 'void_cleave') {
     const target = alive[0];
-    const mult = (5.8 + level * 0.48) * stats.skillPowerMult;
+    const mult = safeMul(5.8 + level * 0.48, stats.skillPowerMult, SAFE_STAT_CAP);
     const vuln = target.debuffVulnTimer > 0 ? 0.3 : 0;
     const hit = calculateDamage(
-      stats.atk * mult,
+      safeMul(stats.atk, mult, SAFE_STAT_CAP),
       target.def,
       save.playerLevel,
       Math.min(0.98, stats.critChance + 0.18),
@@ -1808,7 +1819,7 @@ function executeSkillCastCore(
   }
 
   if (skillId === 'nether_flames') {
-    const mult = (4.0 + level * 0.38) * stats.skillPowerMult;
+    const mult = safeMul(4.0 + level * 0.38, stats.skillPowerMult, SAFE_STAT_CAP);
     const slots = alive.map((e) => e.slotIndex);
     cb.onVisual({ type: 'skill_flame', targetSlots: slots });
     cb.onVisual({ type: 'skill_thunder', targetSlots: slots.slice(0, 3) });
@@ -1816,7 +1827,7 @@ function executeSkillCastCore(
     alive.forEach((enemy, idx) => {
       enemy.debuffVulnTimer = Math.max(enemy.debuffVulnTimer, 6.0);
       const hit = calculateDamage(
-        stats.atk * mult,
+        safeMul(stats.atk, mult, SAFE_STAT_CAP),
         enemy.def,
         save.playerLevel,
         stats.critChance,
@@ -1825,7 +1836,7 @@ function executeSkillCastCore(
         stats.penetration,
         playerArmorK
       );
-      totalDmg += hit.damage;
+      totalDmg = safeAdd(totalDmg, hit.damage, SAFE_STAT_CAP);
       hitEnemy(
         enemy,
         save,
@@ -1853,11 +1864,11 @@ function executeSkillCastCore(
     const slots = alive.map((e) => e.slotIndex);
     cb.onVisual({ type: 'skill_lotus', value: healAmt, label: `护道+${formatNum(healAmt)}` });
     cb.onVisual({ type: 'skill_myriad', targetSlots: slots });
-    const mult = (3.6 + level * 0.34) * stats.skillPowerMult;
+    const mult = safeMul(3.6 + level * 0.34, stats.skillPowerMult, SAFE_STAT_CAP);
     alive.forEach((enemy, idx) => {
       const vuln = enemy.debuffVulnTimer > 0 ? 0.3 : 0;
       const hit = calculateDamage(
-        stats.atk * mult,
+        safeMul(stats.atk, mult, SAFE_STAT_CAP),
         enemy.def,
         save.playerLevel,
         stats.critChance,
@@ -1883,7 +1894,7 @@ function executeSkillCastCore(
   }
 
   if (skillId === 'heaven_tribulation') {
-    const mult = (5.5 + level * 0.46) * stats.skillPowerMult;
+    const mult = safeMul(5.5 + level * 0.46, stats.skillPowerMult, SAFE_STAT_CAP);
     const slots = alive.map((e) => e.slotIndex);
     cb.onVisual({ type: 'skill_thunder', targetSlots: slots });
     cb.onVisual({ type: 'skill_frost', targetSlots: slots });
@@ -1892,7 +1903,7 @@ function executeSkillCastCore(
       enemy.atkTimer += 1.2;
       const vuln = enemy.debuffVulnTimer > 0 ? 0.3 : 0;
       const hit = calculateDamage(
-        stats.atk * mult,
+        safeMul(stats.atk, mult, SAFE_STAT_CAP),
         enemy.def,
         save.playerLevel,
         Math.min(0.95, stats.critChance + 0.1),
@@ -1918,14 +1929,18 @@ function executeSkillCastCore(
   }
 
   if (skillId === 'beast_roar') {
-    const mult = (4.8 + level * 0.44) * stats.skillPowerMult * Math.min(4.5, stats.petPowerMult);
+    const mult = safeMul(
+      safeMul(4.8 + level * 0.44, stats.skillPowerMult, SAFE_STAT_CAP),
+      Math.min(4.5, stats.petPowerMult),
+      SAFE_STAT_CAP
+    );
     const slots = alive.map((e) => e.slotIndex);
     runtime.petAtkTimer = 0; // 立即重置灵兽攻冷，触发连携爆发
     cb.onVisual({ type: 'skill_myriad', targetSlots: slots });
     alive.forEach((enemy, idx) => {
       const vuln = enemy.debuffVulnTimer > 0 ? 0.3 : 0;
       const hit = calculateDamage(
-        stats.atk * mult,
+        safeMul(stats.atk, mult, SAFE_STAT_CAP),
         enemy.def,
         save.playerLevel,
         stats.critChance,
@@ -1951,14 +1966,14 @@ function executeSkillCastCore(
   }
 
   if (skillId === 'primordial_slash') {
-    const mult = (7.8 + level * 0.65) * stats.skillPowerMult;
+    const mult = safeMul(7.8 + level * 0.65, stats.skillPowerMult, SAFE_STAT_CAP);
     const slots = alive.map((e) => e.slotIndex);
     cb.onVisual({ type: 'skill_star', targetSlots: slots });
     cb.onVisual({ type: 'skill_myriad', targetSlots: slots });
     alive.forEach((enemy, idx) => {
       const vuln = enemy.debuffVulnTimer > 0 ? 0.3 : 0;
       const hit = calculateDamage(
-        stats.atk * mult,
+        safeMul(stats.atk, mult, SAFE_STAT_CAP),
         enemy.def,
         save.playerLevel,
         Math.min(0.98, stats.critChance + 0.25),
@@ -2102,6 +2117,8 @@ export function stepCombat(
       save.autoAdvance = false;
       save.wave = 1;
       runtime.playerHp = stats.maxHp;
+      runtime.playerShield = 0;
+      runtime.bossTimer = BOSS_TIME_LIMIT;
       runtime.enemies = spawnWave(save.floor, false);
       return;
     }
@@ -2128,6 +2145,7 @@ export function stepCombat(
   runtime.playerAtkTimer -= dt;
   const primary = getPrimaryEnemy(runtime.enemies);
   if (runtime.playerAtkTimer <= 0 && primary) {
+    const atkGen = runtime.waveGeneration ?? 0;
     runtime.playerAtkTimer = 1 / stats.atkSpeed;
     const vuln = primary.debuffVulnTimer > 0 ? 0.3 : 0;
     const hit = calculateDamage(
@@ -2144,11 +2162,11 @@ export function stepCombat(
       isSwordHit: true,
     });
 
-    const comboTarget = getPrimaryEnemy(runtime.enemies);
+    const comboTarget = (runtime.waveGeneration ?? 0) === atkGen ? getPrimaryEnemy(runtime.enemies) : null;
     if (comboTarget && Math.random() < stats.comboChance) {
       const cVuln = comboTarget.debuffVulnTimer > 0 ? 0.3 : 0;
       const comboHit = calculateDamage(
-        stats.atk * 0.72,
+        safeMul(stats.atk, 0.72, SAFE_STAT_CAP),
         comboTarget.def,
         save.playerLevel,
         stats.critChance,
@@ -2170,15 +2188,17 @@ export function stepCombat(
         cb,
         { isSwordHit: true, procScale: 0.35 }
       );
-      triggerMetalWaterFlow(save, runtime, stats, cb);
+      if ((runtime.waveGeneration ?? 0) === atkGen) {
+        triggerMetalWaterFlow(save, runtime, stats, cb);
+      }
     }
 
     // 道果星图基石【剑影分光】：普攻概率额外追击飞剑
-    const extraTarget = getPrimaryEnemy(runtime.enemies);
+    const extraTarget = (runtime.waveGeneration ?? 0) === atkGen ? getPrimaryEnemy(runtime.enemies) : null;
     if (extraTarget && stats.extraSlashChance > 0 && Math.random() < stats.extraSlashChance) {
       const eVuln = extraTarget.debuffVulnTimer > 0 ? 0.3 : 0;
       const extraHit = calculateDamage(
-        stats.atk * 0.85,
+        safeMul(stats.atk, 0.85, SAFE_STAT_CAP),
         extraTarget.def,
         save.playerLevel,
         stats.critChance,
@@ -2200,7 +2220,9 @@ export function stepCombat(
         cb,
         { isSwordHit: true, procScale: 0.35 }
       );
-      triggerMetalWaterFlow(save, runtime, stats, cb);
+      if ((runtime.waveGeneration ?? 0) === atkGen) {
+        triggerMetalWaterFlow(save, runtime, stats, cb);
+      }
     }
   }
 
@@ -2277,11 +2299,11 @@ export function stepCombat(
 
       if (stats.setReflectPct > 0 && runtime.playerHp > 0 && enemy.hp > 0) {
         const refDmg = Math.min(
-          Math.round(stats.atk * 18),
-          Math.max(1, Math.round(stats.maxHp * stats.setReflectPct))
+          Math.round(safeMul(stats.atk, 18, SAFE_STAT_CAP)),
+          Math.max(1, Math.round(safeMul(stats.maxHp, stats.setReflectPct, SAFE_STAT_CAP)))
         );
         enemy.hp = Math.max(0, enemy.hp - refDmg);
-        runtime.dpsWindowDamage += refDmg;
+        runtime.dpsWindowDamage = safeAdd(runtime.dpsWindowDamage, refDmg, SAFE_STAT_CAP);
         cb.onVisual({
           type: 'player_slash',
           targetSlot: enemy.slotIndex,

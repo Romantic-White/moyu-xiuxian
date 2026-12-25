@@ -98,6 +98,11 @@ class SpriteBank {
     img.onload = () => {
       bgEntry.ready = img.naturalWidth > 0 && img.naturalHeight > 0;
     };
+    img.onerror = () => {
+      if (this.backgrounds.get(slot) === bgEntry) {
+        this.backgrounds.delete(slot);
+      }
+    };
     img.src = `${prefix}backgrounds/realm_${slot}.png`;
     this.backgrounds.set(slot, bgEntry);
     return bgEntry;
@@ -112,6 +117,11 @@ class SpriteBank {
     const entry: LoadedSprite = { img, ready: false, flashCanvas: null, variants: new Map() };
     img.onload = () => {
       entry.ready = img.naturalWidth > 0 && img.naturalHeight > 0;
+    };
+    img.onerror = () => {
+      if (this.entries.get(key) === entry) {
+        this.entries.delete(key);
+      }
     };
     img.src = `${prefix}sprites/${key}.png`;
     this.entries.set(key, entry);
@@ -158,6 +168,7 @@ class SpriteBank {
   }
 
   hasDirectBackground(realmIndex: number): boolean {
+    if (realmIndex < 0 || realmIndex >= BG_COUNT) return false;
     const direct = this.ensureBackground(realmIndex);
     return direct.ready;
   }

@@ -15,8 +15,97 @@ export class BestiaryModal {
   private selectedGroupIdx = 0;
   private rarityFilter: MonsterRarity | 'all' = 'all';
   private searchQuery = '';
+  private host: HTMLElement | null = null;
+  private engine: GameEngine | null = null;
+  private onClose: (() => void) | null = null;
 
   render(host: HTMLElement, engine: GameEngine, onClose: () => void): void {
+    this.host = host;
+    this.engine = engine;
+    this.onClose = onClose;
+
+    const existingShell = host.querySelector<HTMLElement>('[data-bestiary-shell]');
+    if (!existingShell) {
+      this.mountShell(host);
+    }
+
+    const searchInput = host.querySelector<HTMLInputElement>('[data-b-search]');
+    if (searchInput && document.activeElement !== searchInput && searchInput.value !== this.searchQuery) {
+      searchInput.value = this.searchQuery;
+    }
+
+    this.updateDynamicContent(true);
+  }
+
+  private mountShell(host: HTMLElement): void {
+    host.innerHTML = `
+      <div class="modal-backdrop" data-bestiary-shell>
+        <div class="modal-card bestiary-modal">
+          <div class="modal-head-row">
+            <div class="bestiary-title-wrap">
+              <h2 class="serif">万妖图鉴</h2>
+              <span class="version-tag mono" data-b-count></span>
+              <span class="bestiary-mult-pill mono" data-b-mult></span>
+            </div>
+            <button class="act-btn" type="button" data-bestiary-close>关闭</button>
+          </div>
+
+          <div class="bestiary-filter-row">
+            <div class="b-filter-pills" data-b-pills></div>
+            <input class="b-search-input" type="text" placeholder="搜索妖兽名或秘境..." value="${this.searchQuery.replace(/"/g, '&quot;')}" data-b-search />
+          </div>
+
+          <div class="bestiary-realm-tabs" data-b-tabs></div>
+
+          <div class="bestiary-realm-bar" data-b-bar></div>
+
+          <div class="bestiary-grid" data-b-grid></div>
+        </div>
+      </div>
+    `;
+
+    host.querySelector('[data-bestiary-close]')?.addEventListener('click', () => {
+      this.onClose?.();
+    });
+
+    const searchInput = host.querySelector<HTMLInputElement>('[data-b-search]');
+    searchInput?.addEventListener('input', () => {
+      this.searchQuery = searchInput.value;
+      this.updateDynamicContent(false);
+    });
+
+    host.querySelector('[data-b-pills]')?.addEventListener('click', (ev) => {
+      const btn = (ev.target as HTMLElement).closest<HTMLButtonElement>('[data-b-rarity]');
+      if (!btn) return;
+      this.rarityFilter = (btn.dataset.bRarity as MonsterRarity | 'all') || 'all';
+      this.updateDynamicContent(false);
+    });
+
+    host.querySelector('[data-b-tabs]')?.addEventListener('click', (ev) => {
+      const btn = (ev.target as HTMLElement).closest<HTMLButtonElement>('[data-b-realm]');
+      if (!btn) return;
+      this.selectedGroupIdx = Number(btn.dataset.bRealm) || 0;
+      this.rarityFilter = 'all';
+      this.searchQuery = '';
+      if (searchInput) searchInput.value = '';
+      this.updateDynamicContent(true);
+    });
+
+    host.querySelector('[data-b-bar]')?.addEventListener('click', (ev) => {
+      const btn = (ev.target as HTMLElement).closest<HTMLButtonElement>('[data-b-clear-filter]');
+      if (!btn) return;
+      this.rarityFilter = 'all';
+      this.searchQuery = '';
+      if (searchInput) searchInput.value = '';
+      this.updateDynamicContent(true);
+    });
+  }
+
+  private updateDynamicContent(scrollActiveTab: boolean): void {
+    const host = this.host;
+    const engine = this.engine;
+    if (!host || !engine) return;
+
     const save = engine.save;
     const summary = computeBestiarySummary(save);
     const base = import.meta.env.BASE_URL || './';
@@ -24,6 +113,15 @@ export class BestiaryModal {
     const activeGroup = REALM_BESTIARY_GROUPS[this.selectedGroupIdx] ?? REALM_BESTIARY_GROUPS[0];
     const query = this.searchQuery.trim().toLowerCase();
     const isFiltering = query.length > 0 || this.rarityFilter !== 'all';
+
+    const countEl = host.querySelector<HTMLElement>('[data-b-count]');
+    if (countEl) {
+      countEl.textContent = `${summary.unlockedCount}/${summary.totalUnique} 种 · 镇妖 ${summary.towerUnlockedCount}/${summary.towerTotal} · ${summary.totalStars}★`;
+    }
+    const multEl = host.querySelector<HTMLElement>('[data-b-mult]');
+    if (multEl) {
+      multEl.textContent = `攻击 ×${summary.dmgMult.toFixed(2)} · 气血 ×${summary.hpMult.toFixed(2)} · 收益 ×${summary.resMult.toFixed(2)}`;
+    }
 
     const realmTabsHtml = REALM_BESTIARY_GROUPS.map((g, idx) => {
       const unlocked = g.entries.filter((e) => (record[e.id] ?? 0) >= 1).length;
@@ -80,7 +178,7 @@ export class BestiaryModal {
               const starStr = '★'.repeat(stars) + '☆'.repeat(5 - stars);
               const pct = nextReq ? Math.min(100, Math.round((kills / nextReq) * 100)) : 100;
               const rMeta = MONSTER_RARITIES[entry.monsterRarity];
-              const bonusText = `攻血+${(stars * rMeta.starDmg * 100).toFixed(1)}% · 修石+${(stars * rMeta.starRes * 100).toFixed(1)}%`;
+              const bonusText = `攻血+${(stars * rMeta.starDmg * 100).toFixed(1)}% · 修为灵石+${(stars * rMeta.starRes * 100).toFixed(1)}%`;
               const variantStyle =
                 unlocked && (entry.hue || (entry.sat && entry.sat !== 1))
                   ? `filter:hue-rotate(${entry.hue ?? 0}deg) saturate(${entry.sat ?? 1})`
@@ -124,77 +222,33 @@ export class BestiaryModal {
       ? '至尊全3星（独立攻击+35% · 掉宝+20%）'
       : '全员3星（独立攻击+10% · 掉宝+6%）';
 
-    host.innerHTML = `
-      <div class="modal-backdrop">
-        <div class="modal-card bestiary-modal">
-          <div class="modal-head-row">
-            <div class="bestiary-title-wrap">
-              <h2 class="serif">万妖图鉴</h2>
-              <span class="version-tag mono">${summary.unlockedCount}/${summary.totalUnique} 种 · 镇妖 ${summary.towerUnlockedCount}/${summary.towerTotal} · ${summary.totalStars}★</span>
-              <span class="bestiary-mult-pill mono">攻击 ×${summary.dmgMult.toFixed(2)} · 气血 ×${summary.hpMult.toFixed(2)} · 收益 ×${summary.resMult.toFixed(2)}</span>
-            </div>
-            <button class="act-btn" type="button" data-bestiary-close>关闭</button>
-          </div>
+    const pillsEl = host.querySelector<HTMLElement>('[data-b-pills]');
+    if (pillsEl) pillsEl.innerHTML = filterPillsHtml;
 
-          <div class="bestiary-filter-row">
-            <div class="b-filter-pills">${filterPillsHtml}</div>
-            <input class="b-search-input" type="text" placeholder="搜索妖兽名或秘境..." value="${this.searchQuery.replace(/"/g, '&quot;')}" data-b-search />
-          </div>
+    const tabsEl = host.querySelector<HTMLElement>('[data-b-tabs]');
+    if (tabsEl) tabsEl.innerHTML = realmTabsHtml;
 
-          <div class="bestiary-realm-tabs">${realmTabsHtml}</div>
+    const barEl = host.querySelector<HTMLElement>('[data-b-bar]');
+    if (barEl) {
+      barEl.innerHTML = isFiltering
+        ? `<span><strong>筛选结果</strong> <small class="mono">共 ${visibleEntries.length} 只</small></span>
+           <button class="mini-link" type="button" data-b-clear-filter>重置筛选</button>`
+        : `<span><strong>${activeGroup.realmName}</strong> <small class="mono">(${activeGroup.floorRange})</small></span>
+           <span class="bestiary-mastery-tags">
+             <em class="mastery-tag ${realmUnlockedAll ? 'on' : ''}">${realmUnlockedAll ? '✓' : '○'} ${masteryLabelA}</em>
+             <em class="mastery-tag ${realmMasteredAll ? 'on' : ''}">${realmMasteredAll ? '✓' : '○'} ${masteryLabelB}</em>
+           </span>`;
+    }
 
-          <div class="bestiary-realm-bar">
-            ${
-              isFiltering
-                ? `<span><strong>筛选结果</strong> <small class="mono">共 ${visibleEntries.length} 只</small></span>
-                   <button class="mini-link" type="button" data-b-clear-filter>重置筛选</button>`
-                : `<span><strong>${activeGroup.realmName}</strong> <small class="mono">(${activeGroup.floorRange})</small></span>
-                   <span class="bestiary-mastery-tags">
-                     <em class="mastery-tag ${realmUnlockedAll ? 'on' : ''}">${realmUnlockedAll ? '✓' : '○'} ${masteryLabelA}</em>
-                     <em class="mastery-tag ${realmMasteredAll ? 'on' : ''}">${realmMasteredAll ? '✓' : '○'} ${masteryLabelB}</em>
-                   </span>`
-            }
-          </div>
+    const gridEl = host.querySelector<HTMLElement>('[data-b-grid]');
+    if (gridEl) {
+      gridEl.className = `bestiary-grid ${isFiltering || activeGroup.isTowerGroup ? 'scrollable' : ''}`;
+      gridEl.innerHTML = cardsHtml;
+    }
 
-          <div class="bestiary-grid ${isFiltering || activeGroup.isTowerGroup ? 'scrollable' : ''}">${cardsHtml}</div>
-        </div>
-      </div>
-    `;
-
-    host.querySelector('[data-bestiary-close]')?.addEventListener('click', onClose);
-    if (window.innerWidth <= 960 && !isFiltering) {
+    if (scrollActiveTab && window.innerWidth <= 960 && !isFiltering) {
       const activeTab = host.querySelector<HTMLElement>('.bestiary-realm-tab.active');
       activeTab?.scrollIntoView({ inline: 'center', block: 'nearest' });
     }
-    host.querySelectorAll<HTMLButtonElement>('[data-b-realm]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        this.selectedGroupIdx = Number(btn.dataset.bRealm) || 0;
-        this.rarityFilter = 'all';
-        this.searchQuery = '';
-        this.render(host, engine, onClose);
-      });
-    });
-    host.querySelectorAll<HTMLButtonElement>('[data-b-rarity]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        this.rarityFilter = (btn.dataset.bRarity as MonsterRarity | 'all') || 'all';
-        this.render(host, engine, onClose);
-      });
-    });
-    const searchInput = host.querySelector<HTMLInputElement>('[data-b-search]');
-    searchInput?.addEventListener('input', () => {
-      this.searchQuery = searchInput.value;
-      const pos = searchInput.selectionStart ?? this.searchQuery.length;
-      this.render(host, engine, onClose);
-      const nextInput = host.querySelector<HTMLInputElement>('[data-b-search]');
-      if (nextInput) {
-        nextInput.focus();
-        nextInput.setSelectionRange(pos, pos);
-      }
-    });
-    host.querySelector('[data-b-clear-filter]')?.addEventListener('click', () => {
-      this.rarityFilter = 'all';
-      this.searchQuery = '';
-      this.render(host, engine, onClose);
-    });
   }
 }

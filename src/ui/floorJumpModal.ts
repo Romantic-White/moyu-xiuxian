@@ -40,7 +40,6 @@ export class FloorJumpModal {
       const target = clampFloor(floor, safeMax);
       this.unmount();
       onJump(target);
-      onClose();
     };
 
     const atMin = safeCurrent <= 1;
@@ -74,7 +73,7 @@ export class FloorJumpModal {
       const floorLabel = cycle > 0 ? `第 ${targetFloor} 层 · ${cycle + 1}轮` : `第 ${targetFloor} 层`;
       const tooltip = unlocked
         ? `${realm.name}（第 ${targetFloor}-${targetFloor + 9} 层）`
-        : `需最高抵达第 ${baseFloor} 层解锁`;
+        : `抵达第 ${baseFloor} 层解锁`;
 
       return `
         <button

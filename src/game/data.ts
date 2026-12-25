@@ -180,9 +180,9 @@ export function softActionScale(lv: number): number {
     if (n >= m) stepMult *= 1.14;
   }
   if (n > 1000) {
-    stepMult *= Math.pow(1.12, Math.floor((n - 1000) / 250));
+    stepMult = safeMul(stepMult, safePow(1.12, Math.floor((n - 1000) / 250), 1e60), 1e60);
   }
-  return base * stepMult;
+  return safeMul(base, stepMult, 1e60);
 }
 
 /** 槽位淬炼十阶曲线阶梯（1/2/3 → 10级灵淬突变 → 25级玄淬 → 50级地淬 → 100级百炼 → 200级天淬 → 350级仙锻 → 500级圣铸 → 750级混沌 → 1000+大道） */
@@ -213,7 +213,7 @@ export function getSlotEnhanceInfo(lv: number): SlotEnhanceInfo {
   if (n >= 1000) {
     const extra = Math.floor((n - 1000) / 250);
     const rem = (n - 1000) % 250;
-    const scale = Math.pow(1.65, extra);
+    const scale = safePow(1.65, extra, 1e60);
     const pctBonus = Math.min(1e120, (1900 + rem * 4.0) * scale);
     const nextMilestone = 1000 + (extra + 1) * 250;
     return {
@@ -277,7 +277,7 @@ export function getCultivationStaircaseInfo(totalLv: number): CultivationStairca
   }
   const extra = Math.floor((n - 1000) / 300);
   stage += extra;
-  mult *= Math.pow(1.14, extra);
+  mult = safeMul(mult, safePow(1.14, extra, 1e60), 1e60);
   const nextMilestone = 1000 + (extra + 1) * 300;
   return {
     stage,
@@ -469,7 +469,7 @@ export interface RarityMeta {
 export const RARITY_ORDER: RarityId[] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
 
 /**
- * 9 阶稀有度（全层皆有概率掉落，高稀有度全凭气运与低概率权重）：
+ * 12 阶稀有度（全层皆有概率掉落，高稀有度全凭气运与低概率权重）：
  * 配合 levelScale(lv)，低等级高稀有度可在数十层内压制高等级低稀有度，
  * 随着层数推高，高等级普通/灵品最终在基础面板上追平并超越低等级旧神装。
  */
@@ -691,7 +691,7 @@ export const GEAR_SETS: Record<GearSetId, GearSetMeta> = {
     tag: '太虚',
     color: '#e5ae4d',
     bonus2Text: '修为+30% 财运+25% 气运+25%',
-    bonus4Text: '气运+30% · 独立灵兽×1.50 · 修石增幅+40% · 斩神+1.6%',
+    bonus4Text: '气运+30% · 独立灵兽×1.50 · 修为灵石增幅+40% · 斩神+1.6%',
     mods2: [
       { stat: 'qiGainPct', kind: 'flat', value: 0.3 },
       { stat: 'stoneGainPct', kind: 'flat', value: 0.25 },
@@ -747,7 +747,7 @@ export const GEAR_SETS: Record<GearSetId, GearSetMeta> = {
     tag: '鸿蒙',
     color: '#ffe07d',
     bonus2Text: '攻击+18% 气血+18% 护体+18% 气运+20%',
-    bonus4Text: '终伤+12% · 独立攻血×1.26 · 灵兽神通×1.24 · 修石+30%',
+    bonus4Text: '终伤+12% · 独立攻血×1.26 · 灵兽神通×1.24 · 修为灵石+30%',
     mods2: [
       { stat: 'atk', kind: 'pct', value: 0.18 },
       { stat: 'maxHp', kind: 'pct', value: 0.18 },
@@ -1388,8 +1388,8 @@ export function isSkillUnlocked(save: SaveData, skillId: SkillId): boolean {
 
 export function getSkillUnlockText(skillId: SkillId): string {
   const def = SKILLS[skillId];
-  if (def.unlockTowerStage) return `镇妖${def.unlockTowerStage}阶`;
-  if (def.unlockSwordStage) return `剑碑${def.unlockSwordStage}关`;
+  if (def.unlockTowerStage) return `镇妖${def.unlockTowerStage}重`;
+  if (def.unlockSwordStage) return `剑碑${def.unlockSwordStage}碑`;
   if (def.unlockHuntStage) return `猎场${def.unlockHuntStage}阶`;
   return `Lv.${def.unlockLevel}`;
 }
@@ -1745,7 +1745,7 @@ export function isPetUnlocked(save: SaveData, petId: PetId): boolean {
 
 export function getPetUnlockText(petId: PetId): string {
   const meta = PETS[petId];
-  if (meta.unlockTowerStage) return `镇妖${meta.unlockTowerStage}阶`;
+  if (meta.unlockTowerStage) return `镇妖${meta.unlockTowerStage}重`;
   if (meta.unlockHuntStage) return `猎场${meta.unlockHuntStage}阶`;
   return '初始可唤';
 }
@@ -1834,7 +1834,7 @@ export const PILLS: Record<PillId, PillMeta> = {
   jiuzhuan: {
     id: 'jiuzhuan',
     name: '九转神通丹',
-    tag: '药境1关',
+    tag: '药境1阶',
     color: '#ff8a5c',
     unlockHerbStage: 1,
     herbBaseCost: Math.max(30, Math.round(getHerbTrialRepeatReward(HERB_TRIAL_FLOORS[0]) * 0.15)),
@@ -1845,7 +1845,7 @@ export const PILLS: Record<PillId, PillMeta> = {
   hunyuan: {
     id: 'hunyuan',
     name: '混元御兽丹',
-    tag: '药境2关',
+    tag: '药境2阶',
     color: '#68f0cf',
     unlockHerbStage: 2,
     herbBaseCost: Math.max(30, Math.round(getHerbTrialRepeatReward(HERB_TRIAL_FLOORS[1]) * 0.15)),
@@ -1856,7 +1856,7 @@ export const PILLS: Record<PillId, PillMeta> = {
   zixiao: {
     id: 'zixiao',
     name: '紫霄天雷丹',
-    tag: '药境3关',
+    tag: '药境3阶',
     color: '#a892ff',
     unlockHerbStage: 3,
     herbBaseCost: Math.max(30, Math.round(getHerbTrialRepeatReward(HERB_TRIAL_FLOORS[2]) * 0.15)),
@@ -1867,7 +1867,7 @@ export const PILLS: Record<PillId, PillMeta> = {
   niepan: {
     id: 'niepan',
     name: '不死涅槃丹',
-    tag: '药境4关',
+    tag: '药境4阶',
     color: '#ff7092',
     unlockHerbStage: 4,
     herbBaseCost: Math.max(30, Math.round(getHerbTrialRepeatReward(HERB_TRIAL_FLOORS[3]) * 0.15)),
@@ -1878,7 +1878,7 @@ export const PILLS: Record<PillId, PillMeta> = {
   taixu_pill: {
     id: 'taixu_pill',
     name: '太虚凝神丹',
-    tag: '药境5关',
+    tag: '药境5阶',
     color: '#ffe072',
     unlockHerbStage: 5,
     herbBaseCost: Math.max(30, Math.round(getHerbTrialRepeatReward(HERB_TRIAL_FLOORS[4]) * 0.15)),
@@ -1889,7 +1889,7 @@ export const PILLS: Record<PillId, PillMeta> = {
   hongmeng_pill: {
     id: 'hongmeng_pill',
     name: '鸿蒙造化丹',
-    tag: '药境6关',
+    tag: '药境6阶',
     color: '#8cfff4',
     unlockHerbStage: 6,
     herbBaseCost: Math.max(30, Math.round(getHerbTrialRepeatReward(HERB_TRIAL_FLOORS[5]) * 0.15)),
@@ -1957,7 +1957,7 @@ export function isPillUnlocked(save: SaveData, pillId: PillId): boolean {
 
 export function getPillUnlockText(pillId: PillId): string {
   const meta = PILLS[pillId];
-  if (meta.unlockHerbStage) return `药境${meta.unlockHerbStage}关`;
+  if (meta.unlockHerbStage) return `药境${meta.unlockHerbStage}阶`;
   if (meta.unlockLevel) return `Lv.${meta.unlockLevel}`;
   return '初始丹方';
 }
@@ -2744,7 +2744,7 @@ export const HERB_TRIALS: HerbTrialConfig[] = [
   {
     stage: 7,
     name: '太初瑶池药潮',
-    title: '灵药秘境 · 第七阶',
+    title: '灵药秘境 · 七阶',
     recommendedFloor: HERB_TRIAL_FLOORS[6],
     realmIndex: 18,
     waves: 3,
@@ -2759,7 +2759,7 @@ export const HERB_TRIALS: HerbTrialConfig[] = [
   {
     stage: 8,
     name: '大道祖脉药潮',
-    title: '灵药秘境 · 第八阶',
+    title: '灵药秘境 · 八阶',
     recommendedFloor: HERB_TRIAL_FLOORS[7],
     realmIndex: 20,
     waves: 3,
@@ -2774,7 +2774,7 @@ export const HERB_TRIALS: HerbTrialConfig[] = [
   {
     stage: 9,
     name: '混沌神渊药潮',
-    title: '灵药秘境 · 第九阶',
+    title: '灵药秘境 · 九阶',
     recommendedFloor: HERB_TRIAL_FLOORS[8],
     realmIndex: 22,
     waves: 3,
@@ -2789,7 +2789,7 @@ export const HERB_TRIALS: HerbTrialConfig[] = [
   {
     stage: 10,
     name: '万劫药祖妖潮',
-    title: '灵药秘境 · 第十阶',
+    title: '灵药秘境 · 十阶',
     recommendedFloor: HERB_TRIAL_FLOORS[9],
     realmIndex: 23,
     waves: 3,
@@ -2970,7 +2970,7 @@ export interface HuntTrialConfig {
   bossB: { name: string; spriteId: MonsterSpriteId; shape: MonsterShape; color: string; hue?: number; sat?: number };
 }
 
-/** 洪荒猎场 · 双王绝境（双古神同屏夹击，解锁猎场专属被动、本命灵兽与第 7 神通槽） */
+/** 洪荒猎场 · 双王绝境（双古神同屏夹击，解锁猎场专属被动、本命灵兽与终极全攻血独立+15%） */
 export const HUNT_TRIALS: HuntTrialConfig[] = [
   {
     stage: 1,
@@ -3089,7 +3089,7 @@ export interface TowerStageConfig {
   unlockRewardText?: string;
 }
 
-/** 镇妖塔 12 关专属试炼至尊 Boss（每重首通解锁专属被动功法或传说本命灵兽，并赠递进道果与保底高品法宝） */
+/** 镇妖塔 12 关专属试炼至尊 Boss（每重首通解锁专属被动功法或传说本命灵兽，并赠保底高品法宝与灵石灵草） */
 export const TOWER_STAGES: TowerStageConfig[] = [
   {
     stage: 1,

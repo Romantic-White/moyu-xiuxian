@@ -309,12 +309,12 @@ export class GameEngine {
         levelBefore: prev.levelBefore,
         levelAfter: report.levelAfter,
         kills: prev.kills + report.kills,
-        qiGained: prev.qiGained + report.qiGained,
-        stonesGained: prev.stonesGained + report.stonesGained,
-        herbsGained: prev.herbsGained + report.herbsGained,
+        qiGained: safeAdd(prev.qiGained, report.qiGained, SAFE_RESOURCE_CAP),
+        stonesGained: safeAdd(prev.stonesGained, report.stonesGained, SAFE_RESOURCE_CAP),
+        herbsGained: safeAdd(prev.herbsGained, report.herbsGained, SAFE_RESOURCE_CAP),
         itemsKept: mergedItems,
         itemsSalvaged: prev.itemsSalvaged + report.itemsSalvaged,
-        salvageStones: prev.salvageStones + report.salvageStones,
+        salvageStones: safeAdd(prev.salvageStones, report.salvageStones, SAFE_RESOURCE_CAP),
       };
     } else {
       this.runtime.pendingOfflineReport = report;
@@ -439,7 +439,7 @@ export class GameEngine {
     }
   }
 
-  /** 非渡劫瓶颈期自动消耗修为晋升道行等级；到达每 10 级渡劫节点停下等待手动渡劫 */
+  /** 非渡劫瓶颈期自动消耗修为晋升道行等级；到达每 100 级渡劫节点停下等待手动渡劫 */
   private processAutoLevelUps(emitLogs = true): void {
     let leveled = false;
     let guard = 0;
@@ -596,6 +596,7 @@ export class GameEngine {
   }
 
   castSkillManual(skillId: ActiveSkillId): void {
+    let statsDirty = false;
     const ok = tryCastSkill(skillId, this.save, this.runtime, this.stats, {
       onVisual: (ev) => this.emitVisual(ev),
       onLog: (text, tone) => this.pushLog(text, tone),
@@ -607,7 +608,14 @@ export class GameEngine {
           this.pushLog(`掉落 ${rName} Lv.${item.itemLevel}【${item.name}】`, 'loot');
         }
       },
+      onStatsDirty: () => {
+        statsDirty = true;
+      },
     });
+    if (statsDirty) {
+      this.recomputeStatsPreserveHp();
+    }
+    this.processAutoLevelUps(true);
     if (ok) this.emitState();
   }
 
@@ -714,7 +722,10 @@ export class GameEngine {
           continue;
         }
         const delta = cleanupEvalDelta(it);
-        if (delta <= 0 && !(keepSets && Boolean(it.setId) && it.itemLevel >= Math.max(1, this.save.floor - 40))) {
+        if (
+          delta <= 0 &&
+          !(keepSets && !this.save.autoSalvage.salvageLowerPower && Boolean(it.setId) && it.itemLevel >= Math.max(1, this.save.floor - 40))
+        ) {
           const val = getSalvageValue(it);
           this.save.stones = safeAdd(this.save.stones, val, SAFE_RESOURCE_CAP);
           salvagedStones = safeAdd(salvagedStones, val, SAFE_RESOURCE_CAP);
@@ -872,7 +883,7 @@ export class GameEngine {
       const delta = !item.locked && evalDelta ? evalDelta(item) : undefined;
       if (shouldAutoSalvageItem(this.save, item, delta)) {
         count += 1;
-        stones += getSalvageValue(item);
+        stones = safeAdd(stones, getSalvageValue(item), SAFE_RESOURCE_CAP);
       } else {
         kept.push(item);
       }
@@ -1683,6 +1694,7 @@ export class GameEngine {
     if (
       this.runtime.activeChallenge !== null ||
       this.runtime.activeTowerStage !== null ||
+      (this.runtime.floorTransitionTimer ?? 0) > 0 ||
       this.runtime.enemies.some((e) => e.isBoss && e.hp > 0) ||
       this.runtime.recoveringTimer > 0
     ) {
@@ -1690,6 +1702,8 @@ export class GameEngine {
     }
     this.save.wave = 5;
     this.runtime.floorTransitionTimer = 0;
+    this.runtime.floorTransitionMode = undefined;
+    this.runtime.waveGeneration = (this.runtime.waveGeneration ?? 0) + 1;
     this.runtime.enemies = spawnWave(this.save.floor, true);
     this.runtime.bossTimer = BOSS_TIME_LIMIT;
     this.runtime.playerHp = this.stats.maxHp;
