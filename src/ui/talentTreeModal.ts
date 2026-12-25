@@ -15,6 +15,7 @@ import {
   TALENT_TREE,
   type TalentNodeDef,
 } from '../game/talents';
+import { showConfirmModal } from './confirmModal';
 
 export class TalentTreeModal {
   private canvas: HTMLCanvasElement | null = null;
@@ -182,33 +183,60 @@ export class TalentTreeModal {
       this.zoom = 1.08;
       this.requestDraw();
     });
-    host.querySelector('[data-t-reset]')?.addEventListener('click', () => {
+    host.querySelector('[data-t-reset]')?.addEventListener('click', async () => {
       if (!this.engine) return;
-      if (getSpentTalentPoints(this.engine.save) <= 0) return;
-      if (window.confirm('确认重置道果星图并返还全部已分配点数？')) {
-        this.engine.resetTalentTree();
-        this.invalidateNodeCache();
-        this.previewPath = [];
-        this.syncHeaderMeta();
-        this.requestDraw();
-      }
+      const spent = getSpentTalentPoints(this.engine.save);
+      if (spent <= 0) return;
+      const ok = await showConfirmModal({
+        title: '重置道果星图',
+        message: `确认洗点并返还全部已分配的 ${spent} 点道果？`,
+        confirmText: '确认洗点',
+        cancelText: '取消',
+        danger: true,
+      });
+      if (!ok || !this.engine) return;
+      this.engine.resetTalentTree();
+      this.invalidateNodeCache();
+      this.previewPath = [];
+      this.syncHeaderMeta();
+      this.requestDraw();
     });
-    this.ascBtnEl?.addEventListener('click', () => {
+    this.ascBtnEl?.addEventListener('click', async () => {
       if (!this.engine) return;
       const pv = calcAscensionPreview(this.engine.save);
       if (!pv.canAscend) return;
-      const msg =
-        `确认进行第 ${this.engine.save.ascensionCount + 1} 次【兵解飞升】？\n\n` +
-        `• 永久获得 +${pv.pointsGain} 点道果天赋点（按最高层补齐总道果）\n` +
-        `• 轮回独立乘区按历史最高层结算，提升至 ×${pv.nextAscensionMult.toFixed(2)}（单次直推与多次飞升总收益等价）\n` +
-        `• 永久保留：灵根/丹药/淬炼/功法/灵兽等级、灵石灵草、万妖图鉴、历练进度与已点星图\n` +
-        `• 重置：爬塔层数、道行境界/修为、身上装备与行囊（重发初始飞剑，带星图与永久养成重新爽快横推）`;
-      if (window.confirm(msg)) {
-        this.engine.performAscension();
-        this.invalidateNodeCache();
-        this.syncHeaderMeta();
-        this.requestDraw();
-      }
+      const ok = await showConfirmModal({
+        title: `第 ${this.engine.save.ascensionCount + 1} 次 · 兵解飞升`,
+        message: '兵解重修将携永久养成与星图重新横推，单次直推与多次飞升总收益等价。',
+        sections: [
+          {
+            heading: '飞升收获',
+            tone: 'info',
+            items: [
+              `永久获得 +${pv.pointsGain} 点道果天赋点（按最高层补齐总道果）`,
+              `轮回独立乘区按历史最高层结算，提升至 ×${pv.nextAscensionMult.toFixed(2)}`,
+            ],
+          },
+          {
+            heading: '永久保留',
+            tone: 'keep',
+            items: ['灵根、丹道、淬炼、功法、灵兽、万妖图鉴、四大历练、星图点数'],
+          },
+          {
+            heading: '重置内容',
+            tone: 'reset',
+            items: ['爬塔层数归 1 层、道行境界与修为归零、装备与行囊清空'],
+          },
+        ],
+        confirmText: '确认飞升',
+        cancelText: '暂不飞升',
+        confirmTone: 'gold',
+      });
+      if (!ok || !this.engine) return;
+      this.engine.performAscension();
+      this.invalidateNodeCache();
+      this.syncHeaderMeta();
+      this.requestDraw();
     });
 
     this.searchInputEl?.addEventListener('input', () => {

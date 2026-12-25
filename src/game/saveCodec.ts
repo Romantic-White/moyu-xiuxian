@@ -401,6 +401,7 @@ export function encodeCompactSaveV6(save: SaveData): string {
   if (sal.keepSets) flags |= 32;
   if (sal.keepHigherPower) flags |= 64;
   if (sal.salvageReplacedOnEquip !== false) flags |= 128;
+  if (save.powerSaver) flags |= 256;
 
   // 紧凑核心标量表
   const core = [
@@ -587,6 +588,7 @@ export function decodeCompactSaveV6(codeBody: string): Record<string, unknown> |
       autoAdvance: Boolean(flags & 1),
       autoBreakthrough: Boolean(flags & 2),
       soundEnabled: Boolean(flags & 4),
+      powerSaver: Boolean(flags & 256),
       autoSalvage: {
         enabled: Boolean(flags & 8),
         maxRarity: Number.isFinite(maxRarity) ? maxRarity : 2,

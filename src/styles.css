@@ -319,6 +319,20 @@ button:disabled {
   padding: 0 6px;
 }
 
+.floor-jump-btn {
+  border: none;
+  background: transparent;
+  color: var(--ink-primary);
+  border-radius: 5px;
+  padding: 2px 7px;
+  transition: background 0.14s, color 0.14s;
+}
+
+.floor-jump-btn:hover {
+  background: rgba(78, 184, 157, 0.16);
+  color: var(--accent-jade-bright);
+}
+
 .wave-badge {
   font-size: 12.5px;
   padding: 2px 9px;
@@ -3568,6 +3582,231 @@ button:disabled {
   flex: 1;
 }
 
+/* ===== 统一国风确认弹窗 ===== */
+.confirm-backdrop {
+  z-index: 120;
+  background: rgba(4, 8, 12, 0.78);
+}
+
+.confirm-modal {
+  max-width: 460px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.confirm-modal.is-danger {
+  border-color: rgba(222, 99, 82, 0.55);
+}
+
+.confirm-head {
+  margin-bottom: 0;
+}
+
+.confirm-message {
+  margin: 0;
+  font-size: 13px;
+  color: var(--ink-secondary);
+  line-height: 1.5;
+}
+
+.confirm-sections {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.confirm-section {
+  padding: 9px 11px;
+  border-radius: 9px;
+  border: 1px solid var(--border-subtle);
+  background: rgba(12, 19, 24, 0.65);
+}
+
+.confirm-section.tone-info {
+  border-color: rgba(222, 176, 90, 0.42);
+  background: rgba(222, 176, 90, 0.08);
+}
+
+.confirm-section.tone-keep {
+  border-color: rgba(78, 184, 157, 0.42);
+  background: rgba(78, 184, 157, 0.08);
+}
+
+.confirm-section.tone-reset {
+  border-color: rgba(222, 99, 82, 0.44);
+  background: rgba(222, 99, 82, 0.09);
+}
+
+.confirm-section-head {
+  font-size: 12px;
+  font-weight: 700;
+  margin-bottom: 4px;
+  color: var(--ink-primary);
+}
+
+.confirm-section.tone-info .confirm-section-head {
+  color: #f4d38d;
+}
+
+.confirm-section.tone-keep .confirm-section-head {
+  color: #8bf0d2;
+}
+
+.confirm-section.tone-reset .confirm-section-head {
+  color: #ff9f94;
+}
+
+.confirm-list {
+  margin: 0;
+  padding-left: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 12.5px;
+  color: var(--ink-secondary);
+  line-height: 1.45;
+}
+
+.confirm-actions {
+  margin-top: 2px;
+}
+
+/* ===== 快速跳层与 24 秘境直达弹窗 ===== */
+.floor-jump-backdrop {
+  z-index: 60;
+}
+
+.floor-jump-modal {
+  max-width: 720px;
+  max-height: 90vh;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow: hidden;
+}
+
+.floor-jump-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.floor-jump-quick {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.floor-step-btn {
+  padding: 6px 6px;
+  font-size: 12.5px;
+  text-align: center;
+}
+
+.floor-jump-input-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 9px;
+  background: rgba(12, 19, 24, 0.65);
+  border: 1px solid var(--border-subtle);
+}
+
+.floor-jump-input-label {
+  font-size: 12.5px;
+  color: var(--ink-secondary);
+  white-space: nowrap;
+}
+
+.floor-jump-input {
+  flex: 1;
+  min-width: 80px;
+  padding: 6px 10px;
+  border-radius: 7px;
+  border: 1px solid var(--border-subtle);
+  background: #0a1115;
+  color: var(--ink-primary);
+  font-size: 14px;
+  outline: none;
+}
+
+.floor-jump-input:focus {
+  border-color: var(--accent-jade);
+}
+
+.floor-realm-section {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.floor-realm-section-head {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--ink-secondary);
+}
+
+.floor-realm-grid {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+  padding-right: 2px;
+}
+
+.floor-realm-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 7px 9px;
+  border-radius: 8px;
+  border: 1px solid var(--border-subtle);
+  border-left: 3px solid var(--realm-accent, var(--accent-jade));
+  background: rgba(14, 22, 26, 0.7);
+  text-align: left;
+  transition: border-color 0.14s, background 0.14s;
+}
+
+.floor-realm-btn:hover:not(:disabled) {
+  border-color: var(--realm-accent, var(--accent-jade));
+  background: rgba(24, 38, 44, 0.85);
+}
+
+.floor-realm-btn.current {
+  border-color: var(--realm-accent, var(--accent-jade));
+  background: rgba(78, 184, 157, 0.14);
+}
+
+.floor-realm-btn.locked {
+  opacity: 0.45;
+  border-left-color: var(--border-subtle);
+}
+
+.floor-realm-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink-primary);
+}
+
+.floor-realm-floor {
+  font-size: 11px;
+  color: var(--ink-muted);
+}
+
+/* 桌面与平板默认隐藏手机迷你战况条与底部五栏 */
+.mobile-mini-strip,
+.mobile-bottom-nav {
+  display: none;
+}
+
 /* ===== 响应式：平板与手机触屏全面适配（<= 960px） ===== */
 @media (max-width: 960px) {
   html,
@@ -3590,8 +3829,20 @@ button:disabled {
   .b-search-input,
   .talent-search-input,
   .save-textarea,
-  .boss-search {
+  .boss-search,
+  .floor-jump-input {
     font-size: 16px;
+  }
+  .floor-jump-modal {
+    max-height: 92dvh;
+  }
+  .floor-jump-quick {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .floor-realm-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
   }
   .topbar,
   .modal-backdrop,
@@ -4185,6 +4436,110 @@ button:disabled {
   }
   .offline-grid {
     gap: 6px;
+  }
+
+  /* ===== 手机竖屏单屏五栏底栏模式（零长滚 · 单手操作） ===== */
+  .game-shell {
+    padding-bottom: calc(74px + env(safe-area-inset-bottom));
+  }
+  .game-shell[data-mobile-pane='battle'] .side-column {
+    display: none;
+  }
+  .game-shell:not([data-mobile-pane='battle']) .stage-column {
+    display: none;
+  }
+  .game-shell:not([data-mobile-pane='battle']) .side-tabs {
+    display: none;
+  }
+  .game-shell:not([data-mobile-pane='battle']) .mobile-mini-strip {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 9px;
+    border-radius: 10px;
+    background: rgba(15, 24, 29, 0.96);
+    border: 1px solid var(--border-subtle);
+    position: sticky;
+    top: 4px;
+    z-index: 16;
+  }
+  .mini-floor-btn {
+    flex: 0 0 auto;
+    max-width: 44%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    padding: 5px 8px;
+    border-radius: 7px;
+    border: 1px solid var(--border-subtle);
+    background: var(--bg-card);
+    color: var(--ink-primary);
+    font-size: 12px;
+    font-weight: 600;
+  }
+  .mini-bars {
+    flex: 1 1 auto;
+    min-width: 40px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .mini-bar-track {
+    position: relative;
+    height: 6px;
+    border-radius: 99px;
+    background: rgba(255, 255, 255, 0.08);
+    overflow: hidden;
+  }
+  .mini-break-btn {
+    flex: 0 0 auto;
+    padding: 5px 9px;
+    min-height: 30px;
+    font-size: 11.5px;
+  }
+  .mobile-bottom-nav {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 30;
+    padding: 5px 6px calc(6px + env(safe-area-inset-bottom));
+    background: rgba(11, 18, 22, 0.98);
+    border-top: 1px solid var(--border-strong);
+    box-shadow: 0 -6px 20px rgba(0, 0, 0, 0.48);
+  }
+  .m-nav-btn {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 1px;
+    padding: 5px 2px;
+    min-height: 44px;
+    border: none;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--ink-muted);
+    font-weight: 600;
+    transition: color 0.14s, background 0.14s;
+  }
+  .m-nav-btn span {
+    font-size: 15px;
+    line-height: 1.1;
+  }
+  .m-nav-btn small {
+    font-size: 11px;
+    line-height: 1.1;
+  }
+  .m-nav-btn.active {
+    color: var(--accent-jade-bright);
+    background: rgba(78, 184, 157, 0.14);
+  }
+  /* 手机端自动炼化抽屉抬高避开底部五栏导航 */
+  .salvage-popover {
+    bottom: calc(64px + env(safe-area-inset-bottom)) !important;
   }
 }
 

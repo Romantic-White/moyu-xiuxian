@@ -68,12 +68,15 @@ import type {
   SkillId,
 } from '../game/types';
 import { BattleCanvas } from '../render/battleCanvas';
-import { BestiaryModal } from './bestiaryModal';
+import type { BestiaryModal } from './bestiaryModal';
+import { showConfirmModal } from './confirmModal';
+import type { FloorJumpModal } from './floorJumpModal';
 import { formatDuration, formatModifier, formatNum, formatPct } from './format';
-import { TalentTreeModal } from './talentTreeModal';
-import { TowerModal } from './towerModal';
+import type { TalentTreeModal } from './talentTreeModal';
+import type { TowerModal } from './towerModal';
 
 type SideTab = 'bag' | 'skills' | 'cultivate' | 'refine';
+type MobilePane = 'battle' | SideTab;
 type SkillSubTab = 'active' | 'passive' | 'pets';
 type CultivateSubTab = 'roots' | 'pills';
 
@@ -83,6 +86,7 @@ export class AppView {
   private onToggleBossKey: () => void;
   private battleCanvas: BattleCanvas | null = null;
   private activeTab: SideTab = 'bag';
+  private mobilePane: MobilePane = 'battle';
   private skillSubTab: SkillSubTab = 'active';
   private cultivateSubTab: CultivateSubTab = 'roots';
   private bulkMode: BulkMode = '1';
@@ -92,11 +96,14 @@ export class AppView {
   private bestiaryModalOpen = false;
   private talentModalOpen = false;
   private towerModalOpen = false;
+  private floorJumpModalOpen = false;
   private salvagePopoverOpen = false;
   private salvagePopoverAnchor: { top: number; right: number } | null = null;
-  private bestiaryModal = new BestiaryModal();
-  private talentModal = new TalentTreeModal();
-  private towerModal = new TowerModal();
+  private bestiaryModal: BestiaryModal | null = null;
+  private talentModal: TalentTreeModal | null = null;
+  private towerModal: TowerModal | null = null;
+  private floorJumpModal: FloorJumpModal | null = null;
+  private modalLoadSeq = 0;
   private saveToast = '';
   private lastPanelSig = '';
   private lastLogSig = '';
@@ -148,6 +155,12 @@ export class AppView {
   private sideBodyEl!: HTMLElement;
   private modalHostEl!: HTMLElement;
   private popoverHostEl!: HTMLElement;
+  private shellEl!: HTMLElement;
+  private mobileNavEl!: HTMLElement;
+  private miniFloorBtn!: HTMLButtonElement;
+  private miniHpFillEl!: HTMLElement;
+  private miniQiFillEl!: HTMLElement;
+  private miniBreakBtn!: HTMLButtonElement;
 
   constructor(root: HTMLElement, engine: GameEngine, onToggleBossKey: () => void) {
     this.root = root;
@@ -169,7 +182,7 @@ export class AppView {
 
   private buildShell(): void {
     this.root.innerHTML = `
-      <div class="game-shell">
+      <div class="game-shell" data-ref="game-shell" data-mobile-pane="${this.mobilePane}">
         <header class="topbar">
           <div class="brand">
             <span class="brand-seal">道</span>
@@ -213,6 +226,15 @@ export class AppView {
           </div>
         </header>
 
+        <div class="mobile-mini-strip" data-ref="mobile-mini-strip">
+          <button class="mini-floor-btn mono" type="button" data-ref="mini-floor-btn" data-action="open-floor-jump" title="点击跳层或直达秘境"></button>
+          <div class="mini-bars">
+            <div class="mini-bar-track"><div class="bar-fill hp-fill" data-ref="mini-hp-fill"></div></div>
+            <div class="mini-bar-track"><div class="bar-fill qi-fill" data-ref="mini-qi-fill"></div></div>
+          </div>
+          <button class="break-btn mini-break-btn" type="button" data-ref="mini-break-btn" data-action="breakthrough">突破</button>
+        </div>
+
         <main class="workspace">
           <section class="stage-column">
             <div class="stage-card">
@@ -221,7 +243,7 @@ export class AppView {
                   <span class="realm-name serif" data-ref="realm-title"></span>
                   <div class="floor-stepper">
                     <button class="step-btn" type="button" data-action="floor-prev">◀</button>
-                    <span class="floor-num mono" data-ref="floor-text"></span>
+                    <button class="floor-num floor-jump-btn mono" type="button" data-ref="floor-text" data-action="open-floor-jump" title="点击快速跳层或直达24大秘境"></button>
                     <button class="step-btn" type="button" data-action="floor-next">▶</button>
                   </div>
                   <span class="wave-badge mono" data-ref="wave-badge"></span>
@@ -298,11 +320,24 @@ export class AppView {
           </aside>
         </main>
       </div>
+      <nav class="mobile-bottom-nav" data-ref="mobile-nav" aria-label="手机底部导航">
+        <button class="m-nav-btn active" type="button" data-mpane="battle"><span>⚔</span><small>战斗</small></button>
+        <button class="m-nav-btn" type="button" data-mpane="bag"><span>❖</span><small>行囊</small></button>
+        <button class="m-nav-btn" type="button" data-mpane="skills"><span>✦</span><small>功法</small></button>
+        <button class="m-nav-btn" type="button" data-mpane="cultivate"><span>☯</span><small>灵根</small></button>
+        <button class="m-nav-btn" type="button" data-mpane="refine"><span>⚒</span><small>淬炼</small></button>
+      </nav>
       <div class="modal-host" data-ref="modal-host"></div>
       <div class="popover-host" data-ref="popover-host"></div>
     `;
 
     const q = <T extends HTMLElement>(sel: string): T => this.root.querySelector(sel) as T;
+    this.shellEl = q('[data-ref="game-shell"]');
+    this.mobileNavEl = q('[data-ref="mobile-nav"]');
+    this.miniFloorBtn = q<HTMLButtonElement>('[data-ref="mini-floor-btn"]');
+    this.miniHpFillEl = q('[data-ref="mini-hp-fill"]');
+    this.miniQiFillEl = q('[data-ref="mini-qi-fill"]');
+    this.miniBreakBtn = q<HTMLButtonElement>('[data-ref="mini-break-btn"]');
     this.headerRealmEl = q('[data-ref="header-realm"]');
     this.headerStonesEl = q('[data-ref="header-stones"]');
     this.headerHerbsEl = q('[data-ref="header-herbs"]');
@@ -353,6 +388,7 @@ export class AppView {
       this.bestiaryModalOpen = false;
       this.talentModalOpen = false;
       this.saveModalOpen = false;
+      this.floorJumpModalOpen = false;
       this.towerModalOpen = true;
       this.renderModals();
     });
@@ -360,6 +396,7 @@ export class AppView {
       this.towerModalOpen = false;
       this.talentModalOpen = false;
       this.saveModalOpen = false;
+      this.floorJumpModalOpen = false;
       this.bestiaryModalOpen = true;
       this.renderModals();
     });
@@ -367,6 +404,7 @@ export class AppView {
       this.towerModalOpen = false;
       this.bestiaryModalOpen = false;
       this.saveModalOpen = false;
+      this.floorJumpModalOpen = false;
       this.talentModalOpen = true;
       this.renderModals();
     });
@@ -374,9 +412,21 @@ export class AppView {
       this.towerModalOpen = false;
       this.bestiaryModalOpen = false;
       this.talentModalOpen = false;
+      this.floorJumpModalOpen = false;
       this.saveModalOpen = true;
       this.saveToast = '';
       this.renderModals();
+    });
+    this.root.querySelectorAll('[data-action="open-floor-jump"]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (this.engine.runtime.activeChallenge !== null) return;
+        this.towerModalOpen = false;
+        this.bestiaryModalOpen = false;
+        this.talentModalOpen = false;
+        this.saveModalOpen = false;
+        this.floorJumpModalOpen = true;
+        this.renderModals();
+      });
     });
     this.root.querySelector('[data-action="boss-key"]')?.addEventListener('click', () => {
       this.onToggleBossKey();
@@ -392,22 +442,46 @@ export class AppView {
       }
     });
     this.breakthroughBtn.addEventListener('click', () => this.engine.breakthrough());
+    this.miniBreakBtn.addEventListener('click', () => this.engine.breakthrough());
     this.autoBreakBtn.addEventListener('click', () => this.engine.toggleAutoBreakthrough());
+
+    const switchSideTab = (tab: SideTab): void => {
+      this.activeTab = tab;
+      if (this.activeTab !== 'bag') {
+        this.closeSalvagePopover();
+      }
+      this.sideTabsEl.querySelectorAll('[data-tab]').forEach((b) => {
+        b.classList.toggle('active', (b as HTMLElement).dataset.tab === tab);
+      });
+      this.lastPanelSig = '';
+      this.renderSidePanel();
+      if (this.activeTab === 'bag') {
+        this.scheduleBagFitCheck();
+      }
+    };
 
     this.sideTabsEl.querySelectorAll<HTMLButtonElement>('[data-tab]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        this.activeTab = btn.dataset.tab as SideTab;
-        if (this.activeTab !== 'bag') {
-          this.closeSalvagePopover();
-        }
-        this.sideTabsEl.querySelectorAll('[data-tab]').forEach((b) => {
+        const tab = btn.dataset.tab as SideTab;
+        switchSideTab(tab);
+      });
+    });
+
+    this.mobileNavEl.querySelectorAll<HTMLButtonElement>('[data-mpane]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const pane = btn.dataset.mpane as MobilePane;
+        this.mobilePane = pane;
+        this.shellEl.dataset.mobilePane = pane;
+        this.mobileNavEl.querySelectorAll('[data-mpane]').forEach((b) => {
           b.classList.toggle('active', b === btn);
         });
-        this.lastPanelSig = '';
-        this.renderSidePanel();
-        if (this.activeTab === 'bag') {
-          this.scheduleBagFitCheck();
+        if (pane !== 'battle') {
+          switchSideTab(pane);
+        } else {
+          this.closeSalvagePopover();
         }
+        this.updateBattleCanvasPause();
+        window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
       });
     });
 
@@ -657,7 +731,7 @@ export class AppView {
       endlessTrialsCleared > 0
         ? `${totalTrialsCleared}/${totalTrialsFixed}+${endlessTrialsCleared}`
         : `${totalTrialsCleared}/${totalTrialsFixed}`;
-    if (this.talentModalOpen) {
+    if (this.talentModalOpen && this.talentModal) {
       this.talentModal.syncHeaderMeta();
     }
     if (this.salvagePopoverOpen) {
@@ -791,18 +865,33 @@ export class AppView {
     const qiPct = Math.min(100, (save.qi / qiReq) * 100);
     this.qiTextEl.textContent = `${formatNum(save.qi)} / ${formatNum(qiReq)}`;
     this.qiFillEl.style.width = `${qiPct}%`;
+    this.miniHpFillEl.style.width = `${hpPct}%`;
+    this.miniQiFillEl.style.width = `${qiPct}%`;
+    this.miniFloorBtn.textContent = ch
+      ? `${this.realmTitleEl.textContent} · ${this.floorTextEl.textContent}`
+      : `第 ${save.floor} 层 · ${getSecretRealmTheme(save.floor).name} ▾`;
+    this.miniFloorBtn.disabled = ch !== null;
     this.breakthroughBtn.disabled = !canBreak;
     this.breakthroughBtn.classList.toggle('ready', canBreak);
+    this.miniBreakBtn.disabled = !canBreak;
+    this.miniBreakBtn.classList.toggle('ready', canBreak);
     if (canBreak || atCap) {
       const mainText = canBreak ? (breakCfg.isMajor ? '大劫突破' : '突破') : '蓄劫';
       const nextHtml = `<span class="break-main">${mainText}</span><span class="break-sub">概率${ratePct}%</span>`;
       if (this.breakthroughBtn.innerHTML !== nextHtml) {
         this.breakthroughBtn.innerHTML = nextHtml;
       }
+      const miniTxt = canBreak ? `${mainText} ${ratePct}%` : `蓄劫 ${ratePct}%`;
+      if (this.miniBreakBtn.textContent !== miniTxt) {
+        this.miniBreakBtn.textContent = miniTxt;
+      }
     } else {
       const text = `Lv.${save.playerLevel}`;
       if (this.breakthroughBtn.textContent !== text) {
         this.breakthroughBtn.textContent = text;
+      }
+      if (this.miniBreakBtn.textContent !== text) {
+        this.miniBreakBtn.textContent = text;
       }
     }
 
@@ -1757,6 +1846,18 @@ export class AppView {
     `;
   }
 
+  private updateBattleCanvasPause(): void {
+    const anyModalOpen =
+      this.talentModalOpen ||
+      this.towerModalOpen ||
+      this.bestiaryModalOpen ||
+      this.saveModalOpen ||
+      this.floorJumpModalOpen ||
+      Boolean(this.engine.runtime.pendingOfflineReport);
+    const stageHiddenOnPhone = window.innerWidth <= 640 && this.mobilePane !== 'battle';
+    this.battleCanvas?.setPaused(anyModalOpen || stageHiddenOnPhone);
+  }
+
   private computeModalSignature(): string {
     const report = this.engine.runtime.pendingOfflineReport;
     const fmt = this.engine.save.numberFormat;
@@ -1773,25 +1874,33 @@ export class AppView {
     if (this.bestiaryModalOpen) {
       return `bestiary#${fmt}`;
     }
+    if (this.floorJumpModalOpen) {
+      return `floorjump#${this.engine.save.floor}#${this.engine.save.maxFloor}`;
+    }
     if (this.saveModalOpen) {
-      return `save#${fmt}#${this.saveToast}`;
+      return `save#${fmt}#${Boolean(this.engine.save.powerSaver)}#${this.saveToast}`;
     }
     return 'none';
   }
 
   private renderModals(): void {
     this.lastModalSig = this.computeModalSignature();
+    const seq = ++this.modalLoadSeq;
     const report = this.engine.runtime.pendingOfflineReport;
     const anyModalOpen =
       this.talentModalOpen ||
       this.towerModalOpen ||
       this.bestiaryModalOpen ||
       this.saveModalOpen ||
+      this.floorJumpModalOpen ||
       Boolean(report);
     document.body.classList.toggle('modal-open', anyModalOpen);
-    this.battleCanvas?.setPaused(anyModalOpen);
+    this.updateBattleCanvasPause();
+    if (!this.floorJumpModalOpen) {
+      this.floorJumpModal?.unmount();
+    }
     if (report) {
-      this.talentModal.unmount();
+      this.talentModal?.unmount();
       const realmName = getSecretRealmTheme(report.floor).name;
       const leveledUp = report.levelAfter > report.levelBefore;
       const atCap =
@@ -1868,45 +1977,110 @@ export class AppView {
     }
 
     if (this.talentModalOpen) {
-      this.talentModal.mount(this.modalHostEl, this.engine, () => {
-        this.talentModalOpen = false;
-        this.talentModal.unmount();
-        this.renderModals();
-      });
+      const mountTalent = (modal: TalentTreeModal): void => {
+        if (seq !== this.modalLoadSeq || !this.talentModalOpen) return;
+        modal.mount(this.modalHostEl, this.engine, () => {
+          this.talentModalOpen = false;
+          modal.unmount();
+          this.renderModals();
+        });
+      };
+      if (this.talentModal) {
+        mountTalent(this.talentModal);
+      } else {
+        import('./talentTreeModal').then(({ TalentTreeModal: Cls }) => {
+          this.talentModal ??= new Cls();
+          mountTalent(this.talentModal);
+        });
+      }
       return;
     }
 
-    this.talentModal.unmount();
+    this.talentModal?.unmount();
 
     if (this.towerModalOpen) {
-      this.towerModal.render(
-        this.modalHostEl,
-        this.engine,
-        () => {
-          this.towerModalOpen = false;
-          this.renderModals();
-        },
-        (mode, stage) => {
-          if (this.engine.challengeTrial(mode, stage)) {
+      const mountTower = (modal: TowerModal): void => {
+        if (seq !== this.modalLoadSeq || !this.towerModalOpen) return;
+        modal.render(
+          this.modalHostEl,
+          this.engine,
+          () => {
             this.towerModalOpen = false;
             this.renderModals();
+          },
+          (mode, stage) => {
+            if (this.engine.challengeTrial(mode, stage)) {
+              this.towerModalOpen = false;
+              this.renderModals();
+            }
           }
-        }
-      );
+        );
+      };
+      if (this.towerModal) {
+        mountTower(this.towerModal);
+      } else {
+        import('./towerModal').then(({ TowerModal: Cls }) => {
+          this.towerModal ??= new Cls();
+          mountTower(this.towerModal);
+        });
+      }
       return;
     }
 
     if (this.bestiaryModalOpen) {
-      this.bestiaryModal.render(this.modalHostEl, this.engine, () => {
-        this.bestiaryModalOpen = false;
-        this.renderModals();
-      });
+      const mountBestiary = (modal: BestiaryModal): void => {
+        if (seq !== this.modalLoadSeq || !this.bestiaryModalOpen) return;
+        modal.render(this.modalHostEl, this.engine, () => {
+          this.bestiaryModalOpen = false;
+          this.renderModals();
+        });
+      };
+      if (this.bestiaryModal) {
+        mountBestiary(this.bestiaryModal);
+      } else {
+        import('./bestiaryModal').then(({ BestiaryModal: Cls }) => {
+          this.bestiaryModal ??= new Cls();
+          mountBestiary(this.bestiaryModal);
+        });
+      }
+      return;
+    }
+
+    if (this.floorJumpModalOpen) {
+      const mountJump = (modal: FloorJumpModal): void => {
+        if (seq !== this.modalLoadSeq || !this.floorJumpModalOpen) return;
+        modal.render(
+          this.modalHostEl,
+          this.engine.save.floor,
+          this.engine.save.maxFloor,
+          (targetFloor) => {
+            this.engine.jumpToFloor(targetFloor);
+            this.floorJumpModalOpen = false;
+            modal.unmount();
+            this.renderModals();
+          },
+          () => {
+            this.floorJumpModalOpen = false;
+            modal.unmount();
+            this.renderModals();
+          }
+        );
+      };
+      if (this.floorJumpModal) {
+        mountJump(this.floorJumpModal);
+      } else {
+        import('./floorJumpModal').then(({ FloorJumpModal: Cls }) => {
+          this.floorJumpModal ??= new Cls();
+          mountJump(this.floorJumpModal);
+        });
+      }
       return;
     }
 
     if (this.saveModalOpen) {
       const code = this.engine.exportSave();
       const fmt = this.engine.save.numberFormat;
+      const powerSaverOn = Boolean(this.engine.save.powerSaver);
       const fmtOpts: Array<{ id: NumberFormatMode; label: string }> = [
         { id: 'zh', label: '中文单位' },
         { id: 'en', label: '英文单位' },
@@ -1933,6 +2107,15 @@ export class AppView {
             </div>
             <div class="setting-preview mono">预览：${formatNum(12500)} / ${formatNum(384000000)} / ${formatNum(9.2e15)}</div>
 
+            <div class="setting-row">
+              <span class="setting-label">挂机省电模式</span>
+              <div class="setting-pills" role="group">
+                <button class="setting-pill ${!powerSaverOn ? 'active' : ''}" type="button" data-power-saver="off">标准</button>
+                <button class="setting-pill ${powerSaverOn ? 'active' : ''}" type="button" data-power-saver="on">省电 (15fps)</button>
+              </div>
+            </div>
+            <div class="setting-preview">${powerSaverOn ? '已开启：画布降至 15fps 并简化粒子特效，适合手机长时间挂机' : '开启后将画布降至 15fps 并简化粒子特效，减少手机发热耗电'}</div>
+
             <div class="setting-divider"></div>
 
             <div class="save-head-row">
@@ -1958,6 +2141,15 @@ export class AppView {
           this.lastPanelSig = '';
           this.lastModalSig = '';
           this.engine.setNumberFormat(btn.dataset.fmt as NumberFormatMode);
+        });
+      });
+      this.modalHostEl.querySelectorAll<HTMLButtonElement>('[data-power-saver]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const wantOn = btn.dataset.powerSaver === 'on';
+          if (Boolean(this.engine.save.powerSaver) !== wantOn) {
+            this.lastModalSig = '';
+            this.engine.togglePowerSaver();
+          }
         });
       });
       const box = this.modalHostEl.querySelector<HTMLTextAreaElement>('#save-code-box');
@@ -2026,8 +2218,22 @@ export class AppView {
         this.saveToast = ok ? '导入成功' : '格式无效';
         this.renderModals();
       });
-      this.modalHostEl.querySelector('[data-modal-act="reset-save"]')?.addEventListener('click', () => {
-        if (window.confirm('确认清空当前存档重开？')) {
+      this.modalHostEl.querySelector('[data-modal-act="reset-save"]')?.addEventListener('click', async () => {
+        const confirmed = await showConfirmModal({
+          title: '确认重开存档',
+          message: '清空后将从炼气一重第 1 层重新开始，且无法撤销（建议先导出或复制存档码备份）。',
+          sections: [
+            {
+              heading: '将永久清空',
+              tone: 'reset',
+              items: ['道行境界、全部装备与资源', '灵根、丹道、淬炼、功法、灵兽', '万妖图鉴、四大历练进度与道果星图'],
+            },
+          ],
+          confirmText: '确认清空重开',
+          cancelText: '取消',
+          danger: true,
+        });
+        if (confirmed) {
           this.engine.resetSave();
           this.saveModalOpen = false;
           this.renderModals();
@@ -2059,6 +2265,7 @@ export class AppView {
     const nextW = window.innerWidth;
     if (Math.abs(nextW - this.lastWinWidth) < 2) return;
     this.lastWinWidth = nextW;
+    this.updateBattleCanvasPause();
     if (this.salvagePopoverOpen) {
       this.closeSalvagePopover();
     }
@@ -2201,7 +2408,8 @@ export class AppView {
     document.body.classList.remove('modal-open');
     document.removeEventListener('mousedown', this.handleDocumentMouseDown);
     window.removeEventListener('resize', this.handleWindowResize);
-    this.talentModal.unmount();
+    this.talentModal?.unmount();
+    this.floorJumpModal?.unmount();
     this.sideResizeObserver?.disconnect();
     if (this.adjustRafId !== null) window.cancelAnimationFrame(this.adjustRafId);
     this.battleCanvas?.destroy();

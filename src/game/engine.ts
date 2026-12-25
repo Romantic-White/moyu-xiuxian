@@ -34,6 +34,7 @@ import {
   getQiRequired,
   getRealmDisplay,
   getRootUpgradeCost,
+  getSecretRealmTheme,
   getSkillUpgradeCost,
   getSlotEnhanceCost,
   getSwordTrialConfig,
@@ -386,6 +387,14 @@ export class GameEngine {
     this.sound.setEnabled(this.save.soundEnabled);
     this.scheduleSave();
     this.emitState();
+  }
+
+  togglePowerSaver(): boolean {
+    const next = !this.save.powerSaver;
+    this.save.powerSaver = next;
+    this.scheduleSave(true);
+    this.emitState();
+    return next;
   }
 
   setNumberFormat(mode: NumberFormatMode): void {
@@ -1897,6 +1906,30 @@ export class GameEngine {
     this.runtime.playerHp = this.stats.maxHp;
     this.scheduleSave();
     this.emitState();
+  }
+
+  jumpToFloor(targetFloor: number): boolean {
+    if (!Number.isFinite(targetFloor)) return false;
+    const target = Math.max(1, Math.min(this.save.maxFloor, Math.floor(targetFloor)));
+    if (
+      target === this.save.floor &&
+      this.runtime.activeTowerStage === null &&
+      this.runtime.activeChallenge === null
+    ) {
+      return false;
+    }
+    this.runtime.activeTowerStage = null;
+    this.runtime.activeChallenge = null;
+    this.save.floor = target;
+    this.save.wave = 1;
+    this.resetRuntimeCombatState();
+    this.runtime.enemies = spawnWave(target, false);
+    this.runtime.bossTimer = BOSS_TIME_LIMIT;
+    this.runtime.playerHp = this.stats.maxHp;
+    this.pushLog(`移步至第 ${target} 层 · ${getSecretRealmTheme(target).name}`, 'system');
+    this.scheduleSave();
+    this.emitState();
+    return true;
   }
 
   exportSave(): string {

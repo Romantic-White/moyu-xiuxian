@@ -315,6 +315,7 @@ export interface SaveData {
   pityMid: number;
   pityHigh: number;
   soundEnabled: boolean;
+  powerSaver?: boolean; // 手机挂机省电模式（15fps + 简化特效）
   numberFormat: NumberFormatMode;
   lastSavedAt: number;
   createdAt: number;

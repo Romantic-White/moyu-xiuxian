@@ -162,6 +162,7 @@ export function createInitialSave(): SaveData {
     pityMid: 0,
     pityHigh: 0,
     soundEnabled: false,
+    powerSaver: false,
     numberFormat: 'zh',
     lastSavedAt: now,
     createdAt: now,
@@ -497,6 +498,7 @@ function sanitizeSave(raw: unknown): SaveData {
     breakthroughFailStreak: Math.max(0, Math.floor(Number(obj.breakthroughFailStreak) || 0)),
     pityMid: Math.max(0, Math.floor(Number(obj.pityMid ?? obj.pityEpic ?? 0) || 0)),
     pityHigh: Math.max(0, Math.floor(Number(obj.pityHigh ?? obj.pityLegend ?? 0) || 0)),
+    powerSaver: Boolean(obj.powerSaver),
   };
 
   merged.floor = safeInt(merged.floor, 1, 1, 1e9);

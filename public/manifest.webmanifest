@@ -1,0 +1,19 @@
+{
+  "name": "摸鱼问道 · 挂机修仙录",
+  "short_name": "摸鱼问道",
+  "description": "水墨仙侠风格自动挂机刷宝修仙游戏",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0e1619",
+  "theme_color": "#0e1619",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
