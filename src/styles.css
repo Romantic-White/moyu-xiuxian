@@ -4421,17 +4421,27 @@ button:disabled {
   justify-content: space-between;
   align-items: center;
   gap: 8px;
+  min-height: 22px;
 }
 
 .ach-card-title {
   display: flex;
   align-items: center;
   gap: 6px;
+  min-width: 0;
+}
+
+.ach-card-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  flex-shrink: 0;
 }
 
 .ach-name {
   font-size: 14px;
   color: var(--ink-primary);
+  white-space: nowrap;
 }
 
 .ach-cat-tag {
@@ -4440,6 +4450,7 @@ button:disabled {
   border-radius: 99px;
   background: rgba(255, 255, 255, 0.06);
   color: var(--ink-muted);
+  white-space: nowrap;
 }
 
 .ach-status {
@@ -4456,25 +4467,31 @@ button:disabled {
 .ach-desc {
   font-size: 12.5px;
   color: var(--ink-secondary);
+  line-height: 1.35;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .ach-reward-badge {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  align-self: flex-start;
-  font-size: 11.5px;
-  padding: 2px 8px;
+  gap: 4px;
+  font-size: 11px;
+  line-height: 1.35;
+  padding: 1px 7px;
   border-radius: 99px;
   border: 1px solid color-mix(in srgb, var(--skin-color, #f2c15a) 52%, transparent);
   background: color-mix(in srgb, var(--skin-color, #f2c15a) 12%, transparent);
   color: var(--skin-color, #ffe299);
+  white-space: nowrap;
 }
 
 .ach-prog-row {
   display: flex;
   align-items: center;
   gap: 8px;
+  margin-top: auto;
 }
 
 .ach-prog-bar {
@@ -5115,12 +5132,14 @@ button:disabled {
     padding: 9px 10px;
     gap: 5px;
   }
-  .skill-card-head {
+  .skill-card-head,
+  .ach-card-head {
     flex-wrap: wrap;
     row-gap: 5px;
   }
   .skill-desc,
-  .root-desc {
+  .root-desc,
+  .ach-desc {
     white-space: normal;
     overflow: visible;
     text-overflow: unset;

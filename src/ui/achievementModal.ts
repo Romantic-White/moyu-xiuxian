@@ -261,17 +261,19 @@ export class AchievementModal {
                 <strong class="ach-name">${ach.name}</strong>
                 <span class="ach-cat-tag">${CATEGORY_LABELS[ach.category]}</span>
               </div>
-              <span class="ach-status ${isDone ? 'done' : ''}">${isDone ? '✓ 已达成' : '未达成'}</span>
+              <div class="ach-card-right">
+                ${
+                  rewardSkin
+                    ? `<span class="ach-reward-badge" style="--skin-color:${rewardSkin.swordColor}" title="达成后解锁法相：${rewardSkin.name}">
+                         <span class="skin-sword-dot" style="background:${rewardSkin.swordColor};box-shadow:0 0 6px ${rewardSkin.swordGlow}"></span>
+                         <span>法相·${rewardSkin.name}</span>
+                       </span>`
+                    : ''
+                }
+                <span class="ach-status ${isDone ? 'done' : ''}">${isDone ? '✓ 已达成' : '未达成'}</span>
+              </div>
             </div>
-            <div class="ach-desc">${ach.desc}</div>
-            ${
-              rewardSkin
-                ? `<div class="ach-reward-badge" style="--skin-color:${rewardSkin.swordColor}">
-                     <span class="skin-sword-dot" style="background:${rewardSkin.swordColor};box-shadow:0 0 6px ${rewardSkin.swordGlow}"></span>
-                     <span>解锁法相：${rewardSkin.name}</span>
-                   </div>`
-                : ''
-            }
+            <div class="ach-desc" title="${ach.desc}">${ach.desc}</div>
             <div class="ach-prog-row">
               <div class="ach-prog-bar">
                 <div class="ach-prog-fill" style="width:${pct}%"></div>

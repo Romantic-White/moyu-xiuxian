@@ -139,39 +139,39 @@ function bestEverFloor(save: SaveData): number {
 
 export const ACHIEVEMENTS: AchievementDef[] = [
   // 境界与道行
-  { id: 'ach_lv_50', name: '初窥大道', category: 'realm', desc: '道行等级达到 Lv.50', target: 50, getCurrent: (s) => s.playerLevel },
+  { id: 'ach_lv_50', name: '带薪摸鱼', category: 'realm', desc: '道行等级达到 Lv.50（上班挂机第一天）', target: 50, getCurrent: (s) => s.playerLevel },
   { id: 'ach_lv_200', name: '道行二百', category: 'realm', desc: '道行等级达到 Lv.200', target: 200, getCurrent: (s) => s.playerLevel, rewardSkinId: 'jindan_dao' },
   { id: 'ach_lv_900', name: '筑基大成', category: 'realm', desc: '道行等级达到 Lv.900（踏入筑基境）', target: 900, getCurrent: (s) => s.playerLevel },
-  { id: 'ach_lv_3600', name: '化神证道', category: 'realm', desc: '道行等级达到 Lv.3600（踏入化神境）', target: 3600, getCurrent: (s) => s.playerLevel },
+  { id: 'ach_lv_3600', name: '上班成仙', category: 'realm', desc: '道行等级达到 Lv.3600（老板以为你在做报表）', target: 3600, getCurrent: (s) => s.playerLevel },
 
   // 推层探索（取当前最高层与飞升历史最高层较大值，避免兵解重置进度条与旧档漏发）
   { id: 'ach_floor_50', name: '踏破五十重', category: 'floor', desc: '秘境最高抵达第 50 层', target: 50, getCurrent: bestEverFloor },
-  { id: 'ach_floor_280', name: '巡游二十八境', category: 'floor', desc: '秘境最高抵达第 280 层（遍览全秘境）', target: 280, getCurrent: bestEverFloor },
+  { id: 'ach_floor_280', name: '公费旅游', category: 'floor', desc: '秘境最高抵达第 280 层（遍览二十八大秘境）', target: 280, getCurrent: bestEverFloor },
   { id: 'ach_floor_1000', name: '千层问道', category: 'floor', desc: '秘境最高抵达第 1000 层', target: 1000, getCurrent: bestEverFloor },
-  { id: 'ach_floor_5000', name: '五千层绝巅', category: 'floor', desc: '秘境最高抵达第 5000 层', target: 5000, getCurrent: bestEverFloor },
+  { id: 'ach_floor_5000', name: '山顶洞人', category: 'floor', desc: '秘境最高抵达第 5000 层（上面风好大）', target: 5000, getCurrent: bestEverFloor },
 
   // 四大历练
   { id: 'ach_tower_1', name: '初登镇妖塔', category: 'trial', desc: '通关镇妖塔第 1 重', target: 1, getCurrent: (s) => s.towerCleared ?? 0 },
   { id: 'ach_tower_6', name: '镇妖六重', category: 'trial', desc: '通关镇妖塔第 6 重', target: 6, getCurrent: (s) => s.towerCleared ?? 0, rewardSkinId: 'tower_slayer' },
-  { id: 'ach_tower_12', name: '镇妖至尊', category: 'trial', desc: '通关镇妖塔全部 12 重', target: 12, getCurrent: (s) => s.towerCleared ?? 0 },
-  { id: 'ach_herb_5', name: '丹道宗师', category: 'trial', desc: '通关灵药秘境第 5 阶', target: 5, getCurrent: (s) => s.herbCleared ?? 0 },
+  { id: 'ach_tower_12', name: '妖塔包租公', category: 'trial', desc: '通关镇妖塔全部 12 重', target: 12, getCurrent: (s) => s.towerCleared ?? 0 },
+  { id: 'ach_herb_5', name: '当饭磕丹', category: 'trial', desc: '通关灵药秘境第 5 阶', target: 5, getCurrent: (s) => s.herbCleared ?? 0 },
   { id: 'ach_sword_4', name: '四碑留名', category: 'trial', desc: '通关古剑试炼第 4 碑', target: 4, getCurrent: (s) => s.swordCleared ?? 0, rewardSkinId: 'sword_ancestor' },
   { id: 'ach_hunt_3', name: '洪荒三阶', category: 'trial', desc: '通关洪荒猎场第 3 阶', target: 3, getCurrent: (s) => s.huntCleared ?? 0, rewardSkinId: 'hunt_warlord' },
 
   // 万妖图鉴
   { id: 'ach_bestiary_30', name: '山海见闻', category: 'bestiary', desc: '万妖图鉴收录 30 种妖兽', target: 30, getCurrent: countUnlockedBestiary },
   { id: 'ach_bestiary_100', name: '百妖图录', category: 'bestiary', desc: '万妖图鉴收录 100 种妖兽', target: 100, getCurrent: countUnlockedBestiary, rewardSkinId: 'beast_sovereign' },
-  { id: 'ach_bestiary_175', name: '万妖谱主', category: 'bestiary', desc: '万妖图鉴收录 175 种妖兽', target: 175, getCurrent: countUnlockedBestiary },
+  { id: 'ach_bestiary_175', name: '山海经作者', category: 'bestiary', desc: '万妖图鉴收录 175 种妖兽', target: 175, getCurrent: countUnlockedBestiary },
 
   // 道果星图与兵解
-  { id: 'ach_ascend_1', name: '一世兵解', category: 'talent', desc: '完成首次兵解飞升', target: 1, getCurrent: (s) => s.ascensionCount ?? 0 },
+  { id: 'ach_ascend_1', name: '飞升是骗局', category: 'talent', desc: '完成首次兵解飞升（怎么从第 1 层重新开始了？）', target: 1, getCurrent: (s) => s.ascensionCount ?? 0 },
   { id: 'ach_stars_120', name: '星海百宿', category: 'talent', desc: '道果星图累计点亮 120 颗星辰', target: 120, getCurrent: (s) => getAllocatedNodeCount(s), rewardSkinId: 'astral_monarch' },
-  { id: 'ach_stars_300', name: '周天大衍', category: 'talent', desc: '道果星图累计点亮 300 颗星辰', target: 300, getCurrent: (s) => getAllocatedNodeCount(s) },
+  { id: 'ach_stars_300', name: '强迫症福音', category: 'talent', desc: '道果星图累计点亮 300 颗星辰', target: 300, getCurrent: (s) => getAllocatedNodeCount(s) },
   {
     id: 'ach_primordial_path',
-    name: '三世兵解',
+    name: '梅开三度',
     category: 'talent',
-    desc: '完成 3 次兵解飞升 或 最高层达 1500 层',
+    desc: '完成 3 次兵解飞升 或 最高层达 1500 层（明知是坑还要跳）',
     target: 3,
     getCurrent: (s) => (bestEverFloor(s) >= 1500 ? 3 : Math.min(3, s.ascensionCount ?? 0)),
     rewardSkinId: 'primordial_lord',
@@ -179,8 +179,8 @@ export const ACHIEVEMENTS: AchievementDef[] = [
 
   // 斩妖除魔
   { id: 'ach_kills_1k', name: '斩妖千数', category: 'slay', desc: '累计斩杀 1,000 只妖兽', target: 1000, getCurrent: (s) => s.totalKills },
-  { id: 'ach_kills_10k', name: '万妖伏诛', category: 'slay', desc: '累计斩杀 10,000 只妖兽', target: 10000, getCurrent: (s) => s.totalKills, rewardSkinId: 'asura_blood' },
-  { id: 'ach_boss_500', name: '妖王克星', category: 'slay', desc: '累计斩杀 500 尊妖王与首领', target: 500, getCurrent: (s) => s.totalBossKills },
+  { id: 'ach_kills_10k', name: '妖界公敌', category: 'slay', desc: '累计斩杀 10,000 只妖兽', target: 10000, getCurrent: (s) => s.totalKills, rewardSkinId: 'asura_blood' },
+  { id: 'ach_boss_500', name: '妖王质检员', category: 'slay', desc: '累计斩杀 500 尊妖王与首领', target: 500, getCurrent: (s) => s.totalBossKills },
 ];
 
 export const ACHIEVEMENT_ORDER = ACHIEVEMENTS.map((a) => a.id);
