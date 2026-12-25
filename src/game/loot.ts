@@ -206,10 +206,21 @@ export function generateEquipment(
     wishSetId?: GearSetId | null;
   }
 ): EquipmentItem {
-  const slot = options?.slot ?? pick(SLOT_ORDER);
+  const emptySlots = !options?.slot ? SLOT_ORDER.filter((s) => !save.equipped[s]) : [];
+  const slot =
+    options?.slot ??
+    (emptySlots.length > 0 && Math.random() < 0.7 ? pick(emptySlots) : pick(SLOT_ORDER));
   const isBossOrForge = options?.isBossOrForge ?? false;
   const rarity = rollRarity(save, luckBonus, options?.minRarity ?? 0, isBossOrForge);
-  const itemLevel = rollItemLevel(floor, isBossOrForge);
+  const rawItemLevel = rollItemLevel(floor, isBossOrForge);
+  const playerLv = Math.max(1, save.playerLevel);
+  // 空槽位保底产出当前道行可直接穿戴的等级，杜绝飞升越层爬塔后空槽长期无装可穿；
+  // 已满槽在越层爬塔时保留 35% 贴合道行可穿戴产出，避免行囊全部被穿不上的越级装塞满
+  const itemLevel = !save.equipped[slot]
+    ? Math.min(rawItemLevel, playerLv)
+    : rawItemLevel > playerLv && Math.random() < 0.35
+      ? Math.max(1, playerLv - Math.floor(Math.random() * 3))
+      : rawItemLevel;
   const meta = SLOTS[slot];
   const rMeta = RARITIES[rarity];
 

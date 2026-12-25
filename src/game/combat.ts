@@ -36,6 +36,7 @@ import {
 import { generateEquipment, getSalvageValue } from './loot';
 import { SAFE_RESOURCE_CAP, SAFE_STAT_CAP, safeAdd, safeMul, safeNum } from './mathSafe';
 import {
+  canEquipItem,
   computePlayerStats,
   createPowerDeltaEvaluator,
   estimatePlayerDpsForFloor,
@@ -538,13 +539,25 @@ export function addItemToBagOrSalvage(
 
   let evictedStones = 0;
   if (save.bag.length >= save.bagCapacity) {
+    // 满包淘汰时优先保护空槽位可穿戴装备，避免被大量穿不上的高阶越级装挤出背包
+    const isEmptySlotWearable = (it: EquipmentItem): boolean =>
+      !save.equipped[it.slot] && canEquipItem(save, it);
     let worstIdx = -1;
     let worstScore = Number.POSITIVE_INFINITY;
     for (let i = 0; i < save.bag.length; i += 1) {
       const it = save.bag[i];
-      if (!it.locked && it.power < worstScore) {
+      if (!it.locked && !isEmptySlotWearable(it) && it.power < worstScore) {
         worstScore = it.power;
         worstIdx = i;
+      }
+    }
+    if (worstIdx < 0) {
+      for (let i = 0; i < save.bag.length; i += 1) {
+        const it = save.bag[i];
+        if (!it.locked && it.power < worstScore) {
+          worstScore = it.power;
+          worstIdx = i;
+        }
       }
     }
     if (worstIdx >= 0) {
