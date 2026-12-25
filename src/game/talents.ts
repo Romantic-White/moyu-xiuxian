@@ -2202,8 +2202,9 @@ export function computeTalentBonuses(save: SaveData): AggregatedTalentBonus {
   return bonuses;
 }
 
-/** 飞升轮回（兵解飞升）结算：严格按历史最高层数单调计算道果总点与飞升倍率，杜绝刷次数漏洞 */
+/** 飞升轮回（兵解飞升）结算：门槛为历史最高层 50%（最低 50 层），支持多刷轮回道果 + 破纪录首通奖，同时以亚线性凹曲线与超额缓和控速防止星图瞬间点满 */
 export const ASCENSION_MIN_FLOOR = 50;
+export const ASCENSION_FLOOR_RATIO = 0.5;
 
 export function calcAscensionMult(save: SaveData): number {
   const best = Math.max(0, save.ascensionBestFloor ?? 0);
@@ -2211,24 +2212,55 @@ export function calcAscensionMult(save: SaveData): number {
   return Math.min(1e120, safePow(1.2, best / 100, 1e120) * (1 + Math.min(0.4, cnt * 0.04)));
 }
 
+/** 单次飞升按本轮层数产出的基础轮回道果（亚线性凹曲线，越往后越温和） */
+export function calcRunAscensionPoints(runFloor: number): number {
+  if (runFloor < ASCENSION_MIN_FLOOR) return 0;
+  return Math.max(4, Math.floor(Math.pow(runFloor / 10, 0.78) * 3.6));
+}
+
+/** 历史最高层累计破纪录首通道果基准（鼓励推新高，与 9 环 24,735 点星图长线匹配） */
 export function calcTotalAscensionPointsForFloor(bestFloor: number): number {
-  if (bestFloor < 50) return 0;
-  return Math.floor(Math.pow(bestFloor / 10, 1.08) * 3.2);
+  if (bestFloor < ASCENSION_MIN_FLOOR) return 0;
+  return Math.floor(Math.pow(bestFloor / 10, 0.84) * 5.0);
 }
 
 export function calcAscensionPreview(save: SaveData): {
   canAscend: boolean;
   minFloorRequired: number;
   pointsGain: number;
+  repeatPointsGain: number;
+  recordPointsGain: number;
   nextAscensionMult: number;
   currentAscensionMult: number;
 } {
-  const best = Math.max(0, save.ascensionBestFloor ?? 0);
-  const minFloorRequired = Math.max(ASCENSION_MIN_FLOOR, best + 20);
-  const canAscend = save.maxFloor >= minFloorRequired;
-  const nextBest = Math.max(best, save.maxFloor);
-  const targetTotalPts = calcTotalAscensionPointsForFloor(nextBest);
-  const pointsGain = canAscend ? Math.max(2, targetTotalPts - (save.ascensionPoints ?? 0)) : 0;
+  const best = Math.max(0, Math.floor(save.ascensionBestFloor ?? 0));
+  const minFloorRequired =
+    best > 0
+      ? Math.max(ASCENSION_MIN_FLOOR, Math.ceil(best * ASCENSION_FLOOR_RATIO))
+      : ASCENSION_MIN_FLOOR;
+  const runFloor = Math.max(1, Math.floor(save.maxFloor));
+  const canAscend = runFloor >= minFloorRequired;
+  const nextBest = Math.max(best, runFloor);
+
+  let repeatPointsGain = 0;
+  let recordPointsGain = 0;
+  if (canAscend) {
+    const runBase = calcRunAscensionPoints(runFloor);
+    // 同一历史最高层附近反复刷点时，累计道果超出当前层段参考预算 2.2 倍后平缓递减（保底 >= 2 点）
+    const softRef = Math.max(30, calcTotalAscensionPointsForFloor(nextBest) * 2.2);
+    const excessRatio = Math.max(0, (save.ascensionPoints ?? 0) / softRef - 1);
+    const repeatDamp = 1 / (1 + excessRatio * 0.9);
+    repeatPointsGain = Math.max(2, Math.round(runBase * 0.55 * repeatDamp));
+
+    if (runFloor > best) {
+      recordPointsGain = Math.max(
+        0,
+        calcTotalAscensionPointsForFloor(runFloor) - calcTotalAscensionPointsForFloor(best)
+      );
+    }
+  }
+  const pointsGain = canAscend ? repeatPointsGain + recordPointsGain : 0;
+
   const nextAscensionMult = Math.min(
     1e120,
     safePow(1.2, nextBest / 100, 1e120) * (1 + Math.min(0.4, ((save.ascensionCount ?? 0) + 1) * 0.04))
@@ -2237,6 +2269,8 @@ export function calcAscensionPreview(save: SaveData): {
     canAscend,
     minFloorRequired,
     pointsGain,
+    repeatPointsGain,
+    recordPointsGain,
     currentAscensionMult: calcAscensionMult(save),
     nextAscensionMult,
   };

@@ -217,15 +217,19 @@ export class TalentTreeModal {
       const nextBest = Math.max(this.engine.save.ascensionBestFloor ?? 0, this.engine.save.maxFloor);
       const startCap = getAscensionStartFloorCap(nextBest);
       const leapCap = getAscensionLeapCap(nextBest);
+      const pointsDetail =
+        pv.recordPointsGain > 0
+          ? `轮回刷点 +${pv.repeatPointsGain} · 破纪录首通 +${pv.recordPointsGain}`
+          : `本次轮回刷点 +${pv.repeatPointsGain}（突破第 ${nextBest} 层可额外获破纪录首通奖）`;
       const ok = await showConfirmModal({
         title: `第 ${this.engine.save.ascensionCount + 1} 次 · 兵解飞升`,
-        message: '兵解重修将携永久养成与星图重新横推，单次直推与多次飞升总收益等价。',
+        message: '本轮达历史最高层 50%（最低 50 层）即可飞升刷点；突破历史新高额外赠送首通道果奖。',
         sections: [
           {
             heading: '飞升收获',
             tone: 'info',
             items: [
-              `永久获得 +${pv.pointsGain} 点道果天赋点（按最高层补齐总道果）`,
+              `永久获得 +${pv.pointsGain} 点道果天赋点（${pointsDetail}）`,
               `轮回独立乘区按历史最高层结算，提升至 ×${pv.nextAscensionMult.toFixed(2)}`,
               `轮回起步：按飞升后实战战力自动折算安全起步层（最高直达第 ${startCap} 层，历史最高层 15% 取整）`,
               `轮回疾行：重爬旧层直通妖王并按战力动态跃层，单次最高 +${leapCap} 层（历史最高层 5% 取整）`,
@@ -329,8 +333,8 @@ export class TalentTreeModal {
         ? `兵解飞升 +${pv.pointsGain}点`
         : `飞升(${this.engine.save.maxFloor}/${pv.minFloorRequired}层)`;
       this.ascBtnEl.title = pv.canAscend
-        ? `按历史最高层补齐道果 (+${pv.pointsGain}) 并提升轮回独立乘区至 ×${pv.nextAscensionMult.toFixed(2)}（单次直推与多次飞升总收益等价）；保留灵根/丹药/淬炼/功法/灵兽/图鉴/历练/星图，重置层数/境界/装备`
-        : `最高层数达到第 ${pv.minFloorRequired} 层即可兵解飞升`;
+        ? `本次飞升获 +${pv.pointsGain} 点道果（轮回 +${pv.repeatPointsGain}${pv.recordPointsGain > 0 ? ` · 破纪录 +${pv.recordPointsGain}` : ''}），轮回乘区 ×${pv.nextAscensionMult.toFixed(2)}；保留养成/图鉴/历练/星图，重置层数/境界/装备`
+        : `本轮最高层达第 ${pv.minFloorRequired} 层即可兵解飞升（历史最高层的 50%，最低 50 层）`;
     }
     this.renderStatsSummary();
     this.requestDraw();
