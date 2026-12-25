@@ -889,25 +889,25 @@ function handleWaveCleared(
       if (ch.autoNext) {
         ch.stage += 1;
         ch.wave = 1;
-        ch.respawnTimer = 2.0;
+        ch.respawnTimer = 1.0;
         runtime.activeTowerStage = ch.stage;
         runtime.enemies = [];
         runtime.playerHp = stats.maxHp;
         runtime.playerShield = 0;
         runtime.bossTimer = TOWER_TIME_LIMIT;
         const nextCfg = getTowerStageConfig(ch.stage);
-        cb.onLog(`连推镇妖塔：2s 后自动迎战【${nextCfg.title} · ${nextCfg.name}】`, 'realm');
+        cb.onLog(`连推镇妖塔：1s 后自动迎战【${nextCfg.title} · ${nextCfg.name}】`, 'realm');
         return;
       }
       if (ch.autoRepeat) {
         ch.repeatCount = (ch.repeatCount ?? 0) + 1;
         ch.wave = 1;
-        ch.respawnTimer = 2.0;
+        ch.respawnTimer = 1.0;
         runtime.enemies = [];
         runtime.playerHp = stats.maxHp;
         runtime.playerShield = 0;
         runtime.bossTimer = TOWER_TIME_LIMIT;
-        cb.onLog(`连刷【${cfg.title}】第 ${ch.repeatCount} 轮完成！（2s 后 Boss 复活）`, 'boss');
+        cb.onLog(`连刷【${cfg.title}】第 ${ch.repeatCount} 轮完成！（1s 后 Boss 复活）`, 'boss');
         return;
       }
       runtime.activeTowerStage = null;
@@ -944,7 +944,7 @@ function handleWaveCleared(
       } else if (ch.autoRepeat) {
         ch.repeatCount = (ch.repeatCount ?? 0) + 1;
         ch.wave = 1;
-        ch.respawnTimer = 2.0;
+        ch.respawnTimer = 1.0;
         runtime.enemies = [];
         runtime.playerHp = stats.maxHp;
         runtime.playerShield = 0;
@@ -956,7 +956,7 @@ function handleWaveCleared(
           label: `+${formatNum(herbGain)}灵草`,
         });
         cb.onLog(
-          `刷草【${cfg.title}】第 ${ch.repeatCount} 轮完成！获 +${formatNum(herbGain)}灵草（2s 后刷新）`,
+          `刷草【${cfg.title}】第 ${ch.repeatCount} 轮完成！获 +${formatNum(herbGain)}灵草（1s 后刷新）`,
           'loot'
         );
         return;
@@ -968,12 +968,12 @@ function handleWaveCleared(
         ch.wave = 1;
         const nextCfg = getHerbTrialConfig(ch.stage);
         ch.totalWaves = nextCfg.waves;
-        ch.respawnTimer = 2.0;
+        ch.respawnTimer = 1.0;
         runtime.enemies = [];
         runtime.playerHp = stats.maxHp;
         runtime.playerShield = 0;
         runtime.bossTimer = 75;
-        cb.onLog(`连推灵药秘境：2s 后自动进入【${nextCfg.title}】`, 'realm');
+        cb.onLog(`连推灵药秘境：1s 后自动进入【${nextCfg.title}】`, 'realm');
         return;
       }
       runtime.activeChallenge = null;
@@ -1042,12 +1042,12 @@ function handleWaveCleared(
       } else if (ch.autoRepeat) {
         ch.repeatCount = (ch.repeatCount ?? 0) + 1;
         ch.wave = 1;
-        ch.respawnTimer = 2.0;
+        ch.respawnTimer = 1.0;
         runtime.enemies = [];
         runtime.playerHp = stats.maxHp;
         runtime.playerShield = 0;
         runtime.bossTimer = cfg.timeLimitSec;
-        cb.onLog(`连刷【${cfg.title}】第 ${ch.repeatCount} 轮完成！${bonusTip}（2s 后重铸剑碑）`, 'boss');
+        cb.onLog(`连刷【${cfg.title}】第 ${ch.repeatCount} 轮完成！${bonusTip}（1s 后重铸剑碑）`, 'boss');
         return;
       } else {
         cb.onLog(`再破【${cfg.name}】！剑意精进${bonusTip}`, 'boss');
@@ -1055,13 +1055,13 @@ function handleWaveCleared(
       if (ch.autoNext) {
         ch.stage += 1;
         ch.wave = 1;
-        ch.respawnTimer = 2.0;
+        ch.respawnTimer = 1.0;
         runtime.enemies = [];
         runtime.playerHp = stats.maxHp;
         runtime.playerShield = 0;
         const nextCfg = getSwordTrialConfig(ch.stage);
         runtime.bossTimer = nextCfg.timeLimitSec;
-        cb.onLog(`连推古剑试炼：2s 后自动迎战【${nextCfg.title} · ${nextCfg.name}】`, 'realm');
+        cb.onLog(`连推古剑试炼：1s 后自动迎战【${nextCfg.title} · ${nextCfg.name}】`, 'realm');
         return;
       }
       runtime.activeChallenge = null;
@@ -1142,13 +1142,13 @@ function handleWaveCleared(
       } else if (ch.autoRepeat) {
         ch.repeatCount = (ch.repeatCount ?? 0) + 1;
         ch.wave = 1;
-        ch.respawnTimer = 2.0;
+        ch.respawnTimer = 1.0;
         runtime.enemies = [];
         runtime.playerHp = stats.maxHp;
         runtime.playerShield = 0;
         runtime.bossTimer = 60;
         cb.onLog(
-          `连刷【${cfg.title}】第 ${ch.repeatCount} 轮完成！获保底${RARITIES[cfg.minDropRarity].name}法宝${bonusTip}（2s 后双王复活）`,
+          `连刷【${cfg.title}】第 ${ch.repeatCount} 轮完成！获保底${RARITIES[cfg.minDropRarity].name}法宝${bonusTip}（1s 后双王复活）`,
           'boss'
         );
         return;
@@ -1158,13 +1158,13 @@ function handleWaveCleared(
       if (ch.autoNext) {
         ch.stage += 1;
         ch.wave = 1;
-        ch.respawnTimer = 2.0;
+        ch.respawnTimer = 1.0;
         runtime.enemies = [];
         runtime.playerHp = stats.maxHp;
         runtime.playerShield = 0;
         runtime.bossTimer = 60;
         const nextCfg = getHuntTrialConfig(ch.stage);
-        cb.onLog(`连推洪荒猎场：2s 后自动迎战【${nextCfg.title} · ${nextCfg.name}】`, 'realm');
+        cb.onLog(`连推洪荒猎场：1s 后自动迎战【${nextCfg.title} · ${nextCfg.name}】`, 'realm');
         return;
       }
       runtime.activeChallenge = null;
@@ -2243,7 +2243,7 @@ export function stepCombat(
     }
   }
 
-  // 历练副本自动重刷循环：击败副本 Boss 后进入 2s 复活等待，到点自动开启下一轮
+  // 历练副本自动重刷循环：击败副本 Boss 后进入 1s 复活等待，到点自动开启下一轮
   if (runtime.activeChallenge && (runtime.activeChallenge.respawnTimer ?? 0) > 0) {
     const ch = runtime.activeChallenge;
     ch.respawnTimer = Math.max(0, (ch.respawnTimer ?? 0) - dt);

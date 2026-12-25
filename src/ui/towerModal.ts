@@ -485,9 +485,9 @@ export class TowerModal {
           : '模式：单次挑战';
     const modeTitle =
       trialMode === 'auto_next'
-        ? '通关当前阶后 2s 自动进入下一阶，无需反复打开历练面板（点击切换模式）'
+        ? '通关当前阶后 1s 自动进入下一阶，无需反复打开历练面板（点击切换模式）'
         : trialMode === 'auto_repeat'
-          ? '已通关关卡将持续自动重刷当前阶（每轮 Boss 复活 2s，点击切换模式）'
+          ? '已通关关卡将持续自动重刷当前阶（每轮 Boss 复活 1s，点击切换模式）'
           : '通关一次后立即返回挂机层（点击切换模式）';
     const exitLabel = activeCh?.autoNext
       ? '停止推关'

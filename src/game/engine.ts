@@ -1945,9 +1945,9 @@ export class GameEngine {
       this.runtime.playerHp = this.stats.maxHp;
       this.pushLog(
         wantNext
-          ? `开启自动推关【${cfg.title} · ${cfg.name}】（通关后 2s 自动进入下一重）`
+          ? `开启自动推关【${cfg.title} · ${cfg.name}】（通关后 1s 自动进入下一重）`
           : autoRepeat
-            ? `开启自动重刷【${cfg.title} · ${cfg.name}】（Boss 复活 2s，点「停止重刷」退出）`
+            ? `开启自动重刷【${cfg.title} · ${cfg.name}】（Boss 复活 1s，点「停止重刷」退出）`
             : `开启试炼【${cfg.title} · ${cfg.name}】`,
         'boss'
       );
@@ -1975,9 +1975,9 @@ export class GameEngine {
       this.runtime.playerHp = this.stats.maxHp;
       this.pushLog(
         wantNext
-          ? `开启自动推关【${cfg.title} · ${cfg.name}】（通关后 2s 自动进入下一阶）`
+          ? `开启自动推关【${cfg.title} · ${cfg.name}】（通关后 1s 自动进入下一阶）`
           : isFarmRepeat
-            ? `开启持续刷灵草【${cfg.title} · ${cfg.name}】（每轮结束 2s 后自动刷新，点「停止重刷」退出）`
+            ? `开启持续刷灵草【${cfg.title} · ${cfg.name}】（每轮结束 1s 后自动刷新，点「停止重刷」退出）`
             : `踏入【${cfg.title} · ${cfg.name}】（${cfg.waves} 波妖潮连战）`,
         'boss'
       );
@@ -2005,9 +2005,9 @@ export class GameEngine {
       this.runtime.playerHp = this.stats.maxHp;
       this.pushLog(
         wantNext
-          ? `开启自动推关【${cfg.title} · ${cfg.name}】（斩破后 2s 自动迎战下一碑）`
+          ? `开启自动推关【${cfg.title} · ${cfg.name}】（斩破后 1s 自动迎战下一碑）`
           : autoRepeat
-            ? `开启自动重刷【${cfg.title} · ${cfg.name}】（2s 重铸剑碑）`
+            ? `开启自动重刷【${cfg.title} · ${cfg.name}】（1s 重铸剑碑）`
             : `开启【${cfg.title} · ${cfg.name}】（限时 ${cfg.timeLimitSec}s 极速输出）`,
         'boss'
       );
@@ -2035,9 +2035,9 @@ export class GameEngine {
       this.runtime.playerHp = this.stats.maxHp;
       this.pushLog(
         wantNext
-          ? `开启自动推关【${cfg.title} · ${cfg.name}】（通关后 2s 自动迎战下一阶双王）`
+          ? `开启自动推关【${cfg.title} · ${cfg.name}】（通关后 1s 自动迎战下一阶双王）`
           : autoRepeat
-            ? `开启自动重刷【${cfg.title} · ${cfg.name}】（双王复活 2s，持续刷高品法宝）`
+            ? `开启自动重刷【${cfg.title} · ${cfg.name}】（双王复活 1s，持续刷高品法宝）`
             : `开启【${cfg.title} · ${cfg.name}】（双王夹击）`,
         'boss'
       );

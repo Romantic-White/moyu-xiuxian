@@ -1284,7 +1284,7 @@ export class BattleCanvas {
       this.drawEnemy(enemy, primary?.id === enemy.id);
     }
 
-    // 历练循环（自动推关 / 自动重刷）2s 过渡等待 / 推图跨层 0.5s 过渡提示牌
+    // 历练循环（自动推关 / 自动重刷）1s 过渡等待 / 推图跨层 0.5s 过渡提示牌
     const transTimer = this.engine.runtime.floorTransitionTimer ?? 0;
     if (ch && (ch.respawnTimer ?? 0) > 0) {
       const boxW = Math.min(260, w * 0.62);
