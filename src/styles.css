@@ -73,6 +73,9 @@ body,
 .talent-stats-body,
 .talent-tooltip,
 .salvage-popover,
+.sal-pop-body,
+.wish-option-list,
+.confirm-sections,
 .modal-card,
 .boss-table-wrap,
 .boss-screen,
@@ -2461,7 +2464,7 @@ button:disabled {
 .modal-card {
   width: 100%;
   max-width: 460px;
-  max-height: calc(100vh - 32px);
+  max-height: calc(100dvh - 24px);
   overflow-y: auto;
   background: var(--bg-panel);
   border: 1px solid var(--border-strong);
@@ -3481,10 +3484,10 @@ button:disabled {
 .salvage-popover {
   position: fixed;
   pointer-events: auto;
-  width: 344px;
-  max-height: calc(100vh - 20px);
-  overflow-y: auto;
-  padding: 13px 15px;
+  width: min(344px, calc(100vw - 24px));
+  max-height: calc(100dvh - 24px);
+  overflow: hidden;
+  padding: 12px 14px;
   border-radius: 12px;
   background: rgba(15, 24, 29, 0.98);
   border: 1px solid rgba(116, 178, 170, 0.42);
@@ -3492,7 +3495,23 @@ button:disabled {
   backdrop-filter: blur(10px);
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
+}
+
+.sal-pop-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding-right: 2px;
+}
+
+.sal-pop-head,
+.sal-preview-bar,
+.sal-pop-foot {
+  flex: 0 0 auto;
 }
 
 .wish-btn {
@@ -3513,8 +3532,8 @@ button:disabled {
 }
 
 .wish-popover {
-  width: 332px;
-  gap: 8px;
+  width: min(336px, calc(100vw - 24px));
+  gap: 7px;
 }
 
 .wish-pop-tip {
@@ -3523,18 +3542,23 @@ button:disabled {
 }
 
 .wish-option-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 4px;
+  padding-right: 2px;
 }
 
 .wish-option {
   width: 100%;
+  flex: 0 0 auto;
   display: flex;
   align-items: center;
-  gap: 9px;
-  padding: 7px 9px;
-  border-radius: 9px;
+  gap: 8px;
+  padding: 5px 8px;
+  border-radius: 8px;
   border: 1px solid var(--border-subtle);
   background: rgba(10, 16, 20, 0.76);
   color: var(--ink-primary);
@@ -4464,7 +4488,9 @@ button:disabled {
 .talent-tooltip {
   position: absolute;
   z-index: 5;
-  width: 330px;
+  width: min(330px, calc(100% - 20px));
+  max-height: calc(100% - 20px);
+  overflow-y: auto;
   padding: 13px 15px;
   border-radius: 11px;
   background: rgba(11, 17, 27, 0.96);
@@ -5000,9 +5026,24 @@ button:disabled {
 
 .confirm-modal {
   max-width: 460px;
+  max-height: calc(100dvh - 24px);
+  overflow: hidden;
   display: flex;
   flex-direction: column;
   gap: 10px;
+}
+
+.confirm-modal .confirm-head,
+.confirm-modal .confirm-message,
+.confirm-modal .confirm-actions {
+  flex: 0 0 auto;
+}
+
+.confirm-modal .confirm-sections {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding-right: 2px;
 }
 
 .confirm-modal.is-danger {
@@ -6346,8 +6387,8 @@ button:disabled {
     top: auto !important;
     bottom: calc(10px + env(safe-area-inset-bottom)) !important;
     width: auto !important;
-    max-height: 82dvh;
-    overflow-y: auto;
+    max-height: min(76dvh, calc(100dvh - 88px)) !important;
+    overflow: hidden;
     z-index: 2;
   }
   .sal-rarity-btn {

@@ -105,9 +105,9 @@ export class AppView {
   private floorJumpModalOpen = false;
   private achievementModalOpen = false;
   private salvagePopoverOpen = false;
-  private salvagePopoverAnchor: { top: number; right: number } | null = null;
+  private salvagePopoverTriggerRect: DOMRect | null = null;
   private wishPopoverOpen = false;
-  private wishPopoverAnchor: { top: number; right: number } | null = null;
+  private wishPopoverTriggerRect: DOMRect | null = null;
   private inspectedEquipSlot: EquipSlot | null = null;
   private setsExpanded = false;
   private logExpanded = false;
@@ -3068,20 +3068,73 @@ export class AppView {
     if (caret) caret.textContent = this.wishPopoverOpen ? '▴' : '▾';
   }
 
+  /**
+   * 通用浮层视口防裁切定位：
+   * 依据渲染后的真实内容高度与触发按钮位置，自动优先向下/向上翻转并严格钳制 top + maxHeight <= vh - margin，
+   * 彻底杜绝下拉弹窗（定轨套装 / 自动炼化）超出屏幕底部导致选不到底下按钮的问题。
+   */
+  private placeFloatingPopover(popoverEl: HTMLElement | null, triggerRect: DOMRect | null): void {
+    if (!popoverEl || !triggerRect) return;
+    // 手机竖屏（<= 640px）走 CSS 底部抽屉，不覆盖内联定位
+    if (window.innerWidth <= 640) {
+      popoverEl.style.top = '';
+      popoverEl.style.right = '';
+      popoverEl.style.maxHeight = '';
+      return;
+    }
+
+    const margin = 12;
+    const gap = 6;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const maxViewportH = Math.max(180, vh - margin * 2);
+
+    // 先重置约束以测量自然宽高
+    popoverEl.style.maxHeight = `${maxViewportH}px`;
+    const popW = popoverEl.offsetWidth || 340;
+    const naturalH = Math.min(maxViewportH, popoverEl.scrollHeight || popoverEl.offsetHeight || 420);
+
+    const spaceBelow = vh - triggerRect.bottom - gap - margin;
+    const spaceAbove = triggerRect.top - gap - margin;
+
+    let top: number;
+    let availH: number;
+
+    if (naturalH <= spaceBelow) {
+      // 下方空间充裕：紧贴按钮下方展开
+      top = triggerRect.bottom + gap;
+      availH = spaceBelow;
+    } else if (naturalH <= spaceAbove) {
+      // 下方不够但上方放得下：自动向上翻转展开
+      top = triggerRect.top - gap - naturalH;
+      availH = spaceAbove;
+    } else if (spaceAbove > spaceBelow + 60) {
+      // 两侧都放不下完整高度，且上方空间明显更大：贴顶向下铺满至按钮上方
+      top = margin;
+      availH = Math.max(200, spaceAbove);
+    } else {
+      // 居中/贴底拉升：把弹窗上移让整个视口高度都可用，确保底部按钮永远在屏内
+      top = Math.max(margin, vh - margin - naturalH);
+      availH = Math.max(200, vh - top - margin);
+    }
+
+    const clampedTop = Math.round(Math.max(margin, Math.min(vh - margin - 180, top)));
+    const finalMaxH = Math.round(Math.max(180, Math.min(availH, vh - clampedTop - margin)));
+    const rawRight = vw - triggerRect.right;
+    const clampedRight = Math.round(Math.max(margin, Math.min(vw - popW - margin, rawRight)));
+
+    popoverEl.style.top = `${clampedTop}px`;
+    popoverEl.style.right = `${clampedRight}px`;
+    popoverEl.style.maxHeight = `${finalMaxH}px`;
+  }
+
   private openSalvagePopover(triggerBtn: HTMLElement): void {
     if (this.wishPopoverOpen) {
       this.wishPopoverOpen = false;
-      this.wishPopoverAnchor = null;
+      this.wishPopoverTriggerRect = null;
       this.syncWishTriggerVisual();
     }
-    const rect = triggerBtn.getBoundingClientRect();
-    const estH = 520;
-    const top =
-      rect.bottom + 6 + estH > window.innerHeight
-        ? Math.max(10, window.innerHeight - estH - 10)
-        : rect.bottom + 6;
-    const right = Math.max(10, window.innerWidth - rect.right);
-    this.salvagePopoverAnchor = { top: Math.round(top), right: Math.round(right) };
+    this.salvagePopoverTriggerRect = triggerBtn.getBoundingClientRect();
     this.salvagePopoverOpen = true;
     this.lastPopoverBagSig = '';
     this.renderSalvagePopover();
@@ -3091,7 +3144,7 @@ export class AppView {
   private closeSalvagePopover(): void {
     if (!this.salvagePopoverOpen) return;
     this.salvagePopoverOpen = false;
-    this.salvagePopoverAnchor = null;
+    this.salvagePopoverTriggerRect = null;
     this.lastPopoverBagSig = '';
     if (!this.wishPopoverOpen) {
       this.popoverHostEl.innerHTML = '';
@@ -3102,18 +3155,11 @@ export class AppView {
   private openWishPopover(triggerBtn: HTMLElement): void {
     if (this.salvagePopoverOpen) {
       this.salvagePopoverOpen = false;
-      this.salvagePopoverAnchor = null;
+      this.salvagePopoverTriggerRect = null;
       this.lastPopoverBagSig = '';
       this.syncSalvageTriggerVisual();
     }
-    const rect = triggerBtn.getBoundingClientRect();
-    const estH = 460;
-    const top =
-      rect.bottom + 6 + estH > window.innerHeight
-        ? Math.max(10, window.innerHeight - estH - 10)
-        : rect.bottom + 6;
-    const right = Math.max(10, window.innerWidth - rect.right);
-    this.wishPopoverAnchor = { top: Math.round(top), right: Math.round(right) };
+    this.wishPopoverTriggerRect = triggerBtn.getBoundingClientRect();
     this.wishPopoverOpen = true;
     this.renderWishPopover();
     this.syncWishTriggerVisual();
@@ -3122,7 +3168,7 @@ export class AppView {
   private closeWishPopover(): void {
     if (!this.wishPopoverOpen) return;
     this.wishPopoverOpen = false;
-    this.wishPopoverAnchor = null;
+    this.wishPopoverTriggerRect = null;
     if (!this.salvagePopoverOpen) {
       this.popoverHostEl.innerHTML = '';
     }
@@ -3130,10 +3176,12 @@ export class AppView {
   }
 
   private renderWishPopover(): void {
-    if (!this.wishPopoverOpen || !this.wishPopoverAnchor) {
+    if (!this.wishPopoverOpen || !this.wishPopoverTriggerRect) {
       this.popoverHostEl.innerHTML = '';
       return;
     }
+    const prevListScroll =
+      this.popoverHostEl.querySelector<HTMLElement>('.wish-option-list')?.scrollTop ?? 0;
     const save = this.engine.save;
     const currentWish = save.forgeWishSet ?? null;
     const base = import.meta.env.BASE_URL || './';
@@ -3172,7 +3220,7 @@ export class AppView {
 
     this.popoverHostEl.innerHTML = `
       <div class="salvage-mobile-mask" data-pop-act="close"></div>
-      <div class="salvage-popover wish-popover" style="top:${this.wishPopoverAnchor.top}px;right:${this.wishPopoverAnchor.right}px">
+      <div class="salvage-popover wish-popover">
         <div class="sal-pop-head">
           <strong class="serif">炼宝套装定轨</strong>
           <span class="wish-pop-tip mono">出套装时 40% 定向</span>
@@ -3191,6 +3239,12 @@ export class AppView {
         </div>
       </div>
     `;
+    const popEl = this.popoverHostEl.querySelector<HTMLElement>('.wish-popover');
+    this.placeFloatingPopover(popEl, this.wishPopoverTriggerRect);
+    if (prevListScroll > 0) {
+      const listEl = this.popoverHostEl.querySelector<HTMLElement>('.wish-option-list');
+      if (listEl) listEl.scrollTop = prevListScroll;
+    }
   }
 
   /** 顶部按钮摘要与弹窗内部配置同源生成 */
@@ -3238,12 +3292,12 @@ export class AppView {
   }
 
   private renderSalvagePopover(): void {
-    if (!this.salvagePopoverOpen || !this.salvagePopoverAnchor) {
+    if (!this.salvagePopoverOpen || !this.salvagePopoverTriggerRect) {
       this.popoverHostEl.innerHTML = '';
       return;
     }
     const prevPopoverScroll =
-      this.popoverHostEl.querySelector<HTMLElement>('.salvage-popover')?.scrollTop ?? 0;
+      this.popoverHostEl.querySelector<HTMLElement>('.sal-pop-body')?.scrollTop ?? 0;
     const cfg = this.engine.save.autoSalvage;
     const preview = cfg.enabled ? this.engine.previewAutoSalvageBag() : { count: 0, stones: ZERO };
     const rangeHint = this.formatRarityThresholdHint(cfg.maxRarity);
@@ -3270,7 +3324,7 @@ export class AppView {
 
     this.popoverHostEl.innerHTML = `
       <div class="salvage-mobile-mask" data-pop-act="close"></div>
-      <div class="salvage-popover" style="top:${this.salvagePopoverAnchor.top}px;right:${this.salvagePopoverAnchor.right}px">
+      <div class="salvage-popover">
         <div class="sal-pop-head">
           <strong class="serif">自动炼化条件</strong>
           <button class="sal-switch-btn ${cfg.enabled ? 'on' : ''}" type="button" data-pop-act="toggle-enabled">
@@ -3278,41 +3332,43 @@ export class AppView {
           </button>
         </div>
 
-        <div class="sal-pop-section">
-          <div class="sal-pop-label-row">
-            <span class="sal-pop-label">最高可炼品质 · ${rangeHint}</span>
-            <button class="sal-clear-rarity ${cfg.maxRarity < 0 ? 'active' : ''}" type="button" data-pop-act="set-rarity" data-val="-1">不按品质</button>
+        <div class="sal-pop-body">
+          <div class="sal-pop-section">
+            <div class="sal-pop-label-row">
+              <span class="sal-pop-label">最高可炼品质 · ${rangeHint}</span>
+              <button class="sal-clear-rarity ${cfg.maxRarity < 0 ? 'active' : ''}" type="button" data-pop-act="set-rarity" data-val="-1">不按品质</button>
+            </div>
+            <div class="sal-rarity-grid">${rarityGridHtml}</div>
           </div>
-          <div class="sal-rarity-grid">${rarityGridHtml}</div>
-        </div>
 
-        <div class="sal-pop-section">
-          <div class="sal-pop-label">战力与套装规则（高战力与空槽位始终保留）</div>
-          <button class="sal-cond-row warn-row ${cfg.salvageLowerPower ? 'on' : ''}" type="button" data-pop-act="toggle-salvage-lower">
-            <div class="sal-cond-copy">
-              <strong>清除更低战力</strong>
-              <small>战力低于当前同槽位穿戴即炼化（穿透高品，同战力不处理）</small>
-            </div>
-            <span class="sal-cond-pill">${cfg.salvageLowerPower ? '✓ 开启' : '关闭'}</span>
-          </button>
-          <button class="sal-cond-row ${cfg.keepSets ? 'on' : ''}" type="button" data-pop-act="toggle-keep-sets">
-            <div class="sal-cond-copy">
-              <strong>保留套装装备</strong>
-              <small>${cfg.salvageLowerPower ? '仅防品质误炼；低战力套装仍由上方规则清除' : '全部 8 大套装装备不被品质炼化'}</small>
-            </div>
-            <span class="sal-cond-pill">${cfg.keepSets ? '✓ 保留' : '不保留'}</span>
-          </button>
-        </div>
+          <div class="sal-pop-section">
+            <div class="sal-pop-label">战力与套装规则（高战力与空槽位始终保留）</div>
+            <button class="sal-cond-row warn-row ${cfg.salvageLowerPower ? 'on' : ''}" type="button" data-pop-act="toggle-salvage-lower">
+              <div class="sal-cond-copy">
+                <strong>清除更低战力</strong>
+                <small>战力低于当前同槽位穿戴即炼化（穿透高品，同战力不处理）</small>
+              </div>
+              <span class="sal-cond-pill">${cfg.salvageLowerPower ? '✓ 开启' : '关闭'}</span>
+            </button>
+            <button class="sal-cond-row ${cfg.keepSets ? 'on' : ''}" type="button" data-pop-act="toggle-keep-sets">
+              <div class="sal-cond-copy">
+                <strong>保留套装装备</strong>
+                <small>${cfg.salvageLowerPower ? '仅防品质误炼；低战力套装仍由上方规则清除' : '全部 8 大套装装备不被品质炼化'}</small>
+              </div>
+              <span class="sal-cond-pill">${cfg.keepSets ? '✓ 保留' : '不保留'}</span>
+            </button>
+          </div>
 
-        <div class="sal-pop-section">
-          <div class="sal-pop-label">一键换装附带（独立生效，不受上方总开关影响）</div>
-          <button class="sal-cond-row ${cfg.salvageReplacedOnEquip !== false ? 'on' : ''}" type="button" data-pop-act="toggle-salvage-replaced">
-            <div class="sal-cond-copy">
-              <strong>换装自动清低战</strong>
-              <small>点「一键换装」后自动扫描行囊，将全部未上锁低战装备炼化为灵石</small>
-            </div>
-            <span class="sal-cond-pill">${cfg.salvageReplacedOnEquip !== false ? '✓ 开启' : '关闭'}</span>
-          </button>
+          <div class="sal-pop-section">
+            <div class="sal-pop-label">一键换装附带（独立生效，不受上方总开关影响）</div>
+            <button class="sal-cond-row ${cfg.salvageReplacedOnEquip !== false ? 'on' : ''}" type="button" data-pop-act="toggle-salvage-replaced">
+              <div class="sal-cond-copy">
+                <strong>换装自动清低战</strong>
+                <small>点「一键换装」后自动扫描行囊，将全部未上锁低战装备炼化为灵石</small>
+              </div>
+              <span class="sal-cond-pill">${cfg.salvageReplacedOnEquip !== false ? '✓ 开启' : '关闭'}</span>
+            </button>
+          </div>
         </div>
 
         <div class="sal-preview-bar mono ${cfg.enabled && preview.count > 0 ? 'has-match' : ''}" data-pop-preview>${previewText}</div>
@@ -3326,9 +3382,11 @@ export class AppView {
         </div>
       </div>
     `;
+    const popEl = this.popoverHostEl.querySelector<HTMLElement>('.salvage-popover');
+    this.placeFloatingPopover(popEl, this.salvagePopoverTriggerRect);
     if (prevPopoverScroll > 0) {
-      const nextPopover = this.popoverHostEl.querySelector<HTMLElement>('.salvage-popover');
-      if (nextPopover) nextPopover.scrollTop = prevPopoverScroll;
+      const nextBody = this.popoverHostEl.querySelector<HTMLElement>('.sal-pop-body');
+      if (nextBody) nextBody.scrollTop = prevPopoverScroll;
     }
   }
 
