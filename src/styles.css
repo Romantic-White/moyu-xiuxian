@@ -2507,6 +2507,22 @@ button:disabled {
   color: #ffd98a;
 }
 
+.sal-preview-bar {
+  padding: 6px 9px;
+  border-radius: 7px;
+  background: rgba(10, 16, 20, 0.72);
+  border: 1px solid var(--border-subtle);
+  font-size: 11.5px;
+  color: var(--ink-muted);
+  text-align: center;
+}
+
+.sal-preview-bar.has-match {
+  border-color: rgba(222, 176, 90, 0.48);
+  background: rgba(222, 176, 90, 0.1);
+  color: #f4d38d;
+}
+
 .sal-pop-foot {
   display: flex;
   justify-content: space-between;

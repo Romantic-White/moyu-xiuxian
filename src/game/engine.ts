@@ -4,7 +4,7 @@ import {
   addItemToBagOrSalvage,
   BOSS_TIME_LIMIT,
   computeAndApplyOfflineProgress,
-  shouldAutoSalvageItem,
+  previewAutoSalvage,
   spawnHerbTrialWave,
   spawnHuntTrialWave,
   spawnSwordTrialWave,
@@ -857,45 +857,20 @@ export class GameEngine {
     this.emitState();
   }
 
-  countAutoSalvageMatchesInBag(): number {
-    const cfg = this.save.autoSalvage;
-    if (!cfg || !cfg.enabled) return 0;
-    const needDelta = cfg.keepHigherPower || cfg.salvageLowerPower;
-    const evalDelta = needDelta ? createPowerDeltaEvaluator(this.save) : null;
-    let count = 0;
-    for (const item of this.save.bag) {
-      if (item.locked) continue;
-      const delta = evalDelta ? evalDelta(item) : undefined;
-      if (shouldAutoSalvageItem(this.save, item, delta)) count += 1;
-    }
-    return count;
+  previewAutoSalvageBag(): { count: number; stones: number } {
+    const res = previewAutoSalvage(this.save);
+    return { count: res.count, stones: res.stones };
   }
 
   applyAutoSalvageToBag(): { count: number; stones: number } {
-    const cfg = this.save.autoSalvage;
-    if (!cfg || !cfg.enabled) return { count: 0, stones: 0 };
-    const needDelta = cfg.keepHigherPower || cfg.salvageLowerPower;
-    const evalDelta = needDelta ? createPowerDeltaEvaluator(this.save) : null;
-    let count = 0;
-    let stones = 0;
-    const kept: EquipmentItem[] = [];
-    for (const item of this.save.bag) {
-      const delta = !item.locked && evalDelta ? evalDelta(item) : undefined;
-      if (shouldAutoSalvageItem(this.save, item, delta)) {
-        count += 1;
-        stones = safeAdd(stones, getSalvageValue(item), SAFE_RESOURCE_CAP);
-      } else {
-        kept.push(item);
-      }
-    }
-    if (count > 0) {
-      this.save.bag = kept;
-      this.save.stones = safeAdd(this.save.stones, stones, SAFE_RESOURCE_CAP);
-      this.pushLog(`按自动炼化规则清理 ${count} 件 +${formatNum(stones)}灵石`, 'normal');
-      this.scheduleSave();
-      this.emitState();
-    }
-    return { count, stones };
+    const res = previewAutoSalvage(this.save);
+    if (res.count <= 0) return { count: 0, stones: 0 };
+    this.save.bag = this.save.bag.filter((item) => !res.matchedIds.has(item.id));
+    this.save.stones = safeAdd(this.save.stones, res.stones, SAFE_RESOURCE_CAP);
+    this.pushLog(`按自动炼化规则清理 ${res.count} 件 +${formatNum(res.stones)}灵石`, 'normal');
+    this.scheduleSave();
+    this.emitState();
+    return { count: res.count, stones: res.stones };
   }
 
   enhanceSlot(slot: EquipSlot, mode: BulkMode = '1'): boolean {

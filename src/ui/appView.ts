@@ -59,6 +59,7 @@ import { canEquipItem, createPowerDeltaEvaluator, findBestLoadout } from '../gam
 import { getAvailableTalentPoints } from '../game/talents';
 import type {
   ActiveSkillId,
+  AutoSalvageConfig,
   ElementRootId,
   EquipmentItem,
   NumberFormatMode,
@@ -530,11 +531,6 @@ export class AppView {
         } else if (act === 'toggle-keep-sets') {
           this.engine.updateAutoSalvageConfig({ keepSets: !this.engine.save.autoSalvage.keepSets });
           this.renderSalvagePopover();
-        } else if (act === 'toggle-keep-higher') {
-          this.engine.updateAutoSalvageConfig({
-            keepHigherPower: !this.engine.save.autoSalvage.keepHigherPower,
-          });
-          this.renderSalvagePopover();
         } else if (act === 'toggle-salvage-replaced') {
           this.engine.updateAutoSalvageConfig({
             salvageReplacedOnEquip: this.engine.save.autoSalvage.salvageReplacedOnEquip === false,
@@ -743,7 +739,7 @@ export class AppView {
     }
     if (this.salvagePopoverOpen) {
       const sal = save.autoSalvage;
-      const popSig = `${save.bag.length}:${save.bag[0]?.id ?? ''}:${sal.enabled}:${sal.maxRarity}:${sal.salvageLowerPower}:${sal.keepSets}:${sal.keepHigherPower}`;
+      const popSig = `${save.bag.length}:${save.bag[0]?.id ?? ''}:${sal.enabled}:${sal.maxRarity}:${sal.salvageLowerPower}:${sal.keepSets}`;
       if (popSig !== this.lastPopoverBagSig) {
         this.lastPopoverBagSig = popSig;
         this.syncSalvagePopoverCount();
@@ -1270,12 +1266,7 @@ export class AppView {
 
     const salCfg = save.autoSalvage;
     const salR = salCfg.maxRarity >= 0 ? RARITIES[salCfg.maxRarity as RarityId] : null;
-    const salParts: string[] = [];
-    if (salR) salParts.push(`≤${salR.short}`);
-    if (salCfg.salvageLowerPower) salParts.push('炼低战');
-    if (salCfg.keepSets) salParts.push('留套');
-    if (salCfg.keepHigherPower) salParts.push('留高战');
-    const salSummary = salCfg.enabled ? (salParts.length > 0 ? salParts.join('·') : '开') : '关';
+    const salSummary = this.formatAutoSalvageSummary(salCfg);
     const salBtnStyle =
       salCfg.enabled && salR
         ? `border-color:${salR.border};color:${salR.color};background:${salR.bgTint}`
@@ -2319,14 +2310,49 @@ export class AppView {
     this.syncSalvageTriggerVisual();
   }
 
+  /** 顶部按钮摘要与弹窗内部配置同源生成 */
+  private formatAutoSalvageSummary(cfg: AutoSalvageConfig): string {
+    if (!cfg.enabled) return '关';
+    const parts: string[] = [];
+    if (cfg.maxRarity >= 0) {
+      const r = RARITIES[cfg.maxRarity as RarityId];
+      parts.push(cfg.maxRarity === 0 ? '仅凡品' : `≤${r.name}`);
+    } else {
+      parts.push('不限品质');
+    }
+    if (cfg.salvageLowerPower) parts.push('清低战');
+    if (cfg.keepSets && cfg.maxRarity >= 0) parts.push('护套装');
+    return parts.join(' · ');
+  }
+
+  private formatRarityThresholdHint(maxRarity: number): string {
+    if (maxRarity < 0) return '不按品质（仅按下方战力规则）';
+    if (maxRarity === 0) return '仅凡品';
+    const r = RARITIES[maxRarity as RarityId];
+    const included = RARITY_ORDER.slice(0, maxRarity + 1)
+      .map((id) => RARITIES[id].short)
+      .join('/');
+    return `≤${r.name}（含${included}）`;
+  }
+
   private syncSalvagePopoverCount(): void {
+    const cfg = this.engine.save.autoSalvage;
+    const preview = cfg.enabled ? this.engine.previewAutoSalvageBag() : { count: 0, stones: 0 };
+    const previewEl = this.popoverHostEl.querySelector<HTMLElement>('[data-pop-preview]');
+    if (previewEl) {
+      const nextPreview = !cfg.enabled
+        ? '已关闭（开启后生效，高战力与空槽位永不误炼）'
+        : preview.count > 0
+          ? `可炼化 ${preview.count} 件 · 预计灵石 +${formatNum(preview.stones)}`
+          : '当前行囊无符合条件的可炼化装备';
+      if (previewEl.textContent !== nextPreview) previewEl.textContent = nextPreview;
+      previewEl.classList.toggle('has-match', cfg.enabled && preview.count > 0);
+    }
     const btn = this.popoverHostEl.querySelector<HTMLButtonElement>('[data-pop-act="apply-bag"]');
     if (!btn) return;
-    const cfg = this.engine.save.autoSalvage;
-    const matchCount = cfg.enabled ? this.engine.countAutoSalvageMatchesInBag() : 0;
-    const nextText = `立即清理行囊${matchCount > 0 ? `(${matchCount})` : ''}`;
+    const nextText = `立即清理行囊${preview.count > 0 ? `(${preview.count})` : ''}`;
     if (btn.textContent !== nextText) btn.textContent = nextText;
-    const disabled = !cfg.enabled || matchCount === 0;
+    const disabled = !cfg.enabled || preview.count === 0;
     if (btn.disabled !== disabled) btn.disabled = disabled;
     btn.classList.toggle('primary', !disabled);
   }
@@ -2337,23 +2363,28 @@ export class AppView {
       return;
     }
     const cfg = this.engine.save.autoSalvage;
-    const matchCount = cfg.enabled ? this.engine.countAutoSalvageMatchesInBag() : 0;
+    const preview = cfg.enabled ? this.engine.previewAutoSalvageBag() : { count: 0, stones: 0 };
+    const rangeHint = this.formatRarityThresholdHint(cfg.maxRarity);
+    // 最高可炼品质单选唯一高亮，彻底消除多档同时高亮的误导
     const rarityGridHtml = RARITY_ORDER.map((rId) => {
       const meta = RARITIES[rId];
       const active = cfg.enabled && cfg.maxRarity === rId;
-      const inRange = cfg.enabled && cfg.maxRarity >= 0 && rId <= cfg.maxRarity;
       const style = active
-        ? `border-color:${meta.color};color:${meta.color};background:${meta.bgTint};box-shadow:0 0 0 1px ${meta.color}55`
-        : inRange
-          ? `border-color:${meta.border};color:${meta.color};background:${meta.bgTint}`
-          : `color:${meta.color}bb`;
+        ? `border-color:${meta.color};color:${meta.color};background:${meta.bgTint};box-shadow:0 0 0 1px ${meta.color}66`
+        : `color:${meta.color}b0`;
       return `
-        <button class="sal-rarity-btn ${active ? 'active' : ''} ${inRange ? 'in-range' : ''}"
+        <button class="sal-rarity-btn ${active ? 'active' : ''}"
                 type="button" data-pop-act="set-rarity" data-val="${rId}" style="${style}">
           ${rId === 0 ? '仅凡品' : `≤${meta.name}`}
         </button>
       `;
     }).join('');
+
+    const previewText = !cfg.enabled
+      ? '已关闭（开启后生效，高战力与空槽位永不误炼）'
+      : preview.count > 0
+        ? `可炼化 ${preview.count} 件 · 预计灵石 +${formatNum(preview.stones)}`
+        : '当前行囊无符合条件的可炼化装备';
 
     this.popoverHostEl.innerHTML = `
       <div class="salvage-mobile-mask" data-pop-act="close"></div>
@@ -2367,38 +2398,27 @@ export class AppView {
 
         <div class="sal-pop-section">
           <div class="sal-pop-label-row">
-            <span class="sal-pop-label">品质炼化</span>
+            <span class="sal-pop-label">最高可炼品质 · ${rangeHint}</span>
             <button class="sal-clear-rarity ${cfg.maxRarity < 0 ? 'active' : ''}" type="button" data-pop-act="set-rarity" data-val="-1">不按品质</button>
           </div>
           <div class="sal-rarity-grid">${rarityGridHtml}</div>
         </div>
 
         <div class="sal-pop-section">
-          <div class="sal-pop-label">战力清除</div>
+          <div class="sal-pop-label">战力与套装规则（高战力与空槽位始终保留）</div>
           <button class="sal-cond-row warn-row ${cfg.salvageLowerPower ? 'on' : ''}" type="button" data-pop-act="toggle-salvage-lower">
             <div class="sal-cond-copy">
               <strong>清除更低战力</strong>
-              <small>无论品质高低，战力 ≤ 当前穿戴同槽位即炼化</small>
+              <small>战力低于当前同槽位穿戴即炼化（穿透高品，同战力不处理）</small>
             </div>
             <span class="sal-cond-pill">${cfg.salvageLowerPower ? '✓ 开启' : '关闭'}</span>
           </button>
-        </div>
-
-        <div class="sal-pop-section">
-          <div class="sal-pop-label">保留保护</div>
           <button class="sal-cond-row ${cfg.keepSets ? 'on' : ''}" type="button" data-pop-act="toggle-keep-sets">
             <div class="sal-cond-copy">
               <strong>保留套装装备</strong>
               <small>${cfg.salvageLowerPower ? '仅防品质误炼；低战力套装仍由上方规则清除' : '全部 8 大套装装备不被品质炼化'}</small>
             </div>
             <span class="sal-cond-pill">${cfg.keepSets ? '✓ 保留' : '不保留'}</span>
-          </button>
-          <button class="sal-cond-row ${cfg.keepHigherPower ? 'on' : ''}" type="button" data-pop-act="toggle-keep-higher">
-            <div class="sal-cond-copy">
-              <strong>保留更高战力</strong>
-              <small>战力高于当前同槽位穿戴的始终保留</small>
-            </div>
-            <span class="sal-cond-pill">${cfg.keepHigherPower ? '✓ 保留' : '不保留'}</span>
           </button>
           <button class="sal-cond-row ${cfg.salvageReplacedOnEquip !== false ? 'on' : ''}" type="button" data-pop-act="toggle-salvage-replaced">
             <div class="sal-cond-copy">
@@ -2409,10 +2429,12 @@ export class AppView {
           </button>
         </div>
 
+        <div class="sal-preview-bar mono ${cfg.enabled && preview.count > 0 ? 'has-match' : ''}" data-pop-preview>${previewText}</div>
+
         <div class="sal-pop-foot">
-          <button class="act-btn ${cfg.enabled && matchCount > 0 ? 'primary' : ''}" type="button"
-                  data-pop-act="apply-bag" ${!cfg.enabled || matchCount === 0 ? 'disabled' : ''}>
-            立即清理行囊${matchCount > 0 ? `(${matchCount})` : ''}
+          <button class="act-btn ${cfg.enabled && preview.count > 0 ? 'primary' : ''}" type="button"
+                  data-pop-act="apply-bag" ${!cfg.enabled || preview.count === 0 ? 'disabled' : ''}>
+            立即清理行囊${preview.count > 0 ? `(${preview.count})` : ''}
           </button>
           <button class="act-btn" type="button" data-pop-act="close">完成</button>
         </div>

@@ -32,7 +32,12 @@ import {
 } from './data';
 import { generateEquipment, getSalvageValue } from './loot';
 import { SAFE_RESOURCE_CAP, SAFE_STAT_CAP, safeAdd, safeMul, safeNum } from './mathSafe';
-import { computePlayerStats, estimatePlayerDpsForFloor, getEquipPowerDelta } from './stats';
+import {
+  computePlayerStats,
+  createPowerDeltaEvaluator,
+  estimatePlayerDpsForFloor,
+  getEquipPowerDelta,
+} from './stats';
 import type {
   ActiveSkillId,
   ComputedStats,
@@ -435,10 +440,11 @@ export interface TickCallbacks {
 /**
  * 自动炼化判定优先级：
  * 1. 手动上锁永远保留；
- * 2. 开启「保留更高战力」且战力 > 当前同槽位穿戴 → 优先保留；
- * 3. 开启「清除更低战力」且战力 <= 当前同槽位穿戴 → 直接炼化（突破高阶品质与仙品+必带套装限制）；
- * 4. 开启「保留套装装备」且装备带套装词条 → 防止被品质上限误炼；
- * 5. 品质 <= 设定品质上限（maxRarity >= 0）→ 自动炼化。
+ * 2. 空槽位装备永远保留（由一键换装穿戴，绝不误炼）；
+ * 3. 固定铁律：战力高于当前同槽位穿戴（delta > 0，含越级待穿装备）永远保留；
+ * 4. 开启「清除更低战力」且战力严格低于当前穿戴（delta < 0）→ 直接炼化（穿透高品与套装限制；同战力不处理）；
+ * 5. 开启「保留套装装备」且装备带套装词条 → 防止被品质上限误炼；
+ * 6. 品质 <= 设定最高可炼品质（maxRarity >= 0）→ 自动炼化。
  */
 export function shouldAutoSalvageItem(
   save: SaveData,
@@ -448,14 +454,41 @@ export function shouldAutoSalvageItem(
   if (item.locked) return false;
   const cfg = save.autoSalvage;
   if (!cfg || !cfg.enabled) return false;
+  if (!save.equipped[item.slot]) return false;
 
-  if (cfg.keepHigherPower || cfg.salvageLowerPower) {
-    const delta = precomputedDelta !== undefined ? precomputedDelta : getEquipPowerDelta(save, item);
-    if (cfg.keepHigherPower && delta > 0) return false;
-    if (cfg.salvageLowerPower && delta <= 0) return true;
-  }
+  const delta = precomputedDelta !== undefined ? precomputedDelta : getEquipPowerDelta(save, item);
+  if (delta > 0) return false;
+  if (cfg.salvageLowerPower && delta < 0) return true;
   if (cfg.keepSets && Boolean(item.setId)) return false;
   return cfg.maxRarity >= 0 && item.rarity <= cfg.maxRarity;
+}
+
+export interface AutoSalvagePreview {
+  matchedIds: Set<string>;
+  count: number;
+  stones: number;
+}
+
+/** 纯函数预计算当前行囊符合自动炼化条件的装备与预计灵石（UI 预览与实际批量清理共用同一结果） */
+export function previewAutoSalvage(save: SaveData): AutoSalvagePreview {
+  const matchedIds = new Set<string>();
+  const cfg = save.autoSalvage;
+  if (!cfg || !cfg.enabled || save.bag.length === 0) {
+    return { matchedIds, count: 0, stones: 0 };
+  }
+  const evalDelta = createPowerDeltaEvaluator(save);
+  let count = 0;
+  let stones = 0;
+  for (const item of save.bag) {
+    if (item.locked) continue;
+    const delta = evalDelta(item);
+    if (shouldAutoSalvageItem(save, item, delta)) {
+      matchedIds.add(item.id);
+      count += 1;
+      stones = safeAdd(stones, getSalvageValue(item), SAFE_RESOURCE_CAP);
+    }
+  }
+  return { matchedIds, count, stones };
 }
 
 export function addItemToBagOrSalvage(
