@@ -219,11 +219,11 @@ export class TalentTreeModal {
       const leapCap = getAscensionLeapCap(nextBest);
       const pointsDetail =
         pv.recordPointsGain > 0
-          ? `轮回刷点 +${pv.repeatPointsGain} · 破纪录首通 +${pv.recordPointsGain}`
-          : `本次轮回刷点 +${pv.repeatPointsGain}（突破第 ${nextBest} 层可额外获破纪录首通奖）`;
+          ? `轮回 +${pv.repeatPointsGain}（深潜 ${pv.depthPct}%） · 破纪录首通 +${pv.recordPointsGain}`
+          : `轮回 +${pv.repeatPointsGain}（当前深潜效率 ${pv.depthPct}%；推至第 ${nextBest} 层享 100% 满额，突破更高层另获丰厚破纪录奖）`;
       const ok = await showConfirmModal({
         title: `第 ${this.engine.save.ascensionCount + 1} 次 · 兵解飞升`,
-        message: '本轮达历史最高层 50%（最低 50 层）即可飞升刷点；突破历史新高额外赠送首通道果奖。',
+        message: '本轮达历史最高层 50%（最低 50 层）即可飞升；推得越深单次收益呈倍跃升，远高于低层速刷。',
         sections: [
           {
             heading: '飞升收获',
@@ -333,7 +333,7 @@ export class TalentTreeModal {
         ? `兵解飞升 +${pv.pointsGain}点`
         : `飞升(${this.engine.save.maxFloor}/${pv.minFloorRequired}层)`;
       this.ascBtnEl.title = pv.canAscend
-        ? `本次飞升获 +${pv.pointsGain} 点道果（轮回 +${pv.repeatPointsGain}${pv.recordPointsGain > 0 ? ` · 破纪录 +${pv.recordPointsGain}` : ''}），轮回乘区 ×${pv.nextAscensionMult.toFixed(2)}；保留养成/图鉴/历练/星图，重置层数/境界/装备`
+        ? `本次飞升获 +${pv.pointsGain} 点道果（轮回 +${pv.repeatPointsGain} · 深潜 ${pv.depthPct}%${pv.recordPointsGain > 0 ? ` · 破纪录 +${pv.recordPointsGain}` : ''}），轮回乘区 ×${pv.nextAscensionMult.toFixed(2)}；推得越深单次收益远高于低层连刷`
         : `本轮最高层达第 ${pv.minFloorRequired} 层即可兵解飞升（历史最高层的 50%，最低 50 层）`;
     }
     this.renderStatsSummary();

@@ -2212,16 +2212,16 @@ export function calcAscensionMult(save: SaveData): number {
   return Math.min(1e120, safePow(1.2, best / 100, 1e120) * (1 + Math.min(0.4, cnt * 0.04)));
 }
 
-/** 单次飞升按本轮层数产出的基础轮回道果（亚线性凹曲线，越往后越温和） */
+/** 单次飞升在 100% 深度下的基础轮回道果 */
 export function calcRunAscensionPoints(runFloor: number): number {
   if (runFloor < ASCENSION_MIN_FLOOR) return 0;
-  return Math.max(4, Math.floor(Math.pow(runFloor / 10, 0.78) * 3.6));
+  return Math.max(5, Math.floor(Math.pow(runFloor / 10, 0.82) * 3.0));
 }
 
-/** 历史最高层累计破纪录首通道果基准（鼓励推新高，与 9 环 24,735 点星图长线匹配） */
+/** 历史最高层累计破纪录首通道果基准（大幅奖励挂机推进新高，与 9 环 24,735 点星图长线匹配） */
 export function calcTotalAscensionPointsForFloor(bestFloor: number): number {
   if (bestFloor < ASCENSION_MIN_FLOOR) return 0;
-  return Math.floor(Math.pow(bestFloor / 10, 0.84) * 5.0);
+  return Math.floor(Math.pow(bestFloor / 10, 0.88) * 6.5);
 }
 
 export function calcAscensionPreview(save: SaveData): {
@@ -2230,6 +2230,7 @@ export function calcAscensionPreview(save: SaveData): {
   pointsGain: number;
   repeatPointsGain: number;
   recordPointsGain: number;
+  depthPct: number;
   nextAscensionMult: number;
   currentAscensionMult: number;
 } {
@@ -2242,15 +2243,26 @@ export function calcAscensionPreview(save: SaveData): {
   const canAscend = runFloor >= minFloorRequired;
   const nextBest = Math.max(best, runFloor);
 
+  // 深潜凸曲线倍率：贴近 50% 门槛速刷仅得 ~20% 效率，推满 100% 历史最高层享 100% 满额，突破新高最高 170% 加成；
+  // 彻底杜绝“连点两次 50% 飞升 > 挂机推高层一次飞升”的倒挂现象
+  const rawDepthRatio = best > 0 ? runFloor / best : 1;
+  const depthFactor =
+    best <= 0
+      ? 1
+      : rawDepthRatio <= 1
+        ? Math.pow(Math.max(0, rawDepthRatio), 2.3)
+        : 1 + Math.min(0.5, rawDepthRatio - 1) * 1.4;
+  const depthPct = Math.round(depthFactor * 100);
+
   let repeatPointsGain = 0;
   let recordPointsGain = 0;
   if (canAscend) {
     const runBase = calcRunAscensionPoints(runFloor);
-    // 同一历史最高层附近反复刷点时，累计道果超出当前层段参考预算 2.2 倍后平缓递减（保底 >= 2 点）
-    const softRef = Math.max(30, calcTotalAscensionPointsForFloor(nextBest) * 2.2);
+    // 同一历史最高层附近反复刷点时，累计道果超出当前层段参考预算 2.5 倍后平缓递减（保底 >= 2 点）
+    const softRef = Math.max(40, calcTotalAscensionPointsForFloor(nextBest) * 2.5);
     const excessRatio = Math.max(0, (save.ascensionPoints ?? 0) / softRef - 1);
-    const repeatDamp = 1 / (1 + excessRatio * 0.9);
-    repeatPointsGain = Math.max(2, Math.round(runBase * 0.55 * repeatDamp));
+    const repeatDamp = 1 / (1 + excessRatio * 0.85);
+    repeatPointsGain = Math.max(2, Math.round(runBase * 0.42 * depthFactor * repeatDamp));
 
     if (runFloor > best) {
       recordPointsGain = Math.max(
@@ -2271,6 +2283,7 @@ export function calcAscensionPreview(save: SaveData): {
     pointsGain,
     repeatPointsGain,
     recordPointsGain,
+    depthPct,
     currentAscensionMult: calcAscensionMult(save),
     nextAscensionMult,
   };
