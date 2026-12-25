@@ -824,6 +824,132 @@ export class GameEngine {
     };
   }
 
+  /** 支持每行一个（或逗号/分号分隔）一次性批量兑换多个离线兑换码 */
+  redeemCodesBatch(rawInput: string): {
+    ok: boolean;
+    message: string;
+    succeeded: number;
+    alreadyClaimed: number;
+    invalid: number;
+  } {
+    const tokens = rawInput
+      .split(/[\r\n,，;；]+/)
+      .map((s) => s.trim())
+      .filter((s) => s.length > 0);
+    if (tokens.length === 0) {
+      return {
+        ok: false,
+        message: '请输入兑换码（支持多行粘贴，每行一个）',
+        succeeded: 0,
+        alreadyClaimed: 0,
+        invalid: 0,
+      };
+    }
+    if (tokens.length === 1) {
+      const single = this.redeemCode(tokens[0]);
+      const msg = single.ok && single.title ? `【${single.title}】${single.message}` : single.message;
+      const already = !single.ok && single.message.includes('已领取');
+      return {
+        ok: single.ok,
+        message: msg,
+        succeeded: single.ok ? 1 : 0,
+        alreadyClaimed: already ? 1 : 0,
+        invalid: !single.ok && !already ? 1 : 0,
+      };
+    }
+
+    if (!Array.isArray(this.save.redeemedCodes)) {
+      this.save.redeemedCodes = [];
+    }
+    const seenCanonical = new Set<string>();
+    let succeeded = 0;
+    let alreadyClaimed = 0;
+    const invalidTokens: string[] = [];
+    let totalStones = 0;
+    let totalHerbs = 0;
+    let totalTalentPoints = 0;
+    const unlockedSkinNames: string[] = [];
+
+    for (const raw of tokens) {
+      const norm = normalizeRedeemCode(raw);
+      if (!norm) continue;
+      const def = findRedeemCode(norm);
+      if (!def) {
+        invalidTokens.push(raw.slice(0, 24));
+        continue;
+      }
+      if (seenCanonical.has(def.code) || this.save.redeemedCodes.includes(def.code)) {
+        alreadyClaimed += 1;
+        seenCanonical.add(def.code);
+        continue;
+      }
+      seenCanonical.add(def.code);
+      if (def.stones && def.stones > 0) {
+        this.save.stones = safeAdd(this.save.stones, def.stones, SAFE_RESOURCE_CAP);
+        totalStones = safeAdd(totalStones, def.stones, SAFE_RESOURCE_CAP);
+      }
+      if (def.herbs && def.herbs > 0) {
+        this.save.herbs = safeAdd(this.save.herbs, def.herbs, SAFE_RESOURCE_CAP);
+        totalHerbs = safeAdd(totalHerbs, def.herbs, SAFE_RESOURCE_CAP);
+      }
+      if (def.talentPoints && def.talentPoints > 0) {
+        this.save.ascensionPoints = (this.save.ascensionPoints ?? 0) + def.talentPoints;
+        totalTalentPoints += def.talentPoints;
+      }
+      if (def.skinId && PLAYER_SKINS[def.skinId]) {
+        if (!Array.isArray(this.save.unlockedSkins)) {
+          this.save.unlockedSkins = ['default'];
+        }
+        if (!this.save.unlockedSkins.includes(def.skinId)) {
+          this.save.unlockedSkins.push(def.skinId);
+        }
+        if (def.autoEquipSkin) {
+          this.save.activeSkin = def.skinId;
+        }
+        unlockedSkinNames.push(PLAYER_SKINS[def.skinId].name);
+      }
+      this.save.redeemedCodes.push(def.code);
+      succeeded += 1;
+    }
+
+    const rewardParts: string[] = [];
+    if (totalStones > 0) rewardParts.push(`灵石 +${formatNum(totalStones)}`);
+    if (totalHerbs > 0) rewardParts.push(`灵草 +${formatNum(totalHerbs)}`);
+    if (totalTalentPoints > 0) rewardParts.push(`星图道果 +${formatNum(totalTalentPoints)}`);
+    if (unlockedSkinNames.length > 0) rewardParts.push(`限定法相【${unlockedSkinNames.join('、')}】`);
+
+    if (succeeded > 0) {
+      this.recomputeStatsPreserveHp();
+      this.checkAchievements(false);
+      const rewardSummary = rewardParts.length > 0 ? rewardParts.join(' · ') : '专属礼遇';
+      this.pushLog(`批量兑换成功 ${succeeded} 个：${rewardSummary}`, 'realm');
+      this.scheduleSave(true);
+      this.emitState();
+    }
+
+    const statusParts: string[] = [];
+    if (succeeded > 0) statusParts.push(`成功 ${succeeded} 个`);
+    if (alreadyClaimed > 0) statusParts.push(`已领过 ${alreadyClaimed} 个`);
+    if (invalidTokens.length > 0) statusParts.push(`无效 ${invalidTokens.length} 个`);
+
+    const lines: string[] = [`批量兑换完成：${statusParts.join(' · ')}`];
+    if (rewardParts.length > 0) {
+      lines.push(`共获得：${rewardParts.join(' · ')}`);
+    }
+    if (invalidTokens.length > 0) {
+      const sample = invalidTokens.slice(0, 3).join('、');
+      lines.push(`无效码：${sample}${invalidTokens.length > 3 ? ` 等 ${invalidTokens.length} 个` : ''}`);
+    }
+
+    return {
+      ok: succeeded > 0,
+      message: lines.join('\n'),
+      succeeded,
+      alreadyClaimed,
+      invalid: invalidTokens.length,
+    };
+  }
+
   // ===== 玩家操作 =====
 
   dismissOfflineReport(): void {

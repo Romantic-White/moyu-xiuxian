@@ -2788,16 +2788,15 @@ export class AppView {
                 ${redeemedCount > 0 ? `<span class="redeem-count mono">本存档已领取 ${redeemedCount} 个兑换码</span>` : ''}
               </div>
               <div class="redeem-row">
-                <input
-                  class="redeem-input mono"
-                  type="text"
+                <textarea
+                  class="redeem-input redeem-textarea mono"
                   id="redeem-code-input"
-                  maxlength="32"
+                  rows="3"
                   autocomplete="off"
                   spellcheck="false"
-                  placeholder="输入兑换码（不区分大小写）"
-                />
-                <button class="act-btn gold redeem-submit-btn" type="button" data-redeem-submit>兑换</button>
+                  placeholder="输入或粘贴兑换码（每行一个，支持一次批量兑换）"
+                ></textarea>
+                <button class="act-btn gold redeem-submit-btn" type="button" data-redeem-submit data-tip="支持多行粘贴一次全部兑换（快捷键 Ctrl+Enter）">批量兑换</button>
               </div>
               ${redeemMsgHtml}
             </div>
@@ -2840,19 +2839,18 @@ export class AppView {
           }
         });
       });
-      const redeemInput = this.modalHostEl.querySelector<HTMLInputElement>('#redeem-code-input');
+      const redeemInput = this.modalHostEl.querySelector<HTMLTextAreaElement>('#redeem-code-input');
       const redeemBtn = this.modalHostEl.querySelector<HTMLButtonElement>('[data-redeem-submit]');
       const submitRedeem = (): void => {
         const raw = redeemInput?.value ?? '';
-        const res = this.engine.redeemCode(raw);
-        const text = res.ok && res.title ? `【${res.title}】${res.message}` : res.message;
-        this.redeemFeedback = { ok: res.ok, text };
+        const res = this.engine.redeemCodesBatch(raw);
+        this.redeemFeedback = { ok: res.ok, text: res.message };
         if (res.ok) {
           this.renderModals();
         } else {
           const msgEl = this.modalHostEl.querySelector<HTMLElement>('[data-redeem-msg]');
           if (msgEl) {
-            msgEl.textContent = text;
+            msgEl.textContent = res.message;
             msgEl.classList.remove('ok', 'empty');
             msgEl.classList.add('err');
           }
@@ -2862,7 +2860,7 @@ export class AppView {
       };
       redeemBtn?.addEventListener('click', submitRedeem);
       redeemInput?.addEventListener('keydown', (ev) => {
-        if (ev.key === 'Enter') {
+        if (ev.key === 'Enter' && (ev.ctrlKey || ev.metaKey)) {
           ev.preventDefault();
           submitRedeem();
         }
