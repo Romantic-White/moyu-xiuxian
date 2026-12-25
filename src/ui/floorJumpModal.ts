@@ -1,5 +1,6 @@
 import { roundToNiceStep } from '../game/combat';
 import { SECRET_REALMS } from '../game/data';
+import { setElementTooltip } from './tooltip';
 
 function clampFloor(value: number, maxFloor: number): number {
   const n = Math.floor(value);
@@ -150,7 +151,7 @@ export class FloorJumpModal {
         const targetStr = String(step.target);
         if (btn.textContent?.trim() !== step.label) btn.textContent = step.label;
         if (btn.dataset.fjTarget !== targetStr) btn.dataset.fjTarget = targetStr;
-        if (btn.title !== step.title) btn.title = step.title;
+        setElementTooltip(btn, step.title);
         if (btn.disabled !== step.disabled) btn.disabled = step.disabled;
       });
 
@@ -200,7 +201,7 @@ export class FloorJumpModal {
         btn.classList.toggle('current', st.isCurrent);
         btn.classList.toggle('locked', !st.unlocked);
         if (btn.disabled !== !st.unlocked) btn.disabled = !st.unlocked;
-        if (btn.title !== st.tooltip) btn.title = st.tooltip;
+        setElementTooltip(btn, st.tooltip);
         const floorEl = btn.querySelector<HTMLElement>('.floor-realm-floor');
         if (floorEl && floorEl.textContent !== st.floorLabel) {
           floorEl.textContent = st.floorLabel;

@@ -2,11 +2,14 @@ import './styles.css';
 import { GameEngine } from './game/engine';
 import { AppView } from './ui/appView';
 import { BossKeyView } from './ui/bossKeyView';
+import { hideGameTooltip, initGameTooltip } from './ui/tooltip';
 
 const appRoot = document.getElementById('app');
 if (!appRoot) {
   throw new Error('缺少 #app 挂载节点');
 }
+
+initGameTooltip();
 
 const engine = new GameEngine();
 
@@ -15,6 +18,9 @@ const bossKeyView = new BossKeyView(() => {
 });
 
 function setBossKey(active: boolean): void {
+  if (active) {
+    hideGameTooltip();
+  }
   bossKeyView.setActive(active);
   appView.setDisguised(active);
   engine.setDisguised(active);

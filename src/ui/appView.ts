@@ -77,6 +77,7 @@ import { dismissConfirmModal, showConfirmModal } from './confirmModal';
 import { FloorJumpModal } from './floorJumpModal';
 import { formatDuration, formatModifier, formatNum, formatPct } from './format';
 import { TalentTreeModal } from './talentTreeModal';
+import { setElementTooltip } from './tooltip';
 import { TowerModal } from './towerModal';
 
 type SideTab = 'bag' | 'skills' | 'cultivate' | 'refine';
@@ -877,6 +878,10 @@ export class AppView {
     this.talentAscTagEl.classList.toggle('visible', showAsc);
     this.talentAscTagEl.classList.toggle('is-record', showAsc && badges.ascensionIsRecord);
     this.talentBtnEl.classList.toggle('asc-record-glow', showAsc && badges.ascensionIsRecord);
+    const nextTalentTip = showAsc
+      ? `道果星图 · 兵解飞升\n当前可飞升获得 +${formatNum(badges.ascensionPoints)} 道果${badges.ascensionIsRecord ? '（含破纪录首通奖）' : ''}\n可用未分配星点：${availPts} 点`
+      : `道果星图\n当前可用星点：${availPts} 点\n点击查看星图脉络与飞升进度`;
+    setElementTooltip(this.talentBtnEl, nextTalentTip);
 
     this.towerBtnEl.classList.toggle('trial-ready', badges.trialsReady);
     this.towerReadyDotEl.classList.toggle('on', badges.trialsReady);
@@ -1000,7 +1005,7 @@ export class AppView {
       this.waveBadgeEl.classList.toggle('is-leap', false);
       this.waveBadgeEl.classList.toggle('clickable', false);
       this.waveBadgeEl.disabled = true;
-      this.waveBadgeEl.title = '';
+      setElementTooltip(this.waveBadgeEl, '');
       this.floorPrevBtn.disabled = true;
       this.floorNextBtn.disabled = true;
       this.stageControlsEl.classList.add('in-trial');
@@ -1053,11 +1058,14 @@ export class AppView {
       );
       this.waveBadgeEl.classList.toggle('clickable', canClickToBoss);
       this.waveBadgeEl.disabled = !canClickToBoss;
-      this.waveBadgeEl.title = canClickToBoss
-        ? '点击立即跳过当前小怪波次，直接挑战本层妖王'
-        : bossRush
-          ? '直挑妖王已开启：跳过小怪波次直接迎战每层妖王'
-          : '';
+      setElementTooltip(
+        this.waveBadgeEl,
+        canClickToBoss
+          ? '点击立即跳过当前小怪波次，直接挑战本层妖王'
+          : bossRush
+            ? '直挑妖王已开启：跳过小怪波次直接迎战每层妖王'
+            : ''
+      );
       this.floorPrevBtn.disabled = save.floor <= 1;
       this.floorNextBtn.disabled = save.floor >= save.maxFloor;
       this.stageControlsEl.classList.remove('in-trial');
@@ -1067,9 +1075,12 @@ export class AppView {
     this.autoAdvBtn.classList.toggle('active', save.autoAdvance);
     this.autoAdvBtn.textContent = save.autoAdvance ? '自动冲层' : '稳健挂机';
     this.autoAdvBtn.setAttribute('aria-pressed', String(save.autoAdvance));
-    this.autoAdvBtn.title = save.autoAdvance
-      ? '已开启自动冲层：击败妖王后自动进入下一层（战力碾压时自动连跃多层）；点击切换为原地稳健挂机'
-      : '当前已暂停自动冲层：击败妖王后留在本层循环挂机；点击开启自动冲层';
+    setElementTooltip(
+      this.autoAdvBtn,
+      save.autoAdvance
+        ? '已开启自动冲层：击败妖王后自动进入下一层（战力碾压时自动连跃多层）；点击切换为原地稳健挂机'
+        : '当前已暂停自动冲层：击败妖王后留在本层循环挂机；点击开启自动冲层'
+    );
     const bossRushOn = Boolean(save.bossRush);
     this.bossRushBtnEl.classList.toggle('active', bossRushOn);
     this.bossRushBtnEl.setAttribute('aria-pressed', String(bossRushOn));
@@ -1228,14 +1239,17 @@ export class AppView {
               if (forgeBtn.textContent !== nextForgeTxt) forgeBtn.textContent = nextForgeTxt;
               const disabled = save.stones < forgeCost;
               if (forgeBtn.disabled !== disabled) forgeBtn.disabled = disabled;
+              setElementTooltip(forgeBtn, `单次炼宝 · 消耗 ${formatNum(forgeCost)} 灵石`);
             }
             const forgeTenBtn = this.sideBodyEl.querySelector<HTMLButtonElement>('[data-act="forge-ten"]');
             if (forgeTenBtn) {
               const forge10Cost = this.engine.getForgeBatchCost(10);
               const disabled10 = save.stones < forge10Cost;
               if (forgeTenBtn.disabled !== disabled10) forgeTenBtn.disabled = disabled10;
-              const nextTitle = `十连炼宝（自动适配穿戴等级与自动炼化）· 消耗 ${formatNum(forge10Cost)} 灵石`;
-              if (forgeTenBtn.title !== nextTitle) forgeTenBtn.title = nextTitle;
+              setElementTooltip(
+                forgeTenBtn,
+                `十连炼宝（自动适配穿戴等级与自动炼化）· 消耗 ${formatNum(forge10Cost)} 灵石`
+              );
             }
           }
         }
@@ -2698,7 +2712,7 @@ export class AppView {
           <div class="modal-card" data-save-modal>
             <div class="modal-head-row">
               <h2 class="serif">设置</h2>
-              <span class="version-tag mono">V0.5.1</span>
+              <span class="version-tag mono">V0.5.2</span>
             </div>
 
             <div class="setting-row">

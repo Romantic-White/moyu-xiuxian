@@ -18,6 +18,7 @@ import {
   type TalentNodeDef,
 } from '../game/talents';
 import { dismissConfirmModal, showConfirmModal } from './confirmModal';
+import { setElementTooltip } from './tooltip';
 
 export class TalentTreeModal {
   private canvas: HTMLCanvasElement | null = null;
@@ -377,7 +378,10 @@ export class TalentTreeModal {
     this.lastMetaSig = metaSig;
     if (this.ptsBadgeEl) {
       this.ptsBadgeEl.innerHTML = `可用 <strong class="accent-jade">${avail}</strong> · 已耗 <span>${spent}</span>/${TALENT_TREE.totalCost}点 · ${nodeCnt}/${TALENT_TREE.nodes.length - 1}星`;
-      this.ptsBadgeEl.title = '星图道果点仅通过右上角「兵解飞升」获取（最高层数达 50 层起可飞升）';
+      setElementTooltip(
+        this.ptsBadgeEl,
+        '星图道果点仅通过右上角「兵解飞升」获取（最高层数达 50 层起可飞升）'
+      );
     }
     if (this.resetBtnEl) {
       this.resetBtnEl.disabled = spent <= 0;
@@ -387,10 +391,12 @@ export class TalentTreeModal {
       this.autoAllocBtnEl.disabled = plan.count === 0;
       this.autoAllocBtnEl.classList.toggle('ready', plan.count > 0);
       this.autoAllocBtnEl.textContent = plan.count > 0 ? `一键加点 (+${plan.count}星)` : '一键加点';
-      this.autoAllocBtnEl.title =
+      setElementTooltip(
+        this.autoAllocBtnEl,
         plan.count > 0
           ? `按从内到外顺序自动点亮 ${plan.count} 颗星辰（消耗 ${plan.cost} 点道果）`
-          : '道果不足，请通过右上角「兵解飞升」获取星图点数';
+          : '道果不足，请通过右上角「兵解飞升」获取星图点数'
+      );
     }
     if (this.ascBtnEl) {
       const pv = calcAscensionPreview(this.engine.save);
@@ -401,10 +407,16 @@ export class TalentTreeModal {
       this.ascBtnEl.classList.toggle('quota-exhausted', noGainBlocked);
       if (!pv.canAscend) {
         this.ascBtnEl.textContent = `飞升(${this.engine.save.maxFloor}/${pv.minFloorRequired}层)`;
-        this.ascBtnEl.title = `本轮最高层达第 ${pv.minFloorRequired} 层即可兵解飞升（历史最高层的 50%，最低 50 层）`;
+        setElementTooltip(
+          this.ascBtnEl,
+          `本轮最高层达第 ${pv.minFloorRequired} 层即可兵解飞升（历史最高层的 50%，最低 50 层）`
+        );
       } else if (noGainBlocked) {
         this.ascBtnEl.textContent = `轮回已满 · 冲${pv.bracketResetTarget}层`;
-        this.ascBtnEl.title = `本层段圆满轮回已领满 (${pv.bracketUsed}/${pv.bracketQuota}) · 冲至第 ${pv.bracketResetTarget} 层解锁下一阶满额轮回与巨额破纪录道果`;
+        setElementTooltip(
+          this.ascBtnEl,
+          `本层段圆满轮回已领满 (${pv.bracketUsed}/${pv.bracketQuota}) · 冲至第 ${pv.bracketResetTarget} 层解锁下一阶满额轮回与巨额破纪录道果`
+        );
       } else {
         this.ascBtnEl.textContent =
           pv.recordPointsGain > 0
@@ -415,7 +427,10 @@ export class TalentTreeModal {
           : pv.willRefreshBracket
             ? `跨入第 ${pv.bracketResetTarget} 层新阶，飞升后刷新 ${pv.bracketQuota}/${pv.bracketQuota} 次圆满轮回额度`
             : `圆满轮回余 ${pv.bracketRemaining}/${pv.bracketQuota} 次（冲至第 ${pv.bracketResetTarget} 层刷新）`;
-        this.ascBtnEl.title = `本次飞升获 +${pv.pointsGain} 点道果（${pv.recordPointsGain > 0 ? `破纪录首通 +${pv.recordPointsGain} · ` : ''}轮回 +${pv.repeatPointsGain} · 深潜 ${pv.depthPct}%），轮回乘区 ×${pv.nextAscensionMult.toFixed(2)} · ${bracketTip}`;
+        setElementTooltip(
+          this.ascBtnEl,
+          `本次飞升获 +${pv.pointsGain} 点道果（${pv.recordPointsGain > 0 ? `破纪录首通 +${pv.recordPointsGain} · ` : ''}轮回 +${pv.repeatPointsGain} · 深潜 ${pv.depthPct}%），轮回乘区 ×${pv.nextAscensionMult.toFixed(2)} · ${bracketTip}`
+        );
       }
     }
     this.renderStatsSummary();
