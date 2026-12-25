@@ -465,7 +465,7 @@ export class GameEngine {
     while (guard < 200 && !isAtTribulationCap(this.save.playerLevel, this.save.tribulationStage)) {
       const req = getQiRequired(this.save.playerLevel, this.save.tribulationStage);
       if (this.save.qi < req) break;
-      this.save.qi -= req;
+      this.save.qi = safeSub(this.save.qi, req);
       this.save.playerLevel += 1;
       leveled = true;
       guard += 1;
@@ -624,7 +624,7 @@ export class GameEngine {
 
     if (Math.random() >= cfg.successRate) {
       const loss = Math.max(1, Math.round(cost * cfg.failLossRatio));
-      this.save.qi = Math.max(0, this.save.qi - loss);
+      this.save.qi = safeSub(this.save.qi, loss);
       this.save.breakthroughFailStreak = streak + 1;
       const nextRatePct = Math.round(
         getBreakthroughConfig(this.save.playerLevel, this.save.breakthroughFailStreak).successRate * 100
@@ -638,10 +638,13 @@ export class GameEngine {
     }
 
     const prevLevel = this.save.playerLevel;
-    this.save.qi -= cost;
+    this.save.qi = safeSub(this.save.qi, cost);
     this.save.breakthroughFailStreak = 0;
-    this.save.tribulationStage += 1;
     this.save.playerLevel += 1;
+    this.save.tribulationStage = Math.max(
+      this.save.tribulationStage + 1,
+      Math.floor(this.save.playerLevel / 100)
+    );
 
     if (prevLevel < AUTO_BREAKTHROUGH_UNLOCK_LEVEL && this.save.playerLevel >= AUTO_BREAKTHROUGH_UNLOCK_LEVEL) {
       this.save.autoBreakthrough = true;

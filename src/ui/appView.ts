@@ -248,7 +248,7 @@ export class AppView {
             <div class="mini-bar-track"><div class="bar-fill hp-fill" data-ref="mini-hp-fill"></div></div>
             <div class="mini-bar-track"><div class="bar-fill qi-fill" data-ref="mini-qi-fill"></div></div>
           </div>
-          <button class="break-btn mini-break-btn" type="button" data-ref="mini-break-btn" data-action="breakthrough">突破</button>
+          <button class="break-btn mini-break-btn" type="button" data-ref="mini-break-btn">突破</button>
         </div>
 
         <main class="workspace">
@@ -295,7 +295,7 @@ export class AppView {
                         <div class="bar-fill qi-fill" data-ref="qi-fill"></div>
                       </div>
                     </div>
-                    <button class="break-btn" type="button" data-action="breakthrough">突破</button>
+                    <button class="break-btn" type="button" data-ref="breakthrough-btn" data-action="breakthrough">突破</button>
                     <button class="auto-break-btn hidden" type="button" data-action="toggle-auto-break">自动</button>
                   </div>
                 </div>
@@ -376,7 +376,7 @@ export class AppView {
     this.playerShieldFillEl = q('[data-ref="player-shield-fill"]');
     this.qiTextEl = q('[data-ref="qi-text"]');
     this.qiFillEl = q('[data-ref="qi-fill"]');
-    this.breakthroughBtn = q('[data-action="breakthrough"]');
+    this.breakthroughBtn = q<HTMLButtonElement>('[data-ref="breakthrough-btn"]');
     this.autoBreakBtn = q('[data-action="toggle-auto-break"]');
 
     this.enemyNameEl = q('[data-ref="enemy-name"]');
