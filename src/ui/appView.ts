@@ -1421,11 +1421,109 @@ export class AppView {
     `;
   }
 
-  private getEquipmentIconUrl(item: Pick<EquipmentItem, 'slot' | 'setId'>, baseUrl?: string): string {
+  /** 根据装备槽位、名称关键字与套装五行属性匹配 36 款专属高清像素装备配图（同槽位 6 种独立外观） */
+  private getEquipmentIconUrl(
+    item: Pick<EquipmentItem, 'slot' | 'name' | 'setId'>,
+    baseUrl?: string
+  ): string {
     const base = baseUrl ?? (import.meta.env.BASE_URL || './');
-    return item.setId
-      ? `${base}icons/equip/set_${item.setId}.png`
-      : `${base}icons/equip/slot_${item.slot}.png`;
+    const name = item.name || '';
+    const slot = item.slot;
+
+    const matchByRules = (rules: Array<[RegExp, number]>): number | null => {
+      for (const [re, idx] of rules) {
+        if (re.test(name)) return idx;
+      }
+      return null;
+    };
+
+    let variant: number | null = null;
+    switch (slot) {
+      case 'weapon':
+        variant = matchByRules([
+          [/剑匣|剑魄|古剑|含光/, 4],
+          [/霜|寒|冰|沧澜/, 2],
+          [/重剑|赤|焚|诛仙|血/, 3],
+          [/破军|斩龙|干将|问天|龙|戟/, 5],
+          [/紫霄|星陨|星|流光|惊鸿|仙锋|矛/, 6],
+          [/青莲|青冥|飞剑|道剑|长剑|灵刃|太阿|承影|神剑|青竹/, 1],
+        ]);
+        break;
+      case 'armor':
+        variant = matchByRules([
+          [/鹤氅|羽衣|霞帔|霓裳|九华/, 2],
+          [/龙鳞|神铠|灵甲|金缕/, 3],
+          [/紫霞|星纱|太虚|仙裳/, 4],
+          [/玄墨|赤凰|玄冥|战袍|玄衫/, 5],
+          [/冰蚕|素雪|天蚕|沧溟|碧霄/, 6],
+          [/云纹|青丝|流云|八卦|太清|道袍|道衣|云衣|法衣/, 1],
+        ]);
+        break;
+      case 'seal':
+        variant = matchByRules([
+          [/护心镜|宝镜|玄鉴|护心/, 1],
+          [/玉玺|昊天|昆仑|九鼎/, 2],
+          [/番天印|金印|天印|镇岳|盘古/, 3],
+          [/镇魂碑|镇魂|伏魔|道徽/, 4],
+          [/阵盘|八卦|乾坤|天罡|山河/, 5],
+          [/灵盾|玄武|灵龟|金刚|不动|镇海/, 6],
+        ]);
+        break;
+      case 'jade':
+        variant = matchByRules([
+          [/玉环|神璧|灵珏|心珏|瑶池/, 2],
+          [/玉符|玉简|灵圭|太清|清虚/, 3],
+          [/道珠|玉髓|冰心|寒髓|玄冰|凝神/, 4],
+          [/赤炎|朱雀|魂玉|白虎/, 5],
+          [/紫薇|星辰|天机|苍穹|道坠|灵犀|九窍/, 6],
+          [/玉佩|墨翠|温润|碧落|青龙/, 1],
+        ]);
+        break;
+      case 'boots':
+        variant = matchByRules([
+          [/御风|乘风|疾风|风靴|飞履|轻靴|凌波/, 2],
+          [/惊雷|追电|神靴|登霄/, 3],
+          [/逐月|踏星|星靴|幻影|步虚/, 4],
+          [/游龙|霞履|轻鸿|缩地/, 5],
+          [/逍遥|青冥|道履|灵履|步靴|流履|御虚/, 6],
+          [/踏云|流云|云履|仙靴|鹤影/, 1],
+        ]);
+        break;
+      case 'artifact':
+        variant = matchByRules([
+          [/葫芦|紫金|乾坤袋|落宝/, 1],
+          [/丹鼎|玄黄|山河|混元/, 2],
+          [/宝塔|玲珑|万寿|仙幡/, 3],
+          [/神钟|东皇|定海|玉笛/, 4],
+          [/宝莲|造化|太极|阴阳|浮尘|道图/, 5],
+          [/青灯|神灯|九幽|星盘|紫微|天机|星河|混沌/, 6],
+        ]);
+        break;
+    }
+
+    if (variant === null && item.setId) {
+      const setAffinity: Record<string, Record<EquipmentItem['slot'], number>> = {
+        qinglian: { weapon: 1, armor: 1, seal: 5, jade: 1, boots: 2, artifact: 5 },
+        jiuxiao: { weapon: 6, armor: 4, seal: 3, jade: 6, boots: 3, artifact: 4 },
+        xuanwu: { weapon: 5, armor: 3, seal: 6, jade: 2, boots: 6, artifact: 2 },
+        taixu: { weapon: 6, armor: 4, seal: 5, jade: 6, boots: 4, artifact: 6 },
+        chiyan: { weapon: 3, armor: 5, seal: 3, jade: 5, boots: 5, artifact: 2 },
+        youming: { weapon: 3, armor: 5, seal: 4, jade: 5, boots: 6, artifact: 6 },
+        xuanbing: { weapon: 2, armor: 6, seal: 1, jade: 4, boots: 1, artifact: 5 },
+        hongmeng: { weapon: 5, armor: 2, seal: 2, jade: 3, boots: 5, artifact: 3 },
+      };
+      variant = setAffinity[item.setId]?.[slot] ?? null;
+    }
+
+    if (variant === null) {
+      let hash = 0;
+      for (let i = 0; i < name.length; i += 1) {
+        hash = (hash * 31 + name.charCodeAt(i)) | 0;
+      }
+      variant = (Math.abs(hash) % 6) + 1;
+    }
+
+    return `${base}icons/equip/eq_${slot}_${variant}.png`;
   }
 
   private renderItemCard(item: EquipmentItem, delta: number): string {
