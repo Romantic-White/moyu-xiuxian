@@ -726,14 +726,14 @@ function computeStatsFromSnapshot(
 
   const overflowHpMult = 1 + Math.log1p(Math.max(0, rawDr + rawLs - 1.0)) * 0.18;
 
-  // 四桶汇总：桶 2（境界×修行池）× 桶 3（构筑收藏含皮肤收藏乘区）× 桶 4（飞升×历练制霸）× 精通微增（全链路防溢出）
+  // 四桶汇总：桶 2（境界×修行池）× 桶 3（构筑收藏：图鉴 × 星图 × 套装 × 猎场巅峰 × 法相收藏）× 桶 4（飞升×历练制霸）× 精通微增
   const buildDmgMult = safeMul(
-    1 + (bestiary.dmgMult - 1) + (talent.dmgMult - 1),
+    safeMul(bestiary.dmgMult, talent.dmgMult, SAFE_STAT_CAP),
     setDmgMult * huntApexMult * skinCollectionMult,
     SAFE_STAT_CAP
   );
   const buildHpMult = safeMul(
-    1 + (bestiary.hpMult - 1) + (talent.hpMult - 1),
+    safeMul(bestiary.hpMult, talent.hpMult, SAFE_STAT_CAP),
     setHpMult * huntApexMult * skinCollectionMult,
     SAFE_STAT_CAP
   );

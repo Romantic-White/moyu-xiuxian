@@ -1,4 +1,5 @@
 import { formatNum } from '../ui/format';
+import { getBestiaryStar } from './bestiary';
 import {
   calcArmorMitigation,
   ELEMENT_SYNERGY_MAP,
@@ -578,8 +579,19 @@ function handleSingleEnemyKill(
   save.stones = safeAdd(save.stones, stoneGain, SAFE_RESOURCE_CAP);
   save.herbs = safeAdd(save.herbs, herbGain, SAFE_RESOURCE_CAP);
   save.totalKills += 1;
-  save.bestiary[enemy.bestiaryId] =
-    (save.bestiary[enemy.bestiaryId] ?? 0) + (enemy.isMutant ? 3 : 1);
+  const prevBestiaryKills = save.bestiary[enemy.bestiaryId] ?? 0;
+  const nextBestiaryKills = prevBestiaryKills + (enemy.isMutant ? 3 : 1);
+  save.bestiary[enemy.bestiaryId] = nextBestiaryKills;
+  const isExclusiveBestiary =
+    enemy.towerStage !== undefined ||
+    enemy.challengeMode === 'sword' ||
+    enemy.challengeMode === 'hunt';
+  if (
+    getBestiaryStar(nextBestiaryKills, isExclusiveBestiary) >
+    getBestiaryStar(prevBestiaryKills, isExclusiveBestiary)
+  ) {
+    cb.onStatsDirty?.();
+  }
 
   cb.onVisual({
     type: 'enemy_death',
