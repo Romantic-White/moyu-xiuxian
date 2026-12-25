@@ -95,7 +95,11 @@ export type PlayerSkinId =
   | 'beast_sovereign'
   | 'astral_monarch'
   | 'asura_blood'
-  | 'primordial_lord';
+  | 'primordial_lord'
+  | 'friend_linglin'
+  | 'friend_qi777'
+  | 'friend_yandiancan'
+  | 'friend_layu';
 
 export type MonsterShape =
   | 'fox'
@@ -286,6 +290,7 @@ export interface SaveData {
   daoName: string;
   playerLevel: number; // 道行等级 Lv.1 ~ 无限（每 100 级一次大劫突破）
   tribulationStage: number; // 已完成的渡劫次数（0, 1, 2...）
+  highestTribulationStage?: number; // 历史最高已渡劫阶（飞升重爬已渡之劫极速必成）
   qi: number;
   stones: number;
   herbs: number;
@@ -324,6 +329,8 @@ export interface SaveData {
   ascensionCount: number;
   ascensionPoints: number;
   ascensionBestFloor: number;
+  ascensionBracketUsed?: number; // 当前层段已消耗的「圆满轮回」满额次数（0~3）
+  ascensionBracketFloor?: number; // 上次重置「圆满轮回」额度的基准历史层数
   towerCleared: number; // 已通关镇妖塔最高关数
   herbCleared: number; // 已通关灵药秘境（妖潮护丹）最高关数
   swordCleared: number; // 已通关古剑试炼（20秒极速斩碑）最高关数
@@ -335,6 +342,7 @@ export interface SaveData {
   activeSkin?: PlayerSkinId; // 当前穿戴道尊法相皮肤
   unlockedSkins?: PlayerSkinId[]; // 已解锁皮肤清单（解锁即永久生效收藏加成）
   achievements?: string[]; // 已达成成就 ID 列表
+  redeemedCodes?: string[]; // 已领取的本地兑换码列表（每个存档限领一次）
   numberFormat: NumberFormatMode;
   lastSavedAt: number;
   createdAt: number;
@@ -386,14 +394,17 @@ export interface OfflineReport {
   elapsedSec: number;
   capped: boolean;
   floor: number;
+  floorBefore?: number;
   levelBefore: number;
   levelAfter: number;
+  tribulationsCleared?: number;
   kills: number;
   qiGained: number;
   stonesGained: number;
   herbsGained: number;
   itemsKept: EquipmentItem[];
   itemsSalvaged: number;
+  overflowDropsSalvaged?: number;
   salvageStones: number;
 }
 

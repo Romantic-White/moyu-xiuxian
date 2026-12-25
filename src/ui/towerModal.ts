@@ -19,6 +19,28 @@ import { SAFE_RESOURCE_CAP, safeMul } from '../game/mathSafe';
 import type { ChallengeMode } from '../game/types';
 import { formatNum } from './format';
 
+function renderReadinessPill(playerPower: number, recPower: number): string {
+  const ratio = recPower > 0 ? playerPower / recPower : 999;
+  if (ratio >= 1.15) {
+    return `<span class="trial-ready-pill safe" title="当前战力约为推荐战力的 ${ratio.toFixed(2)} 倍">稳过</span>`;
+  }
+  if (ratio >= 0.78) {
+    return `<span class="trial-ready-pill try" title="当前战力约为推荐战力的 ${Math.round(ratio * 100)}%">可试</span>`;
+  }
+  return `<span class="trial-ready-pill low" title="当前战力约为推荐战力的 ${Math.round(ratio * 100)}%">战力不足</span>`;
+}
+
+function hasReadyFixedStage(
+  mode: ChallengeMode,
+  cleared: number,
+  fixedTotal: number,
+  playerPower: number
+): boolean {
+  if (cleared >= fixedTotal) return false;
+  const recPower = getTrialRecommendedPower(mode, cleared + 1);
+  return recPower > 0 && playerPower / recPower >= 1.0;
+}
+
 export class TowerModal {
   private activeMode: ChallengeMode = 'tower';
   private lastRenderedMode: ChallengeMode | null = null;
@@ -27,6 +49,7 @@ export class TowerModal {
   private onCloseRef: (() => void) | null = null;
   private onStartTrialRef: ((mode: ChallengeMode, stage: number) => void) | null = null;
   private lastProgText = '';
+  private lastPowerText = '';
   private lastHeadActionsHtml = '';
   private lastTabsHtml = '';
   private lastRuleText = '';
@@ -41,6 +64,7 @@ export class TowerModal {
             <div class="bestiary-title-wrap">
               <h2 class="serif">秘境历练 · 四大试炼</h2>
               <span class="version-tag mono" data-tower-prog></span>
+              <span class="tower-power-pill mono" data-tower-power></span>
             </div>
             <div class="tower-head-actions" data-tower-head-actions></div>
           </div>
@@ -56,6 +80,7 @@ export class TowerModal {
 
     this.lastRenderedMode = null;
     this.lastProgText = '';
+    this.lastPowerText = '';
     this.lastHeadActionsHtml = '';
     this.lastTabsHtml = '';
     this.lastRuleText = '';
@@ -126,6 +151,7 @@ export class TowerModal {
     this.lastRenderedMode = this.activeMode;
 
     const save = engine.save;
+    const playerPower = Math.max(0, engine.stats.combatPower);
     const activeCh = engine.runtime.activeChallenge;
     const base = import.meta.env.BASE_URL || './';
     const record = save.bestiary ?? {};
@@ -137,11 +163,35 @@ export class TowerModal {
     const formatTabProg = (cleared: number, fixedTotal: number): string =>
       cleared > fixedTotal ? `${fixedTotal}+${cleared - fixedTotal}` : `${cleared}/${fixedTotal}`;
 
-    const modeTabs: Array<{ id: ChallengeMode; name: string; prog: string; sub: string }> = [
-      { id: 'tower', name: '镇妖塔', prog: formatTabProg(towerCleared, TOWER_STAGES.length), sub: '被动 · 灵兽 · 至尊图鉴' },
-      { id: 'herb', name: '灵药秘境', prog: formatTabProg(herbCleared, HERB_TRIALS.length), sub: '妖潮连战 · 解锁古丹方' },
-      { id: 'sword', name: '古剑试炼', prog: formatTabProg(swordCleared, SWORD_TRIALS.length), sub: '20s竞速 · 解锁主动神通' },
-      { id: 'hunt', name: '洪荒猎场', prog: formatTabProg(huntCleared, HUNT_TRIALS.length), sub: '双王夹击 · 灵兽/被动/终极增幅' },
+    const modeTabs: Array<{ id: ChallengeMode; name: string; prog: string; sub: string; readyDot: boolean }> = [
+      {
+        id: 'tower',
+        name: '镇妖塔',
+        prog: formatTabProg(towerCleared, TOWER_STAGES.length),
+        sub: '被动 · 灵兽 · 至尊图鉴',
+        readyDot: hasReadyFixedStage('tower', towerCleared, TOWER_STAGES.length, playerPower),
+      },
+      {
+        id: 'herb',
+        name: '灵药秘境',
+        prog: formatTabProg(herbCleared, HERB_TRIALS.length),
+        sub: '妖潮连战 · 解锁古丹方',
+        readyDot: hasReadyFixedStage('herb', herbCleared, HERB_TRIALS.length, playerPower),
+      },
+      {
+        id: 'sword',
+        name: '古剑试炼',
+        prog: formatTabProg(swordCleared, SWORD_TRIALS.length),
+        sub: '20s竞速 · 解锁主动神通',
+        readyDot: hasReadyFixedStage('sword', swordCleared, SWORD_TRIALS.length, playerPower),
+      },
+      {
+        id: 'hunt',
+        name: '洪荒猎场',
+        prog: formatTabProg(huntCleared, HUNT_TRIALS.length),
+        sub: '双王夹击 · 灵兽/被动/终极增幅',
+        readyDot: hasReadyFixedStage('hunt', huntCleared, HUNT_TRIALS.length, playerPower),
+      },
     ];
 
     const tabsHtml = modeTabs
@@ -149,7 +199,7 @@ export class TowerModal {
         (t) => `
         <button class="trial-mode-tab ${this.activeMode === t.id ? 'active' : ''}" type="button" data-trial-tab="${t.id}">
           <div class="trial-tab-top">
-            <strong>${t.name}</strong>
+            <span class="trial-tab-title"><strong>${t.name}</strong>${t.readyDot ? '<span class="trial-tab-ready-dot" title="下一阶战力已达标，可稳过"></span>' : ''}</span>
             <span class="mono">${t.prog}</span>
           </div>
           <small>${t.sub}</small>
@@ -168,15 +218,28 @@ export class TowerModal {
         const nextEndless = towerCleared + 1;
         const cfg = getTowerStageConfig(nextEndless);
         const dropMeta = RARITIES[cfg.minDropRarity];
-        const recPow = formatNum(getTrialRecommendedPower('tower', nextEndless));
+        const recPowNum = getTrialRecommendedPower('tower', nextEndless);
+        const recPow = formatNum(recPowNum);
+        const readyPill = renderReadinessPill(playerPower, recPowNum);
         const isCurrentEndless = activeCh?.mode === 'tower' && activeCh.stage === nextEndless;
+        const isCurrentFarm = activeCh?.mode === 'tower' && activeCh.stage === towerCleared;
+        const farmBtn =
+          towerCleared > TOWER_STAGES.length
+            ? `<button class="act-btn primary" type="button" data-trial-go="tower:${towerCleared}" ${isCurrentFarm ? 'disabled' : ''}>${isCurrentFarm ? '重刷中' : `重刷第 ${towerCleared} 阶`}</button>`
+            : '';
         extraBar = `
           <div class="tower-endless-bar">
             <div class="tower-endless-info">
-              <strong class="serif" style="color:#ffe875">无尽镇妖已开启 · 第 ${nextEndless} 重【${cfg.name}】</strong>
+              <div class="tower-endless-title-row">
+                <strong class="serif" style="color:#ffe875">无尽镇妖已开启 · 第 ${nextEndless} 重【${cfg.name}】</strong>
+                ${readyPill}
+              </div>
               <span class="mono">推荐 ${cfg.recommendedFloor}层 · 战力 ${recPow} · 保底<em style="color:${dropMeta.color};font-style:normal">${dropMeta.name}</em></span>
             </div>
-            <button class="act-btn gold" type="button" data-trial-go="tower:${nextEndless}" ${isCurrentEndless ? 'disabled' : ''}>${isCurrentEndless ? '激战中' : `挑战第 ${nextEndless} 重`}</button>
+            <div class="tower-endless-actions">
+              ${farmBtn}
+              <button class="act-btn gold" type="button" data-trial-go="tower:${nextEndless}" ${isCurrentEndless ? 'disabled' : ''}>${isCurrentEndless ? '激战中' : `挑战第 ${nextEndless} 重`}</button>
+            </div>
           </div>
         `;
       }
@@ -189,7 +252,9 @@ export class TowerModal {
         const stars = getBestiaryStar(kills, true);
         const starStr = '★'.repeat(stars) + '☆'.repeat(5 - stars);
         const dropMeta = RARITIES[cfg.minDropRarity];
-        const recPow = formatNum(getTrialRecommendedPower('tower', cfg.stage));
+        const recPowNum = getTrialRecommendedPower('tower', cfg.stage);
+        const recPow = formatNum(recPowNum);
+        const readyPill = renderReadinessPill(playerPower, recPowNum);
         const filterStyle =
           cfg.hue || (cfg.sat && cfg.sat !== 1)
             ? `filter:hue-rotate(${cfg.hue ?? 0}deg) saturate(${cfg.sat ?? 1})`
@@ -213,7 +278,10 @@ export class TowerModal {
             <div class="tower-card-body">
               <div class="tower-card-head">
                 <strong style="color:${isUnlocked ? cfg.color : 'var(--ink-muted)'}">${cfg.name}</strong>
-                ${statusBadge}
+                <div class="tower-head-badges">
+                  ${readyPill}
+                  ${statusBadge}
+                </div>
               </div>
               <div class="tower-meta-row mono">
                 <span>推荐 ${cfg.recommendedFloor}层 · 战力 ${recPow}</span>
@@ -239,7 +307,9 @@ export class TowerModal {
       if (herbCleared >= HERB_TRIALS.length) {
         const nextEndless = herbCleared + 1;
         const cfg = getHerbTrialConfig(nextEndless);
-        const recPow = formatNum(getTrialRecommendedPower('herb', nextEndless));
+        const recPowNum = getTrialRecommendedPower('herb', nextEndless);
+        const recPow = formatNum(recPowNum);
+        const readyPill = renderReadinessPill(playerPower, recPowNum);
         const isCurrentNext = activeCh?.mode === 'herb' && activeCh.stage === nextEndless;
         const isCurrentFarm = activeCh?.mode === 'herb' && activeCh.stage === herbCleared;
         const farmBtn =
@@ -249,10 +319,13 @@ export class TowerModal {
         extraBar = `
           <div class="tower-endless-bar">
             <div class="tower-endless-info">
-              <strong class="serif" style="color:#82d99b">无尽药境已开启 · 第 ${nextEndless} 阶【${cfg.name}】</strong>
+              <div class="tower-endless-title-row">
+                <strong class="serif" style="color:#82d99b">无尽药境已开启 · 第 ${nextEndless} 阶【${cfg.name}】</strong>
+                ${readyPill}
+              </div>
               <span class="mono">推荐 ${cfg.recommendedFloor}层 · 战力 ${recPow} · 首通 +${formatNum(cfg.herbReward)}灵草 · 重刷 +${formatNum(cfg.repeatHerbReward)}灵草</span>
             </div>
-            <div style="display:flex;gap:8px;flex-shrink:0">
+            <div class="tower-endless-actions">
               ${farmBtn}
               <button class="act-btn gold" type="button" data-trial-go="herb:${nextEndless}" ${isCurrentNext ? 'disabled' : ''}>${isCurrentNext ? '激战中' : `挑战第 ${nextEndless} 阶`}</button>
             </div>
@@ -263,7 +336,9 @@ export class TowerModal {
         const isCleared = cfg.stage <= herbCleared;
         const isUnlocked = cfg.stage <= herbCleared + 1;
         const isCurrent = activeCh?.mode === 'herb' && activeCh.stage === cfg.stage;
-        const recPow = formatNum(getTrialRecommendedPower('herb', cfg.stage));
+        const recPowNum = getTrialRecommendedPower('herb', cfg.stage);
+        const recPow = formatNum(recPowNum);
+        const readyPill = renderReadinessPill(playerPower, recPowNum);
         const statusBadge = isCurrent
           ? `<span class="tower-badge fighting">护丹中</span>`
           : isCleared
@@ -290,7 +365,10 @@ export class TowerModal {
             <div class="tower-card-body">
               <div class="tower-card-head">
                 <strong style="color:${isUnlocked ? cfg.color : 'var(--ink-muted)'}">${cfg.name}</strong>
-                ${statusBadge}
+                <div class="tower-head-badges">
+                  ${readyPill}
+                  ${statusBadge}
+                </div>
               </div>
               <div class="tower-meta-row mono">
                 <span>推荐 ${cfg.recommendedFloor}层 · 战力 ${recPow}</span>
@@ -315,7 +393,9 @@ export class TowerModal {
       if (swordCleared >= SWORD_TRIALS.length) {
         const nextEndless = swordCleared + 1;
         const cfg = getSwordTrialConfig(nextEndless);
-        const recPow = formatNum(getTrialRecommendedPower('sword', nextEndless));
+        const recPowNum = getTrialRecommendedPower('sword', nextEndless);
+        const recPow = formatNum(recPowNum);
+        const readyPill = renderReadinessPill(playerPower, recPowNum);
         const bonusStones = formatNum(
           Math.round(safeMul(getTrialStoneReward('sword', nextEndless), 1.5, SAFE_RESOURCE_CAP))
         );
@@ -323,13 +403,24 @@ export class TowerModal {
           Math.round(safeMul(getTrialQiReward('sword', nextEndless), 1.5, SAFE_RESOURCE_CAP))
         );
         const isCurrentEndless = activeCh?.mode === 'sword' && activeCh.stage === nextEndless;
+        const isCurrentFarm = activeCh?.mode === 'sword' && activeCh.stage === swordCleared;
+        const farmBtn =
+          swordCleared > SWORD_TRIALS.length
+            ? `<button class="act-btn primary" type="button" data-trial-go="sword:${swordCleared}" ${isCurrentFarm ? 'disabled' : ''}>${isCurrentFarm ? '重刷中' : `重刷第 ${swordCleared} 阶`}</button>`
+            : '';
         extraBar = `
           <div class="tower-endless-bar">
             <div class="tower-endless-info">
-              <strong class="serif" style="color:#94fff6">无尽剑碑已开启 · 第 ${nextEndless} 碑【${cfg.name}】</strong>
+              <div class="tower-endless-title-row">
+                <strong class="serif" style="color:#94fff6">无尽剑碑已开启 · 第 ${nextEndless} 碑【${cfg.name}】</strong>
+                ${readyPill}
+              </div>
               <span class="mono">推荐 ${cfg.recommendedFloor}层 · 战力 ${recPow} · ${cfg.timeLimitSec}s竞速 · +${bonusStones}灵石 +${bonusQi}修为</span>
             </div>
-            <button class="act-btn gold" type="button" data-trial-go="sword:${nextEndless}" ${isCurrentEndless ? 'disabled' : ''}>${isCurrentEndless ? '激战中' : `挑战第 ${nextEndless} 碑`}</button>
+            <div class="tower-endless-actions">
+              ${farmBtn}
+              <button class="act-btn gold" type="button" data-trial-go="sword:${nextEndless}" ${isCurrentEndless ? 'disabled' : ''}>${isCurrentEndless ? '激战中' : `挑战第 ${nextEndless} 碑`}</button>
+            </div>
           </div>
         `;
       }
@@ -337,7 +428,9 @@ export class TowerModal {
         const isCleared = cfg.stage <= swordCleared;
         const isUnlocked = cfg.stage <= swordCleared + 1;
         const isCurrent = activeCh?.mode === 'sword' && activeCh.stage === cfg.stage;
-        const recPow = formatNum(getTrialRecommendedPower('sword', cfg.stage));
+        const recPowNum = getTrialRecommendedPower('sword', cfg.stage);
+        const recPow = formatNum(recPowNum);
+        const readyPill = renderReadinessPill(playerPower, recPowNum);
         const filterStyle =
           cfg.hue || (cfg.sat && cfg.sat !== 1)
             ? `filter:hue-rotate(${cfg.hue ?? 0}deg) saturate(${cfg.sat ?? 1})`
@@ -360,7 +453,10 @@ export class TowerModal {
             <div class="tower-card-body">
               <div class="tower-card-head">
                 <strong style="color:${isUnlocked ? cfg.color : 'var(--ink-muted)'}">${cfg.name}</strong>
-                ${statusBadge}
+                <div class="tower-head-badges">
+                  ${readyPill}
+                  ${statusBadge}
+                </div>
               </div>
               <div class="tower-meta-row mono">
                 <span>推荐 ${cfg.recommendedFloor}层 · 战力 ${recPow}</span>
@@ -386,7 +482,9 @@ export class TowerModal {
         const nextEndless = huntCleared + 1;
         const cfg = getHuntTrialConfig(nextEndless);
         const dropMeta = RARITIES[cfg.minDropRarity];
-        const recPow = formatNum(getTrialRecommendedPower('hunt', nextEndless));
+        const recPowNum = getTrialRecommendedPower('hunt', nextEndless);
+        const recPow = formatNum(recPowNum);
+        const readyPill = renderReadinessPill(playerPower, recPowNum);
         const bonusStones = formatNum(
           Math.round(safeMul(getTrialStoneReward('hunt', nextEndless), 1.4, SAFE_RESOURCE_CAP))
         );
@@ -394,13 +492,24 @@ export class TowerModal {
           Math.max(8, Math.round(safeMul(getFieldMobHerb(cfg.powerScaleFloor), 18, SAFE_RESOURCE_CAP)))
         );
         const isCurrentEndless = activeCh?.mode === 'hunt' && activeCh.stage === nextEndless;
+        const isCurrentFarm = activeCh?.mode === 'hunt' && activeCh.stage === huntCleared;
+        const farmBtn =
+          huntCleared > HUNT_TRIALS.length
+            ? `<button class="act-btn primary" type="button" data-trial-go="hunt:${huntCleared}" ${isCurrentFarm ? 'disabled' : ''}>${isCurrentFarm ? '重刷中' : `重刷第 ${huntCleared} 阶`}</button>`
+            : '';
         extraBar = `
           <div class="tower-endless-bar">
             <div class="tower-endless-info">
-              <strong class="serif" style="color:#ff9e7d">无尽猎场已开启 · 第 ${nextEndless} 阶【${cfg.name}】</strong>
+              <div class="tower-endless-title-row">
+                <strong class="serif" style="color:#ff9e7d">无尽猎场已开启 · 第 ${nextEndless} 阶【${cfg.name}】</strong>
+                ${readyPill}
+              </div>
               <span class="mono">推荐 ${cfg.recommendedFloor}层 · 战力 ${recPow} · 保底<em style="color:${dropMeta.color};font-style:normal">${dropMeta.name}</em> · +${bonusStones}灵石 +${bonusHerbs}灵草</span>
             </div>
-            <button class="act-btn gold" type="button" data-trial-go="hunt:${nextEndless}" ${isCurrentEndless ? 'disabled' : ''}>${isCurrentEndless ? '激战中' : `挑战第 ${nextEndless} 阶`}</button>
+            <div class="tower-endless-actions">
+              ${farmBtn}
+              <button class="act-btn gold" type="button" data-trial-go="hunt:${nextEndless}" ${isCurrentEndless ? 'disabled' : ''}>${isCurrentEndless ? '激战中' : `挑战第 ${nextEndless} 阶`}</button>
+            </div>
           </div>
         `;
       }
@@ -409,7 +518,9 @@ export class TowerModal {
         const isUnlocked = cfg.stage <= huntCleared + 1;
         const isCurrent = activeCh?.mode === 'hunt' && activeCh.stage === cfg.stage;
         const dropMeta = RARITIES[cfg.minDropRarity];
-        const recPow = formatNum(getTrialRecommendedPower('hunt', cfg.stage));
+        const recPowNum = getTrialRecommendedPower('hunt', cfg.stage);
+        const recPow = formatNum(recPowNum);
+        const readyPill = renderReadinessPill(playerPower, recPowNum);
         const filterA =
           cfg.bossA.hue || (cfg.bossA.sat && cfg.bossA.sat !== 1)
             ? `filter:hue-rotate(${cfg.bossA.hue ?? 0}deg) saturate(${cfg.bossA.sat ?? 1})`
@@ -437,7 +548,10 @@ export class TowerModal {
             <div class="tower-card-body">
               <div class="tower-card-head">
                 <strong style="color:${isUnlocked ? cfg.bossA.color : 'var(--ink-muted)'}">${cfg.name}</strong>
-                ${statusBadge}
+                <div class="tower-head-badges">
+                  ${readyPill}
+                  ${statusBadge}
+                </div>
               </div>
               <div class="tower-meta-row mono">
                 <span>推荐 ${cfg.recommendedFloor}层 · 战力 ${recPow}</span>
@@ -512,6 +626,13 @@ export class TowerModal {
     if (progEl && headerProgressText !== this.lastProgText) {
       this.lastProgText = headerProgressText;
       progEl.textContent = headerProgressText;
+    }
+
+    const powerText = `当前战力：${formatNum(playerPower)}`;
+    const powerEl = host.querySelector<HTMLElement>('[data-tower-power]');
+    if (powerEl && powerText !== this.lastPowerText) {
+      this.lastPowerText = powerText;
+      powerEl.textContent = powerText;
     }
 
     const headActionsEl = host.querySelector<HTMLElement>('[data-tower-head-actions]');

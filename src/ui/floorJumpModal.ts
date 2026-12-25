@@ -18,11 +18,14 @@ export class FloorJumpModal {
   private onJumpCb: ((floor: number) => void) | null = null;
   private onCloseCb: (() => void) | null = null;
   private safeMax = 1;
+  private lastCurrentFloor = 1;
+  private selectedCycle: number | null = null;
 
   unmount(): void {
     this.mountedHost = null;
     this.onJumpCb = null;
     this.onCloseCb = null;
+    this.selectedCycle = null;
   }
 
   render(
@@ -37,8 +40,18 @@ export class FloorJumpModal {
     const realmCount = SECRET_REALMS.length;
     const cycleSpan = realmCount * 10;
     const currentRealmIdx = Math.floor((safeCurrent - 1) / 10) % realmCount;
+    const maxCycleNum = Math.floor((safeMax - 1) / cycleSpan) + 1;
+    const currentCycleNum = Math.floor((safeCurrent - 1) / cycleSpan) + 1;
+
+    if (this.selectedCycle === null) {
+      this.selectedCycle = currentCycleNum;
+    } else {
+      this.selectedCycle = Math.max(1, Math.min(maxCycleNum, this.selectedCycle));
+    }
+    const activeCycle = this.selectedCycle;
 
     this.safeMax = safeMax;
+    this.lastCurrentFloor = safeCurrent;
     this.onJumpCb = onJump;
     this.onCloseCb = onClose;
 
@@ -89,25 +102,39 @@ export class FloorJumpModal {
 
     const curPct = Math.max(1, Math.min(100, Math.round((safeCurrent / safeMax) * 100)));
 
+    const cycleOffset = (activeCycle - 1) * cycleSpan;
+    const cycleStartFloor = cycleOffset + 1;
+    const cycleEndFloor = Math.min(safeMax, activeCycle * cycleSpan);
+
     const realmStates = SECRET_REALMS.map((realm, idx) => {
-      const baseFloor = idx * 10 + 1;
-      const unlocked = baseFloor <= safeMax;
-      const cycle = unlocked && safeMax > cycleSpan ? Math.floor((safeMax - baseFloor) / cycleSpan) : 0;
-      const targetFloor = unlocked ? baseFloor + cycle * cycleSpan : baseFloor;
-      const isCurrent = idx === currentRealmIdx;
-      const floorLabel = cycle > 0 ? `第 ${targetFloor} 层 · ${cycle + 1}轮` : `第 ${targetFloor} 层`;
+      const targetFloor = cycleOffset + idx * 10 + 1;
+      const unlocked = targetFloor <= safeMax;
+      const isCurrent = activeCycle === currentCycleNum && idx === currentRealmIdx;
+      const floorLabel = activeCycle > 1 ? `第 ${targetFloor} 层 · ${activeCycle}轮` : `第 ${targetFloor} 层`;
       const tooltip = unlocked
-        ? `${realm.name}（第 ${targetFloor}-${targetFloor + 9} 层）`
-        : `抵达第 ${baseFloor} 层解锁`;
+        ? `${realm.name}（第 ${targetFloor}-${Math.min(safeMax, targetFloor + 9)} 层）`
+        : `抵达第 ${targetFloor} 层解锁`;
       return { realm, unlocked, targetFloor, isCurrent, floorLabel, tooltip };
     });
 
     const badgeText = `当前第 ${safeCurrent} 层 (${curPct}%) / 最高第 ${safeMax} 层`;
-    const maxCycleNum = Math.floor((safeMax - 1) / cycleSpan) + 1;
     const realmSubText =
       safeMax > cycleSpan
-        ? `已达第 ${maxCycleNum} 轮秘境 · 自动定位最新轮回层`
+        ? `当前查看第 ${activeCycle}/${maxCycleNum} 轮回 (${cycleStartFloor}~${cycleEndFloor}层)`
         : '每 10 层切换一处秘境';
+
+    const cycleBarHtml =
+      safeMax > cycleSpan
+        ? `
+          <button class="floor-cycle-btn ${activeCycle === 1 ? 'active' : ''}" type="button" data-fj-cycle="1">第 1 轮回 (1~${cycleSpan})</button>
+          <div class="floor-cycle-stepper">
+            <button class="floor-cycle-step-btn" type="button" data-fj-cycle-step="-1" ${activeCycle <= 1 ? 'disabled' : ''} title="上一轮回">◀</button>
+            <span class="floor-cycle-indicator mono">轮回 ${activeCycle} / ${maxCycleNum} (${cycleStartFloor}~${cycleEndFloor}层)</span>
+            <button class="floor-cycle-step-btn" type="button" data-fj-cycle-step="1" ${activeCycle >= maxCycleNum ? 'disabled' : ''} title="下一轮回">▶</button>
+          </div>
+          <button class="floor-cycle-btn ${activeCycle === maxCycleNum ? 'active' : ''}" type="button" data-fj-cycle="${maxCycleNum}">最新轮回</button>
+        `
+        : '';
 
     const existingBackdrop = host.querySelector<HTMLElement>('[data-fj-backdrop]');
     if (this.mountedHost === host && existingBackdrop) {
@@ -152,6 +179,14 @@ export class FloorJumpModal {
       const realmSubEl = existingBackdrop.querySelector<HTMLElement>('[data-fj-realm-sub]');
       if (realmSubEl && realmSubEl.textContent !== realmSubText) {
         realmSubEl.textContent = realmSubText;
+      }
+
+      const cycleBarEl = existingBackdrop.querySelector<HTMLElement>('[data-fj-cycle-bar]');
+      if (cycleBarEl) {
+        cycleBarEl.classList.toggle('hidden', safeMax <= cycleSpan);
+        if (cycleBarEl.innerHTML !== cycleBarHtml) {
+          cycleBarEl.innerHTML = cycleBarHtml;
+        }
       }
 
       const gridEl = existingBackdrop.querySelector<HTMLElement>('.floor-realm-grid');
@@ -270,6 +305,9 @@ export class FloorJumpModal {
               <strong>二十八大秘境直达</strong>
               <span class="mono" data-fj-realm-sub>${realmSubText}</span>
             </div>
+            <div class="floor-cycle-bar ${safeMax <= cycleSpan ? 'hidden' : ''}" data-fj-cycle-bar>
+              ${cycleBarHtml}
+            </div>
             <div class="floor-realm-grid">
               ${realmsHtml}
             </div>
@@ -302,6 +340,24 @@ export class FloorJumpModal {
       const el = ev.target as HTMLElement;
       if (el.closest('[data-fj-close]')) {
         close();
+        return;
+      }
+      const cycleBtn = el.closest<HTMLButtonElement>('[data-fj-cycle]');
+      if (cycleBtn && !cycleBtn.disabled) {
+        const nextCycle = Number(cycleBtn.dataset.fjCycle);
+        if (Number.isFinite(nextCycle) && this.mountedHost && this.onJumpCb && this.onCloseCb) {
+          this.selectedCycle = nextCycle;
+          this.render(this.mountedHost, this.lastCurrentFloor, this.safeMax, this.onJumpCb, this.onCloseCb);
+        }
+        return;
+      }
+      const cycleStepBtn = el.closest<HTMLButtonElement>('[data-fj-cycle-step]');
+      if (cycleStepBtn && !cycleStepBtn.disabled) {
+        const delta = Number(cycleStepBtn.dataset.fjCycleStep);
+        if (Number.isFinite(delta) && this.mountedHost && this.onJumpCb && this.onCloseCb) {
+          this.selectedCycle = (this.selectedCycle ?? 1) + delta;
+          this.render(this.mountedHost, this.lastCurrentFloor, this.safeMax, this.onJumpCb, this.onCloseCb);
+        }
         return;
       }
       const targetBtn = el.closest<HTMLButtonElement>('[data-fj-target]');

@@ -59,6 +59,7 @@ export function createInitialSave(): SaveData {
     daoName: '摸鱼散修',
     playerLevel: 1,
     tribulationStage: 0,
+    highestTribulationStage: 0,
     qi: 0,
     stones: 50,
     herbs: 6,
@@ -185,6 +186,8 @@ export function createInitialSave(): SaveData {
     ascensionCount: 0,
     ascensionPoints: 0,
     ascensionBestFloor: 0,
+    ascensionBracketUsed: 0,
+    ascensionBracketFloor: 0,
     towerCleared: 0,
     herbCleared: 0,
     swordCleared: 0,
@@ -196,6 +199,7 @@ export function createInitialSave(): SaveData {
     activeSkin: 'default',
     unlockedSkins: ['default'],
     achievements: [],
+    redeemedCodes: [],
     numberFormat: 'zh',
     lastSavedAt: now,
     createdAt: now,
@@ -363,9 +367,15 @@ function sanitizeSave(raw: unknown): SaveData {
     ...fresh,
     playerLevel,
     tribulationStage,
+    highestTribulationStage: Math.max(
+      tribulationStage,
+      safeInt(obj.highestTribulationStage, tribulationStage, 0, 1e6)
+    ),
     ascensionCount,
     ascensionPoints,
     ascensionBestFloor,
+    ascensionBracketUsed: safeInt(obj.ascensionBracketUsed, 0, 0, 10),
+    ascensionBracketFloor: safeInt(obj.ascensionBracketFloor, ascensionBestFloor, 0, 1e9),
     towerCleared,
     herbCleared,
     swordCleared,
@@ -579,6 +589,17 @@ function sanitizeSave(raw: unknown): SaveData {
   }
   const achievements = Array.from(achSet);
 
+  const redeemedSet = new Set<string>();
+  if (Array.isArray(obj.redeemedCodes)) {
+    for (const c of obj.redeemedCodes) {
+      if (typeof c === 'string') {
+        const norm = c.trim().toUpperCase().slice(0, 32);
+        if (norm) redeemedSet.add(norm);
+      }
+    }
+  }
+  const redeemedCodes = Array.from(redeemedSet);
+
   const rawDaoName = typeof obj.daoName === 'string' ? obj.daoName.trim().slice(0, 24) : '';
   const daoName = rawDaoName.length > 0 ? rawDaoName : fresh.daoName;
   const rawCreatedAt = Number(obj.createdAt);
@@ -592,6 +613,10 @@ function sanitizeSave(raw: unknown): SaveData {
     daoName,
     playerLevel,
     tribulationStage,
+    highestTribulationStage: Math.max(
+      tribulationStage,
+      safeInt(obj.highestTribulationStage, tribulationStage, 0, 1e6)
+    ),
     bagCapacity: computedCap,
     autoAdvance: obj.autoAdvance !== undefined ? Boolean(obj.autoAdvance) : fresh.autoAdvance,
     bossRush: Boolean(obj.bossRush),
@@ -617,6 +642,8 @@ function sanitizeSave(raw: unknown): SaveData {
     ascensionCount,
     ascensionPoints,
     ascensionBestFloor,
+    ascensionBracketUsed: safeInt(obj.ascensionBracketUsed, 0, 0, 10),
+    ascensionBracketFloor: safeInt(obj.ascensionBracketFloor, ascensionBestFloor, 0, 1e9),
     towerCleared,
     herbCleared,
     swordCleared,
@@ -630,6 +657,7 @@ function sanitizeSave(raw: unknown): SaveData {
     activeSkin,
     unlockedSkins,
     achievements,
+    redeemedCodes,
     createdAt,
   };
 

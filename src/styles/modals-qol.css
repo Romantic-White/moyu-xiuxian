@@ -1,0 +1,433 @@
+/* ===== 弹窗与探索体验 QoL 样式（星图 / 历练 / 图鉴 / 选层 / 仙途） ===== */
+
+/* --- 1. 道果星图：搜索定位、缩放按钮、飞升额度状态与二次确认提示 --- */
+.talent-search-next {
+  padding: 5px 10px;
+  font-size: 13px;
+  white-space: nowrap;
+  border-color: rgba(242, 193, 90, 0.55);
+  background: var(--btn-amber-bg);
+  color: var(--btn-amber-ink);
+}
+
+.talent-search-next:hover:not(:disabled) {
+  border-color: #ffe299;
+  background: var(--btn-amber-bg-hover);
+  color: #fff6da;
+}
+
+.talent-search-next.hidden {
+  display: none;
+}
+
+.talent-zoom-group {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 8px;
+  overflow: hidden;
+  border: 1px solid var(--btn-slate-border);
+  background: var(--btn-slate-bg);
+}
+
+.talent-zoom-btn {
+  padding: 5px 10px;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  font-size: 15px;
+  line-height: 1.1;
+  min-width: 30px;
+}
+
+.talent-zoom-btn + .talent-zoom-btn {
+  border-left: 1px solid var(--btn-slate-border);
+}
+
+.talent-asc-btn.quota-exhausted {
+  border-color: rgba(222, 176, 90, 0.34);
+  background: rgba(34, 28, 22, 0.85);
+  color: #bfa87e;
+  opacity: 0.78;
+  box-shadow: none;
+  animation: none;
+  cursor: not-allowed;
+}
+
+.tip-status.confirm-pending {
+  color: #ffe7a6;
+  background: rgba(222, 176, 90, 0.18);
+  border: 1px solid rgba(242, 193, 90, 0.62);
+  border-radius: 6px;
+  padding: 4px 8px;
+  font-weight: 700;
+}
+
+/* --- 2. 秘境历练：战力显示、胜率标签、页签绿点与无尽重刷 --- */
+.tower-power-pill {
+  font-size: 13px;
+  font-weight: 700;
+  padding: 3px 11px;
+  border-radius: 99px;
+  background: rgba(78, 184, 157, 0.14);
+  border: 1px solid rgba(104, 217, 187, 0.48);
+  color: var(--accent-jade-bright);
+  white-space: nowrap;
+}
+
+.tower-head-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.trial-ready-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 99px;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.45;
+  white-space: nowrap;
+  border: 1px solid transparent;
+}
+
+.trial-ready-pill.safe {
+  color: #9bf7d6;
+  background: rgba(46, 156, 122, 0.22);
+  border-color: rgba(98, 224, 188, 0.56);
+}
+
+.trial-ready-pill.try {
+  color: #ffe299;
+  background: rgba(212, 158, 52, 0.2);
+  border-color: rgba(238, 192, 98, 0.56);
+}
+
+.trial-ready-pill.low {
+  color: #e6a29a;
+  background: rgba(168, 66, 56, 0.2);
+  border-color: rgba(222, 99, 82, 0.42);
+}
+
+.trial-tab-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.trial-tab-ready-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #58e0ba;
+  box-shadow: 0 0 8px rgba(88, 224, 186, 0.85);
+  flex-shrink: 0;
+}
+
+.tower-endless-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.tower-endless-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+/* --- 3. 万妖图鉴：状态筛选栏与直达层数/试炼按钮 --- */
+.b-filter-groups {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.b-status-pills {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding-left: 10px;
+  border-left: 1px solid var(--border-subtle);
+  flex-wrap: wrap;
+}
+
+.b-status-pill {
+  padding: 5px 10px;
+  border-radius: 99px;
+  border: 1px solid var(--btn-slate-border);
+  background: rgba(16, 26, 32, 0.86);
+  color: var(--ink-secondary);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.b-status-pill:hover:not(.active) {
+  border-color: var(--btn-amber-border);
+  color: var(--ink-primary);
+}
+
+.b-status-pill.active {
+  border-color: var(--btn-amber-border);
+  background: var(--btn-amber-bg);
+  color: var(--btn-amber-ink);
+}
+
+.bestiary-foot-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 2px;
+}
+
+.bestiary-foot-row .bestiary-prog {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.b-jump-btn {
+  flex: 0 0 auto;
+  padding: 3px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--btn-jade-border);
+  background: var(--btn-jade-bg);
+  color: var(--btn-jade-ink);
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.b-jump-btn:hover:not(:disabled) {
+  background: var(--btn-jade-bg-hover);
+  border-color: #9bf7d6;
+}
+
+.b-jump-btn.trial {
+  border-color: var(--btn-amber-border);
+  background: var(--btn-amber-bg);
+  color: var(--btn-amber-ink);
+}
+
+.b-jump-btn.trial:hover:not(:disabled) {
+  background: var(--btn-amber-bg-hover);
+  border-color: #ffe299;
+}
+
+.b-jump-btn.locked {
+  border-color: var(--btn-disabled-border);
+  background: var(--btn-disabled-bg);
+  color: var(--ink-muted);
+  cursor: not-allowed;
+  opacity: 0.72;
+}
+
+/* --- 4. 秘境选层：280 层轮回切换器 --- */
+.floor-cycle-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: rgba(12, 20, 25, 0.78);
+  border: 1px solid var(--border-subtle);
+  flex-wrap: wrap;
+}
+
+.floor-cycle-bar.hidden {
+  display: none;
+}
+
+.floor-cycle-btn {
+  padding: 4px 10px;
+  border-radius: 7px;
+  border: 1px solid var(--btn-slate-border);
+  background: var(--btn-slate-bg);
+  color: var(--btn-slate-ink);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.floor-cycle-btn:hover:not(.active) {
+  border-color: var(--btn-slate-border-hover);
+  background: var(--btn-slate-bg-hover);
+}
+
+.floor-cycle-btn.active {
+  border-color: var(--btn-jade-border);
+  background: var(--btn-jade-bg);
+  color: var(--btn-jade-ink);
+}
+
+.floor-cycle-stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.floor-cycle-step-btn {
+  padding: 3px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--btn-slate-border);
+  background: var(--btn-slate-bg);
+  color: var(--btn-slate-ink);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.floor-cycle-step-btn:hover:not(:disabled) {
+  border-color: var(--btn-jade-border);
+  color: var(--btn-jade-ink);
+}
+
+.floor-cycle-step-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.floor-cycle-indicator {
+  font-size: 12px;
+  color: var(--accent-gold);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+/* --- 5. 仙途录成就：状态筛选与「新达成」高亮 --- */
+.ach-toolbar-row {
+  flex: 0 0 auto;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ach-status-pills {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.ach-status-pill {
+  padding: 4px 10px;
+  border-radius: 99px;
+  border: 1px solid var(--btn-slate-border);
+  background: rgba(16, 26, 32, 0.86);
+  color: var(--ink-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.ach-status-pill:hover:not(.active) {
+  border-color: var(--btn-amber-border);
+  color: var(--ink-primary);
+}
+
+.ach-status-pill.active {
+  border-color: var(--btn-amber-border);
+  background: var(--btn-amber-bg);
+  color: var(--btn-amber-ink);
+}
+
+.ach-card.is-new {
+  border-color: rgba(242, 193, 90, 0.78);
+  background: linear-gradient(135deg, rgba(42, 34, 18, 0.72), rgba(16, 30, 30, 0.74));
+  box-shadow: 0 0 14px rgba(242, 193, 90, 0.18);
+}
+
+.ach-new-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 99px;
+  font-size: 10.5px;
+  font-weight: 700;
+  background: rgba(242, 193, 90, 0.22);
+  border: 1px solid rgba(255, 224, 120, 0.72);
+  color: #ffe89c;
+  white-space: nowrap;
+}
+
+.skin-limited-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 99px;
+  font-size: 10.5px;
+  font-weight: 700;
+  background: linear-gradient(135deg, rgba(242, 193, 90, 0.26), rgba(182, 132, 232, 0.26));
+  border: 1px solid rgba(255, 224, 128, 0.74);
+  color: #ffedb8;
+  white-space: nowrap;
+}
+
+.skin-card.limited-skin {
+  border-color: rgba(242, 193, 90, 0.56);
+  background: linear-gradient(135deg, rgba(36, 26, 20, 0.74), rgba(24, 18, 36, 0.74));
+}
+
+.ach-empty {
+  grid-column: 1 / -1;
+  text-align: center;
+  padding: 36px 12px;
+  color: var(--ink-muted);
+  font-size: 14px;
+}
+
+/* --- 移动端适配 --- */
+@media (max-width: 960px) {
+  .tower-endless-bar {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .tower-endless-actions {
+    justify-content: flex-end;
+    flex-wrap: wrap;
+  }
+
+  .b-status-pills {
+    padding-left: 0;
+    border-left: none;
+  }
+
+  .floor-cycle-bar {
+    justify-content: center;
+  }
+
+  .ach-toolbar-row {
+    align-items: flex-start;
+  }
+}
+
+@media (max-width: 640px) {
+  .tower-power-pill {
+    font-size: 11.5px;
+    padding: 2px 8px;
+  }
+
+  .bestiary-foot-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 5px;
+  }
+
+  .b-jump-btn {
+    align-self: flex-end;
+  }
+
+  .talent-zoom-group {
+    display: inline-flex;
+  }
+}

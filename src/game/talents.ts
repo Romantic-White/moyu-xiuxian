@@ -1993,6 +1993,37 @@ export function canRefundTalentNode(allocated: Set<string>, nodeId: string): boo
   return seen.size === remaining.size;
 }
 
+/** 计算退掉 targetId 及其所有失去与原点连通性的下游分支节点（含 targetId 本身，不含 origin） */
+export function getBranchRefundNodes(allocatedIds: string[], targetId: string): string[] {
+  if (targetId === 'origin' || !allocatedIds.includes(targetId)) return [];
+  const remaining = new Set<string>(allocatedIds);
+  remaining.delete(targetId);
+
+  const reachable = new Set<string>(['origin']);
+  const queue: string[] = ['origin'];
+  let head = 0;
+  while (head < queue.length) {
+    const cur = queue[head++];
+    for (const nb of TALENT_TREE.adj.get(cur) ?? []) {
+      if (remaining.has(nb) && !reachable.has(nb)) {
+        reachable.add(nb);
+        queue.push(nb);
+      }
+    }
+  }
+
+  const seen = new Set<string>();
+  const refunded: string[] = [];
+  for (const id of allocatedIds) {
+    if (id === 'origin' || seen.has(id)) continue;
+    if (!reachable.has(id)) {
+      seen.add(id);
+      refunded.push(id);
+    }
+  }
+  return refunded;
+}
+
 export interface AggregatedTalentBonus {
   dmgMult: number;
   hpMult: number;
@@ -2202,26 +2233,39 @@ export function computeTalentBonuses(save: SaveData): AggregatedTalentBonus {
   return bonuses;
 }
 
-/** 飞升轮回（兵解飞升）结算：门槛为历史最高层 50%（最低 50 层），支持多刷轮回道果 + 破纪录首通奖，同时以亚线性凹曲线与超额缓和控速防止星图瞬间点满 */
+/** 飞升轮回（兵解飞升）结算：门槛为历史最高层 50%（最低 50 层），采用「圆满轮回层段配额制」（方案 A）：
+ * 每个历史层段提供 3 次满额轮回道果，不设反复衰减惩罚；配额用尽后需推进至新层段刷新额度，彻底消除低效刷点内耗 */
 export const ASCENSION_MIN_FLOOR = 50;
 export const ASCENSION_FLOOR_RATIO = 0.5;
+export const ASCENSION_BRACKET_QUOTA = 3;
+
+export function getAscensionBracketResetTarget(anchorFloor: number): number {
+  const anchor = Math.max(0, Math.floor(anchorFloor));
+  if (anchor <= 0) return ASCENSION_MIN_FLOOR;
+  return anchor + Math.max(20, Math.round(anchor * 0.05));
+}
+
+function calcAscensionCountMult(ascensionCount: number): number {
+  const cnt = Math.max(0, ascensionCount);
+  return 1 + Math.min(0.4, cnt * 0.04) + (cnt > 10 ? Math.min(0.6, Math.log1p(cnt - 10) * 0.14) : 0);
+}
 
 export function calcAscensionMult(save: SaveData): number {
   const best = Math.max(0, save.ascensionBestFloor ?? 0);
   const cnt = Math.max(0, save.ascensionCount ?? 0);
-  return Math.min(1e120, safePow(1.2, best / 100, 1e120) * (1 + Math.min(0.4, cnt * 0.04)));
+  return Math.min(1e120, safePow(1.2, best / 100, 1e120) * calcAscensionCountMult(cnt));
 }
 
-/** 单次飞升在 100% 深度下的基础轮回道果 */
+/** 单次飞升在 100% 深度下的基础轮回道果（圆满轮回有配额时享全额爆发） */
 export function calcRunAscensionPoints(runFloor: number): number {
   if (runFloor < ASCENSION_MIN_FLOOR) return 0;
-  return Math.max(5, Math.floor(Math.pow(runFloor / 10, 0.82) * 3.0));
+  return Math.max(8, Math.floor(Math.pow(runFloor / 10, 0.86) * 4.2));
 }
 
-/** 历史最高层累计破纪录首通道果基准（大幅奖励挂机推进新高，与 9 环 24,735 点星图长线匹配） */
+/** 历史最高层累计破纪录首通道果基准（推高纪录为核心星图驱动，F10000 约占 24,735 点全树的 46.7%） */
 export function calcTotalAscensionPointsForFloor(bestFloor: number): number {
   if (bestFloor < ASCENSION_MIN_FLOOR) return 0;
-  return Math.floor(Math.pow(bestFloor / 10, 0.88) * 6.5);
+  return Math.floor(Math.pow(bestFloor / 10, 0.94) * 17.5);
 }
 
 export function calcAscensionPreview(save: SaveData): {
@@ -2233,6 +2277,12 @@ export function calcAscensionPreview(save: SaveData): {
   depthPct: number;
   nextAscensionMult: number;
   currentAscensionMult: number;
+  bracketUsed: number;
+  bracketQuota: number;
+  bracketRemaining: number;
+  bracketResetTarget: number;
+  willRefreshBracket: boolean;
+  isQuotaExhausted: boolean;
 } {
   const best = Math.max(0, Math.floor(save.ascensionBestFloor ?? 0));
   const minFloorRequired =
@@ -2243,8 +2293,14 @@ export function calcAscensionPreview(save: SaveData): {
   const canAscend = runFloor >= minFloorRequired;
   const nextBest = Math.max(best, runFloor);
 
-  // 深潜凸曲线倍率：贴近 50% 门槛速刷仅得 ~20% 效率，推满 100% 历史最高层享 100% 满额，突破新高最高 170% 加成；
-  // 彻底杜绝“连点两次 50% 飞升 > 挂机推高层一次飞升”的倒挂现象
+  const anchorFloor = Math.max(0, Math.floor(save.ascensionBracketFloor ?? best));
+  const bracketResetTarget = getAscensionBracketResetTarget(anchorFloor);
+  const bracketUsed = Math.max(0, Math.min(ASCENSION_BRACKET_QUOTA, Math.floor(save.ascensionBracketUsed ?? 0)));
+  const willRefreshBracket = best <= 0 || runFloor >= bracketResetTarget;
+  const bracketRemaining = Math.max(0, ASCENSION_BRACKET_QUOTA - bracketUsed);
+  const isQuotaExhausted = !willRefreshBracket && bracketRemaining <= 0 && runFloor <= best;
+
+  // 深潜凸曲线倍率：贴近 50% 门槛速刷仅得 ~20% 效率，推满 100% 历史最高层享 100% 满额，突破新高最高 170% 加成
   const rawDepthRatio = best > 0 ? runFloor / best : 1;
   const depthFactor =
     best <= 0
@@ -2257,12 +2313,11 @@ export function calcAscensionPreview(save: SaveData): {
   let repeatPointsGain = 0;
   let recordPointsGain = 0;
   if (canAscend) {
-    const runBase = calcRunAscensionPoints(runFloor);
-    // 同一历史最高层附近反复刷点时，累计道果超出当前层段参考预算 2.5 倍后平缓递减（保底 >= 2 点）
-    const softRef = Math.max(40, calcTotalAscensionPointsForFloor(nextBest) * 2.5);
-    const excessRatio = Math.max(0, (save.ascensionPoints ?? 0) / softRef - 1);
-    const repeatDamp = 1 / (1 + excessRatio * 0.85);
-    repeatPointsGain = Math.max(2, Math.round(runBase * 0.42 * depthFactor * repeatDamp));
+    if (willRefreshBracket || bracketRemaining > 0 || runFloor > best) {
+      repeatPointsGain = Math.max(4, Math.round(calcRunAscensionPoints(runFloor) * 0.45 * depthFactor));
+    } else {
+      repeatPointsGain = 0;
+    }
 
     if (runFloor > best) {
       recordPointsGain = Math.max(
@@ -2273,9 +2328,10 @@ export function calcAscensionPreview(save: SaveData): {
   }
   const pointsGain = canAscend ? repeatPointsGain + recordPointsGain : 0;
 
+  const nextCnt = Math.max(0, save.ascensionCount ?? 0) + 1;
   const nextAscensionMult = Math.min(
     1e120,
-    safePow(1.2, nextBest / 100, 1e120) * (1 + Math.min(0.4, ((save.ascensionCount ?? 0) + 1) * 0.04))
+    safePow(1.2, nextBest / 100, 1e120) * calcAscensionCountMult(nextCnt)
   );
   return {
     canAscend,
@@ -2286,5 +2342,11 @@ export function calcAscensionPreview(save: SaveData): {
     depthPct,
     currentAscensionMult: calcAscensionMult(save),
     nextAscensionMult,
+    bracketUsed,
+    bracketQuota: ASCENSION_BRACKET_QUOTA,
+    bracketRemaining,
+    bracketResetTarget,
+    willRefreshBracket,
+    isQuotaExhausted,
   };
 }

@@ -1,11 +1,14 @@
 import { formatNum } from '../ui/format';
 import { getBestiaryStar } from './bestiary';
 import {
+  AUTO_BREAKTHROUGH_UNLOCK_LEVEL,
   calcArmorMitigation,
+  CLASSIC_REALM_LEVEL_CAP,
   ELEMENT_SYNERGY_MAP,
   ENDLESS_SOVEREIGNS,
   enemyPowerMult,
   floorEconScale,
+  getBreakthroughConfig,
   getEarlyDefRamp,
   getEarlyHpRamp,
   getEnemyHpGapMult,
@@ -544,26 +547,40 @@ export function addItemToBagOrSalvage(
 
   let evictedStones = 0;
   if (save.bag.length >= save.bagCapacity) {
-    // 满包淘汰时优先保护空槽位可穿戴装备，避免被大量穿不上的高阶越级装挤出背包
+    // 满包淘汰时优先保护空槽位可穿戴装备，避免被大量穿不上的高阶越级装挤出背包；
+    // 开启「保留套装装备」时优先淘汰未锁定的非套装装备，仅当全部未锁定装备均为套装时才回退淘汰低战力套装
     const isEmptySlotWearable = (it: EquipmentItem): boolean =>
-      !save.equipped[it.slot] && canEquipItem(save, it);
-    let worstIdx = -1;
-    let worstScore = Number.POSITIVE_INFINITY;
-    for (let i = 0; i < save.bag.length; i += 1) {
-      const it = save.bag[i];
-      if (!it.locked && !isEmptySlotWearable(it) && it.power < worstScore) {
-        worstScore = it.power;
-        worstIdx = i;
-      }
-    }
-    if (worstIdx < 0) {
+      (!save.equipped[it.slot] ||
+        (it.slot === 'weapon' &&
+          save.equipped.weapon?.id === 'starter_sword' &&
+          save.playerLevel >= 5)) &&
+      canEquipItem(save, it);
+    const keepSets = Boolean(save.autoSalvage?.keepSets);
+
+    const findWorst = (predicate: (it: EquipmentItem) => boolean): number => {
+      let idx = -1;
+      let score = Number.POSITIVE_INFINITY;
       for (let i = 0; i < save.bag.length; i += 1) {
         const it = save.bag[i];
-        if (!it.locked && it.power < worstScore) {
-          worstScore = it.power;
-          worstIdx = i;
+        if (!it.locked && predicate(it) && it.power < score) {
+          score = it.power;
+          idx = i;
         }
       }
+      return idx;
+    };
+
+    let worstIdx = keepSets
+      ? findWorst((it) => !isEmptySlotWearable(it) && !it.setId)
+      : findWorst((it) => !isEmptySlotWearable(it));
+    if (worstIdx < 0 && keepSets) {
+      worstIdx = findWorst((it) => !isEmptySlotWearable(it));
+    }
+    if (worstIdx < 0 && keepSets) {
+      worstIdx = findWorst((it) => !it.setId);
+    }
+    if (worstIdx < 0) {
+      worstIdx = findWorst(() => true);
     }
     if (worstIdx >= 0) {
       const removed = save.bag.splice(worstIdx, 1)[0];
@@ -803,21 +820,41 @@ export function shouldStartFloorAtBoss(save: SaveData, stats: ComputedStats, tar
 
 /**
  * 飞升后保底起步层计算（融合方案 B）：
- * 上限为历史最高层 × 25%（取整十/整百/整千）；按当前飞升后实战能力 O(log N) 二分查找
- * [1, startCap] 内可轻松碾压的最高安全层直接起步；若战力不足则自动落在实际能打过的最高层。
+ * 上限为历史最高层 × 25%（取整十/整百/整千）；按继承起步层对应的道行等级与渡劫阶投影面板，
+ * O(log N) 二分查找 [1, startCap] 内可轻松碾压的最高安全层，避免 Lv.1 护甲墙将 25% 压成 5%。
  */
 export function calcAscensionStartFloor(save: SaveData, stats: ComputedStats): number {
   const best = Math.max(0, Math.floor(save.ascensionBestFloor ?? 0));
   const cap = getAscensionStartFloorCap(best);
   if (cap <= 1) return 1;
-  if (estimateFloorReadiness(2, save, stats) < ASCENSION_START_READINESS) return 1;
+
+  const maxTribCap = Math.floor(CLASSIC_REALM_LEVEL_CAP / 100);
+  const evalCandidate = (floor: number): number => {
+    const projLv = Math.max(save.playerLevel, floor);
+    const projTrib = Math.max(
+      save.tribulationStage,
+      Math.min(Math.floor(floor / 100), maxTribCap)
+    );
+    if (projLv === save.playerLevel && projTrib === save.tribulationStage) {
+      return estimateFloorReadiness(floor, save, stats);
+    }
+    const projSave: SaveData = {
+      ...save,
+      playerLevel: projLv,
+      tribulationStage: projTrib,
+    };
+    const projStats = computePlayerStats(projSave);
+    return estimateFloorReadiness(floor, projSave, projStats);
+  };
+
+  if (evalCandidate(2) < ASCENSION_START_READINESS) return 1;
 
   let lo = 2;
   let hi = cap;
   let ans = 1;
   while (lo <= hi) {
     const mid = Math.floor((lo + hi) * 0.5);
-    if (estimateFloorReadiness(mid, save, stats) >= ASCENSION_START_READINESS) {
+    if (evalCandidate(mid) >= ASCENSION_START_READINESS) {
       ans = mid;
       lo = mid + 1;
     } else {
@@ -866,7 +903,10 @@ function calcOverkillLeap(save: SaveData, stats: ComputedStats): number {
   if (!save.autoAdvance) return 1;
   const floor = Math.max(1, save.floor);
   if (estimateFloorReadiness(floor + 1, save, stats) < OVERKILL_TRIGGER_READINESS) return 1;
-  const maxOverkillStep = Math.max(3, Math.min(80, Math.floor(floor * 0.05) + 4));
+  const maxOverkillStep =
+    floor < 100
+      ? Math.max(3, Math.floor(floor * 0.05) + 4)
+      : Math.min(2000, Math.max(10, Math.floor(floor * 0.05) + 4));
   if (estimateFloorReadiness(floor + 2, save, stats) < OVERKILL_TARGET_READINESS) return 1;
 
   let lo = 2;
@@ -2779,73 +2819,201 @@ export function computeAndApplyOfflineProgress(
       : Math.floor((now - save.lastSavedAt) / 1000);
   if (rawElapsedSec < MIN_OFFLINE_POPUP_SEC) return null;
 
-  const stats = computePlayerStats(save);
-  const maxOfflineSec = (24 + stats.extraOfflineHours) * 3600;
+  const initStats = computePlayerStats(save);
+  const maxOfflineSec = (24 + initStats.extraOfflineHours) * 3600;
   const capped = rawElapsedSec > maxOfflineSec;
   const elapsedSec = Math.min(rawElapsedSec, maxOfflineSec);
   const levelBefore = save.playerLevel;
-  const floor = Math.max(1, save.floor);
-  const expectedMob = getExpectedMobStats(floor);
+  const floorBefore = Math.max(1, save.floor);
 
-  // 复用统一实战期望秒伤（含灵兽、斩神真伤、星图机制与五行协同）
-  const estDps = estimatePlayerDpsForFloor(save, stats, floor, expectedMob.def, expectedMob.maxHp, false);
-  const secPerKill = Math.max(1.8, expectedMob.maxHp / Math.max(1, estDps) + 0.6);
-  const kills = Math.max(1, Math.floor((elapsedSec / secPerKill) * 0.82 * stats.offlineMult));
-
-  const econScale = floorEconScale(floor);
-  const qiPerKill = Math.max(3, safeMul(4.5 * expectedMob.rewardMult, econScale, SAFE_RESOURCE_CAP));
-  const stonePerKill = Math.max(2, safeMul(3.8 * expectedMob.rewardMult, econScale, SAFE_RESOURCE_CAP));
-  const herbPerKill = safeMul(getFieldMobHerb(floor), 0.28 * (1 + stats.dropLuck * 0.12), SAFE_RESOURCE_CAP);
-
-  // 分段模拟离线修为递增衰减：避免 24h 离线套用单一初始衰减系数造成过度膨胀或过度惩罚
+  let simFloor = floorBefore;
   let simLv = save.playerLevel;
+  let simTrib = save.tribulationStage;
+  let simBestTrib = Math.max(save.highestTribulationStage ?? 0, simTrib);
   let simQi = save.qi;
+  let tribulationsCleared = 0;
+
+  let rawKills = 0;
   let qiGained = 0;
+  let stonesGained = 0;
+  let herbsGained = 0;
+
+  const bestiaryMobAccum = new Map<string, number>();
+  const simSave: SaveData = {
+    ...save,
+    playerLevel: simLv,
+    tribulationStage: simTrib,
+    highestTribulationStage: simBestTrib,
+    floor: simFloor,
+    maxFloor: Math.max(save.maxFloor, simFloor),
+  };
+  let simStats = initStats;
+
+  // 分段模拟离线修炼、自动渡劫与安全推层：消除渡劫卡死与长期离线收益停滞
   const chunks = Math.min(48, Math.max(4, Math.ceil(elapsedSec / 1800)));
-  const killsPerChunk = kills / chunks;
+  const segSec = elapsedSec / chunks;
+
   for (let c = 0; c < chunks; c += 1) {
-    const decay = getFloorQiDecay(simLv, floor);
-    const chunkQi = safeMul(killsPerChunk, safeMul(qiPerKill, stats.qiGainMult * decay, SAFE_RESOURCE_CAP), SAFE_RESOURCE_CAP);
+    const expectedMob = getExpectedMobStats(simFloor);
+    const estDps = estimatePlayerDpsForFloor(simSave, simStats, simFloor, expectedMob.def, expectedMob.maxHp, false);
+    const secPerKill = Math.max(1.8, expectedMob.maxHp / Math.max(1, estDps) + 0.6);
+    const segKills = (segSec / secPerKill) * 0.82 * simStats.offlineMult;
+    rawKills += segKills;
+
+    const econScale = floorEconScale(simFloor);
+    const qiPerKill = Math.max(3, safeMul(4.5 * expectedMob.rewardMult, econScale, SAFE_RESOURCE_CAP));
+    const stonePerKill = Math.max(2, safeMul(3.8 * expectedMob.rewardMult, econScale, SAFE_RESOURCE_CAP));
+    const herbPerKill = safeMul(getFieldMobHerb(simFloor), 0.28 * (1 + simStats.dropLuck * 0.12), SAFE_RESOURCE_CAP);
+
+    const decay = getFloorQiDecay(simLv, simFloor);
+    const chunkQi = safeMul(segKills, safeMul(qiPerKill, simStats.qiGainMult * decay, SAFE_RESOURCE_CAP), SAFE_RESOURCE_CAP);
+    const chunkStones = safeMul(segKills, safeMul(stonePerKill, simStats.stoneGainMult, SAFE_RESOURCE_CAP), SAFE_RESOURCE_CAP);
+    const chunkHerbs = safeMul(segKills, herbPerKill, SAFE_RESOURCE_CAP);
+
     qiGained = safeAdd(qiGained, chunkQi, SAFE_RESOURCE_CAP);
     simQi = safeAdd(simQi, chunkQi, SAFE_RESOURCE_CAP);
+    stonesGained = safeAdd(stonesGained, chunkStones, SAFE_RESOURCE_CAP);
+    herbsGained = safeAdd(herbsGained, chunkHerbs, SAFE_RESOURCE_CAP);
+
+    const segTheme = getSecretRealmTheme(simFloor);
+    if (segTheme.mobs.length > 0) {
+      const share = segKills / segTheme.mobs.length;
+      for (const m of segTheme.mobs) {
+        bestiaryMobAccum.set(m.id, (bestiaryMobAccum.get(m.id) ?? 0) + share);
+      }
+    }
+
+    let progressed = false;
     let guard = 0;
-    while (guard < 40 && !isAtTribulationCap(simLv, save.tribulationStage)) {
-      const req = getQiRequired(simLv, save.tribulationStage);
-      if (simQi < req) break;
-      simQi -= req;
-      simLv += 1;
-      guard += 1;
+    while (guard < 80) {
+      if (isAtTribulationCap(simLv, simTrib)) {
+        const autoBreakAllowed =
+          save.autoBreakthrough &&
+          (simLv >= AUTO_BREAKTHROUGH_UNLOCK_LEVEL || (save.ascensionCount ?? 0) > 0);
+        if (!autoBreakAllowed) break;
+
+        const req = getQiRequired(simLv, simTrib);
+        let effectiveReq = req;
+        if (simTrib >= simBestTrib) {
+          const cfg = getBreakthroughConfig(simLv, 0);
+          effectiveReq = Math.round(
+            safeMul(
+              req,
+              1 + cfg.failLossRatio * ((1 - cfg.baseRate) / Math.max(0.2, cfg.baseRate)),
+              SAFE_RESOURCE_CAP
+            )
+          );
+        }
+        if (simQi < effectiveReq) break;
+        simQi = Math.max(0, simQi - effectiveReq);
+        simTrib += 1;
+        simLv += 1;
+        tribulationsCleared += 1;
+        simBestTrib = Math.max(simBestTrib, simTrib);
+        save.highestTribulationStage = Math.max(save.highestTribulationStage ?? 0, simTrib);
+        progressed = true;
+        guard += 1;
+      } else {
+        const req = getQiRequired(simLv, simTrib);
+        if (simQi < req) break;
+        simQi = Math.max(0, simQi - req);
+        simLv += 1;
+        progressed = true;
+        guard += 1;
+      }
+    }
+
+    simSave.playerLevel = simLv;
+    simSave.tribulationStage = simTrib;
+    simSave.highestTribulationStage = simBestTrib;
+
+    if (save.autoAdvance) {
+      if (progressed) {
+        simStats = computePlayerStats(simSave);
+      }
+      if (estimateFloorReadiness(simFloor + 1, simSave, simStats) >= 1.35) {
+        const maxAdvanceStep = Math.max(5, Math.min(200, Math.round(segKills * 0.25)));
+        let lo = 1;
+        let hi = maxAdvanceStep;
+        let bestStep = 1;
+        while (lo <= hi) {
+          const mid = Math.floor((lo + hi) * 0.5);
+          if (estimateFloorReadiness(simFloor + mid, simSave, simStats) >= 1.35) {
+            bestStep = mid;
+            lo = mid + 1;
+          } else {
+            hi = mid - 1;
+          }
+        }
+        const prevSimFloor = simFloor;
+        simFloor += bestStep;
+        simSave.floor = simFloor;
+        simSave.maxFloor = Math.max(simSave.maxFloor, simFloor);
+        save.floor = simFloor;
+        save.maxFloor = Math.max(save.maxFloor, simFloor);
+        save.totalBossKills += bestStep;
+        for (let cf = prevSimFloor; cf < simFloor; cf += 1) {
+          const cfTheme = getSecretRealmTheme(cf);
+          if (cfTheme.bosses.length > 0) {
+            const bossTpl = cfTheme.bosses[(cf - 1) % cfTheme.bosses.length];
+            save.bestiary[bossTpl.id] = (save.bestiary[bossTpl.id] ?? 0) + 1;
+          }
+        }
+        simStats = computePlayerStats(simSave);
+      }
+    } else if (progressed) {
+      simStats = computePlayerStats(simSave);
     }
   }
-  qiGained = Math.min(SAFE_RESOURCE_CAP, Math.max(1, Math.round(qiGained)));
-  const stonesGained = Math.min(
-    SAFE_RESOURCE_CAP,
-    Math.max(1, Math.round(safeMul(kills, safeMul(stonePerKill, stats.stoneGainMult, SAFE_RESOURCE_CAP), SAFE_RESOURCE_CAP)))
-  );
-  const herbsGained = Math.min(SAFE_RESOURCE_CAP, Math.max(0, Math.round(safeMul(kills, herbPerKill, SAFE_RESOURCE_CAP))));
 
-  save.qi = safeAdd(save.qi, qiGained, SAFE_RESOURCE_CAP);
+  const kills = Math.max(1, Math.floor(rawKills));
+  qiGained = Math.min(SAFE_RESOURCE_CAP, Math.max(1, Math.round(qiGained)));
+  stonesGained = Math.min(SAFE_RESOURCE_CAP, Math.max(1, Math.round(stonesGained)));
+  herbsGained = Math.min(SAFE_RESOURCE_CAP, Math.max(0, Math.round(herbsGained)));
+
+  save.playerLevel = simLv;
+  save.tribulationStage = simTrib;
+  save.highestTribulationStage = Math.max(save.highestTribulationStage ?? 0, simBestTrib);
+  if (tribulationsCleared > 0) {
+    save.breakthroughFailStreak = 0;
+  }
+  save.qi = Math.min(SAFE_RESOURCE_CAP, Math.max(0, Math.round(simQi)));
   save.stones = safeAdd(save.stones, stonesGained, SAFE_RESOURCE_CAP);
   save.herbs = safeAdd(save.herbs, herbsGained, SAFE_RESOURCE_CAP);
   save.totalKills += kills;
 
-  // 离线击杀同样均摊计入当前秘境的妖兽图鉴进度
-  const realmTheme = getSecretRealmTheme(save.floor);
-  if (realmTheme.mobs.length > 0) {
-    const perMob = Math.max(1, Math.floor(kills / realmTheme.mobs.length));
-    for (const m of realmTheme.mobs) {
-      save.bestiary[m.id] = (save.bestiary[m.id] ?? 0) + perMob;
+  // 离线击杀均摊计入途经各秘境的妖兽图鉴进度
+  let creditedAnyMob = false;
+  for (const [mobId, acc] of bestiaryMobAccum) {
+    const cnt = Math.floor(acc);
+    if (cnt > 0) {
+      save.bestiary[mobId] = (save.bestiary[mobId] ?? 0) + cnt;
+      creditedAnyMob = true;
+    }
+  }
+  if (!creditedAnyMob) {
+    const realmTheme = getSecretRealmTheme(save.floor);
+    if (realmTheme.mobs.length > 0) {
+      const perMob = Math.max(1, Math.floor(kills / realmTheme.mobs.length));
+      for (const m of realmTheme.mobs) {
+        save.bestiary[m.id] = (save.bestiary[m.id] ?? 0) + perMob;
+      }
     }
   }
 
-  const totalDrops = Math.min(120, Math.max(2, Math.floor(kills * 0.18)));
+  const finalStats = computePlayerStats(save);
+  const theoreticalDrops = Math.max(2, Math.floor(kills * 0.18));
+  const simulatedDrops = Math.min(120, theoreticalDrops);
+  const overflowDrops = Math.max(0, theoreticalDrops - 120);
+  const bossForgeCount = Math.min(12, Math.max(1, Math.floor(elapsedSec / 600)));
+
   const droppedIds = new Set<string>();
   let itemsSalvaged = 0;
   let salvageStones = 0;
 
-  for (let i = 0; i < totalDrops; i += 1) {
-    const item = generateEquipment(save, save.floor, stats.dropLuck, {
-      isBossOrForge: i === 0 && elapsedSec >= 600,
+  for (let i = 0; i < simulatedDrops; i += 1) {
+    const item = generateEquipment(save, save.floor, finalStats.dropLuck, {
+      isBossOrForge: i < bossForgeCount,
     });
     const res = addItemToBagOrSalvage(save, item);
     if (res.salvaged) {
@@ -2860,6 +3028,25 @@ export function computeAndApplyOfflineProgress(
     }
   }
 
+  // 超出 120 件模拟上限的离线掉落按当前层数与气运折算保底炼化灵石并推进保底计数，杜绝静默吞装
+  if (overflowDrops > 0) {
+    const perOverflowStones = safeMul(
+      1.85 * (1 + Math.min(2.5, finalStats.dropLuck * 0.35)),
+      floorEconScale(save.floor),
+      SAFE_RESOURCE_CAP
+    );
+    const overflowStones = Math.min(
+      SAFE_RESOURCE_CAP,
+      Math.max(overflowDrops, Math.round(safeMul(overflowDrops, perOverflowStones, SAFE_RESOURCE_CAP)))
+    );
+    save.stones = safeAdd(save.stones, overflowStones, SAFE_RESOURCE_CAP);
+    salvageStones = safeAdd(salvageStones, overflowStones, SAFE_RESOURCE_CAP);
+    itemsSalvaged += overflowDrops;
+    save.totalSalvaged = (save.totalSalvaged ?? 0) + overflowDrops;
+    save.pityMid = Math.min(25, (save.pityMid ?? 0) + Math.min(25, Math.ceil(overflowDrops * 0.25)));
+    save.pityHigh = Math.min(80, (save.pityHigh ?? 0) + Math.min(80, Math.ceil(overflowDrops * 0.35)));
+  }
+
   // 只统计最终真正留在行囊里的离线掉落装备，绝不虚报超出 bagCapacity 的留包数量
   const itemsKept = save.bag.filter((it) => droppedIds.has(it.id));
   itemsKept.sort((a, b) => (b.rarity !== a.rarity ? b.rarity - a.rarity : b.power - a.power));
@@ -2871,14 +3058,17 @@ export function computeAndApplyOfflineProgress(
     elapsedSec,
     capped,
     floor: save.floor,
+    floorBefore,
     levelBefore,
     levelAfter: save.playerLevel,
+    tribulationsCleared,
     kills,
     qiGained,
     stonesGained,
     herbsGained,
     itemsKept,
     itemsSalvaged,
+    overflowDropsSalvaged: overflowDrops,
     salvageStones,
   };
 }

@@ -488,6 +488,9 @@ export function encodeCompactSaveV6(save: SaveData): string {
     Math.floor((save.createdAt || Date.now()) / 1000),
     save.totalSalvaged ?? 0,
     save.totalForged ?? 0,
+    save.highestTribulationStage ?? save.tribulationStage ?? 0,
+    save.ascensionBracketUsed ?? 0,
+    save.ascensionBracketFloor ?? save.ascensionBestFloor ?? 0,
   ];
 
   const slotEnh = trimTrailingZeros(SLOT_ORDER.map((s) => save.slotEnhance[s] ?? 0));
@@ -527,7 +530,11 @@ export function encodeCompactSaveV6(save: SaveData): string {
     achievementBits,
   ];
 
-  const payload = [
+  const redeemedCodes = Array.isArray(save.redeemedCodes)
+    ? save.redeemedCodes.filter((c) => typeof c === 'string' && c.length > 0)
+    : [];
+
+  const payload: unknown[] = [
     6,
     core,
     slotEnh,
@@ -543,6 +550,9 @@ export function encodeCompactSaveV6(save: SaveData): string {
     bag,
     skinAchTuple,
   ];
+  if (redeemedCodes.length > 0) {
+    payload.push(redeemedCodes);
+  }
   const rawJson = JSON.stringify(payload);
   return `MOYU6:${lzCompressBase64Url(rawJson)}`;
 }
@@ -656,6 +666,15 @@ export function decodeCompactSaveV6(codeBody: string): Record<string, unknown> |
       achievements = decodeAchievementBitset((skinAchTuple as unknown[])[2]);
     }
 
+    const redeemedCodes: string[] = [];
+    if (arr.length >= 15 && Array.isArray(arr[14])) {
+      for (const rawCode of arr[14] as unknown[]) {
+        if (typeof rawCode === 'string' && rawCode.trim()) {
+          redeemedCodes.push(rawCode.trim().toUpperCase());
+        }
+      }
+    }
+
     const lastSavedSec = Number(core[30]) || Math.floor(Date.now() / 1000);
     const createdSec = Number(core[31]) || lastSavedSec;
 
@@ -664,6 +683,8 @@ export function decodeCompactSaveV6(codeBody: string): Record<string, unknown> |
       daoName: typeof core[0] === 'string' ? core[0] : '摸鱼散修',
       playerLevel: Number(core[1]) || 1,
       tribulationStage: Number(core[2]) || 0,
+      highestTribulationStage:
+        core.length > 34 ? Number(core[34]) || 0 : Number(core[2]) || 0,
       qi: Number(core[3]) || 0,
       stones: Number(core[4]) || 0,
       herbs: Number(core[5]) || 0,
@@ -695,6 +716,9 @@ export function decodeCompactSaveV6(codeBody: string): Record<string, unknown> |
       ascensionCount: Number(core[18]) || 0,
       ascensionPoints: Number(core[19]) || 0,
       ascensionBestFloor: Number(core[20]) || 0,
+      ascensionBracketUsed: core.length > 35 ? Number(core[35]) || 0 : 0,
+      ascensionBracketFloor:
+        core.length > 36 ? Number(core[36]) || 0 : Number(core[20]) || 0,
       chaosInfusion: Number(core[21]) || 0,
       migrationTalentBonus: Number(core[22]) || 0,
       towerCleared: Number(core[23]) || 0,
@@ -721,6 +745,7 @@ export function decodeCompactSaveV6(codeBody: string): Record<string, unknown> |
       activeSkin,
       unlockedSkins,
       achievements,
+      redeemedCodes,
     };
   } catch {
     return null;

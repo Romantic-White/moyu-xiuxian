@@ -29,7 +29,7 @@ export interface PlayerSkinDef {
   name: string;
   title: string;
   spriteKey: string;
-  weaponKey: `weapon_${PlayerSkinId}`;
+  weaponKey: `weapon_${string}`;
   weaponName: string;
   attackLabel: string;
   backFormation: SkinBackFormation;
@@ -40,6 +40,8 @@ export interface PlayerSkinDef {
   swordGlow: string;
   unlockDesc: string;
   unlockAchievementId?: string;
+  /** 隐藏限定皮肤：未解锁时在「道尊法相」列表与总计数中完全不可见，仅通过专属兑换码等途径解锁后展示 */
+  hidden?: boolean;
 }
 
 export const PLAYER_SKIN_ORDER: PlayerSkinId[] = [
@@ -52,6 +54,10 @@ export const PLAYER_SKIN_ORDER: PlayerSkinId[] = [
   'astral_monarch',
   'asura_blood',
   'primordial_lord',
+  'friend_linglin',
+  'friend_qi777',
+  'friend_yandiancan',
+  'friend_layu',
 ];
 
 export const PLAYER_SKINS: Record<PlayerSkinId, PlayerSkinDef> = {
@@ -197,6 +203,70 @@ export const PLAYER_SKINS: Record<PlayerSkinId, PlayerSkinDef> = {
     swordGlow: '#5ce6d8',
     unlockDesc: '达成成就「梅开三度」',
     unlockAchievementId: 'ach_primordial_path',
+  },
+  friend_linglin: {
+    id: 'friend_linglin',
+    name: '灵麟',
+    title: '冬日瞬影',
+    spriteKey: 'player_friend_linglin',
+    weaponKey: 'weapon_friend_linglin',
+    weaponName: '灵影镜匣',
+    attackLabel: '冰镜闪影',
+    backFormation: 'crystal_ring',
+    attackStyle: 'ice_volley',
+    weaponOrientation: 'upright',
+    swordColor: '#78d8ff',
+    swordGlow: '#ff7aa8',
+    unlockDesc: '挚友专属兑换码限定法相',
+    hidden: true,
+  },
+  friend_qi777: {
+    id: 'friend_qi777',
+    name: 'Qi777',
+    title: '向阳圣犬',
+    spriteKey: 'player_friend_qi777',
+    weaponKey: 'weapon_friend_qi777',
+    weaponName: '向阳灵葵',
+    attackLabel: '烈阳葵轮',
+    backFormation: 'orbit_halo',
+    attackStyle: 'jindan_seal',
+    weaponOrientation: 'round',
+    swordColor: '#ffd84a',
+    swordGlow: '#d96bff',
+    unlockDesc: '挚友专属兑换码限定法相',
+    hidden: true,
+  },
+  friend_yandiancan: {
+    id: 'friend_yandiancan',
+    name: '焰靛燦',
+    title: '幽影敲魂',
+    spriteKey: 'player_friend_yandiancan',
+    weaponKey: 'weapon_friend_yandiancan',
+    weaponName: '镇妖木槌',
+    attackLabel: '幽影重槌',
+    backFormation: 'crossed_guard',
+    attackStyle: 'demon_cleave',
+    weaponOrientation: 'diag45',
+    swordColor: '#ffe066',
+    swordGlow: '#9d5cff',
+    unlockDesc: '挚友专属兑换码限定法相',
+    hidden: true,
+  },
+  friend_layu: {
+    id: 'friend_layu',
+    name: '柆雨',
+    title: '绯樱传讯',
+    spriteKey: 'player_friend_layu',
+    weaponKey: 'weapon_friend_layu',
+    weaponName: '传讯玉简',
+    attackLabel: '绯樱灵讯',
+    backFormation: 'constellation_orbit',
+    attackStyle: 'astral_spear',
+    weaponOrientation: 'upright',
+    swordColor: '#ff8fb8',
+    swordGlow: '#e84d78',
+    unlockDesc: '挚友专属兑换码限定法相',
+    hidden: true,
   },
 };
 
@@ -422,6 +492,17 @@ export function getPlayerSkin(skinId?: PlayerSkinId | null): PlayerSkinDef {
   return PLAYER_SKINS.default;
 }
 
+/** 获取当前存档可见的法相皮肤列表（隐藏限定皮肤未解锁时不展示、不计入分母） */
+export function getVisibleSkinOrder(save: SaveData): PlayerSkinId[] {
+  const unlocked = new Set<PlayerSkinId>(save.unlockedSkins ?? ['default']);
+  unlocked.add('default');
+  return PLAYER_SKIN_ORDER.filter((id) => {
+    const def = PLAYER_SKINS[id];
+    if (!def) return false;
+    return !def.hidden || unlocked.has(id);
+  });
+}
+
 /** 每解锁 1 套皮肤永久叠加 +3% 全攻血独立收藏倍率（解锁即生效，自由换装不锁死外观） */
 export function getSkinCollectionBonus(save: SaveData): {
   unlockedCount: number;
@@ -433,13 +514,14 @@ export function getSkinCollectionBonus(save: SaveData): {
   const skinSet = new Set<PlayerSkinId>(save.unlockedSkins ?? ['default']);
   skinSet.add('default');
   const unlockedCount = skinSet.size;
+  const visibleSkins = getVisibleSkinOrder(save);
   const achCount = (save.achievements ?? []).length;
-  // 初始青衫剑修不计额外，每多解锁 1 套成就皮肤 +3%，额外每 4 个成就 +1% 收益/攻血收藏感
+  // 初始青衫剑修不计额外，每多解锁 1 套成就/限定皮肤 +3%，额外每 4 个成就 +1.5% 攻血收藏感
   const extraSkins = Math.max(0, unlockedCount - 1);
   const dmgHpMult = 1 + extraSkins * 0.03 + Math.floor(achCount / 4) * 0.015;
   return {
     unlockedCount,
-    totalSkins: PLAYER_SKIN_ORDER.length,
+    totalSkins: visibleSkins.length,
     dmgHpMult,
     achievementCount: achCount,
     totalAchievements: ACHIEVEMENTS.length,

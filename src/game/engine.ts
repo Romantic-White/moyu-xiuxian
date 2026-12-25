@@ -1,5 +1,5 @@
 import { formatDuration, formatNum, setNumberFormatMode } from '../ui/format';
-import { evaluateAchievementsAndSkins, getPlayerSkin } from './achievements';
+import { evaluateAchievementsAndSkins, getPlayerSkin, PLAYER_SKINS } from './achievements';
 import { SoundSynth } from './audio';
 import {
   addItemToBagOrSalvage,
@@ -24,6 +24,7 @@ import {
   BAG_EXPAND_STEP,
   calcBulkPill,
   calcBulkUpgrade,
+  CLASSIC_REALM_LEVEL_CAP,
   ELEMENT_ROOT_ORDER,
   ELEMENT_ROOTS,
   ELEMENT_SYNERGY_MAP,
@@ -43,6 +44,9 @@ import {
   getSlotEnhanceCost,
   getSwordTrialConfig,
   getTowerStageConfig,
+  getTrialRecommendedPower,
+  HERB_TRIALS,
+  HUNT_TRIALS,
   INFINITE_UPGRADE_CAP,
   isAtTribulationCap,
   isPetUnlocked,
@@ -50,6 +54,7 @@ import {
   isSkillUnlocked,
   MAX_BAG_CAPACITY,
   PASSIVE_SKILL_ORDER,
+  PET_ORDER,
   PETS,
   PILL_ORDER,
   PILLS,
@@ -58,6 +63,8 @@ import {
   SKILLS,
   SLOT_ORDER,
   SLOTS,
+  SWORD_TRIALS,
+  TOWER_STAGES,
   type BulkMode,
 } from './data';
 import { createStarterWeapon, generateEquipment, getSalvageValue } from './loot';
@@ -65,9 +72,11 @@ import {
   canAddWithinBudget,
   SAFE_RESOURCE_CAP,
   safeAdd,
+  safeMul,
   safeNum,
   safeSub,
 } from './mathSafe';
+import { findRedeemCode, normalizeRedeemCode } from './redeemCodes';
 import {
   clearSave,
   consumeLastStarRefundNotice,
@@ -79,10 +88,12 @@ import {
 } from './save';
 import { canEquipItem, computePlayerStats, createPowerDeltaEvaluator, findBestLoadout } from './stats';
 import {
+  ASCENSION_BRACKET_QUOTA,
   calcAscensionPreview,
   canRefundTalentNode,
   findShortestPathToNode,
   getAvailableTalentPoints,
+  getBranchRefundNodes,
   getPathTalentCost,
   planChaosInfusion,
   TALENT_TREE,
@@ -110,6 +121,22 @@ import type {
 
 type StateListener = () => void;
 type VisualListener = (ev: VisualEvent) => void;
+
+export interface NavigationBadges {
+  bagUpgrades: number;
+  skillsReady: boolean;
+  activeReady: boolean;
+  passiveReady: boolean;
+  petsReady: boolean;
+  rootsReady: boolean;
+  pillsReady: boolean;
+  cultivateReady: boolean;
+  enhanceReady: boolean;
+  trialsReady: boolean;
+  ascensionReady: boolean;
+  ascensionPoints: number;
+  ascensionIsRecord: boolean;
+}
 
 export class GameEngine {
   save: SaveData;
@@ -145,6 +172,7 @@ export class GameEngine {
     minStones: number;
     nextReqs: Array<[number, number]>;
   } | null = null;
+  private bagUpgradesCache: { sig: string; count: number } | null = null;
 
   constructor() {
     this.save = loadSave();
@@ -529,14 +557,16 @@ export class GameEngine {
       this.checkAchievements(false);
     }
 
-    // 炼气二重（Lv.100）或已完成兵解飞升起支持自动渡劫，沿用相同成功率与连败保底机制
+    // 炼气二重（Lv.100）或已完成兵解飞升起支持自动渡劫；重爬历史已渡之劫 0.15s 极速必成，新劫沿用 1.5s 与连败保底
     if (
       (this.save.playerLevel >= AUTO_BREAKTHROUGH_UNLOCK_LEVEL || (this.save.ascensionCount ?? 0) > 0) &&
       this.save.autoBreakthrough &&
       this.canBreakthrough()
     ) {
+      const isAlreadyCleared = this.save.tribulationStage < (this.save.highestTribulationStage ?? 0);
+      const interval = isAlreadyCleared ? 0.15 : 1.5;
       this.autoBreakTimer += dt;
-      if (this.autoBreakTimer >= 1.5) {
+      if (this.autoBreakTimer >= interval) {
         this.autoBreakTimer = 0;
         this.breakthrough();
       }
@@ -591,6 +621,122 @@ export class GameEngine {
     this.scheduleSave();
   }
 
+  getNavigationBadges(): NavigationBadges {
+    const stones = this.save.stones;
+    const herbs = this.save.herbs;
+
+    let bagUpgrades = 0;
+    if (this.save.bag.length > 0) {
+      const bagSig = `${this.save.playerLevel}|${this.stats.combatPower}|${SLOT_ORDER.map((s) => this.save.equipped[s]?.id ?? '').join(',')}|${this.save.bag.map((it) => it.id).join(',')}`;
+      if (this.bagUpgradesCache && this.bagUpgradesCache.sig === bagSig) {
+        bagUpgrades = this.bagUpgradesCache.count;
+      } else {
+        const wearable = this.save.bag.filter((it) => canEquipItem(this.save, it));
+        if (wearable.length > 0) {
+          const evalDelta = createPowerDeltaEvaluator(this.save);
+          for (const it of wearable) {
+            if (evalDelta(it) > 0) bagUpgrades += 1;
+          }
+        }
+        this.bagUpgradesCache = { sig: bagSig, count: bagUpgrades };
+      }
+    } else {
+      this.bagUpgradesCache = null;
+    }
+
+    let activeReady = false;
+    for (const id of ACTIVE_SKILL_ORDER) {
+      if (!isSkillUnlocked(this.save, id)) continue;
+      const lv = this.save.skills[id] ?? 0;
+      if (lv < SKILLS[id].maxLevel && stones >= getSkillUpgradeCost(id, lv)) {
+        activeReady = true;
+        break;
+      }
+    }
+
+    let passiveReady = false;
+    for (const id of PASSIVE_SKILL_ORDER) {
+      if (!isSkillUnlocked(this.save, id)) continue;
+      const lv = this.save.skills[id] ?? 0;
+      if (lv < SKILLS[id].maxLevel && stones >= getSkillUpgradeCost(id, lv)) {
+        passiveReady = true;
+        break;
+      }
+    }
+
+    let petsReady = false;
+    for (const id of PET_ORDER) {
+      if (!isPetUnlocked(this.save, id)) continue;
+      const lv = this.save.pets[id] ?? 0;
+      if (lv < INFINITE_UPGRADE_CAP && stones >= getPetUpgradeCost(id, lv)) {
+        petsReady = true;
+        break;
+      }
+    }
+    const skillsReady = activeReady || passiveReady || petsReady;
+
+    let rootsReady = false;
+    for (const id of ELEMENT_ROOT_ORDER) {
+      const lv = this.save.roots[id] ?? 0;
+      if (lv < INFINITE_UPGRADE_CAP && stones >= getRootUpgradeCost(lv)) {
+        rootsReady = true;
+        break;
+      }
+    }
+
+    let pillsReady = false;
+    for (const id of PILL_ORDER) {
+      if (!isPillUnlocked(this.save, id)) continue;
+      const eaten = this.save.pills[id] ?? 0;
+      if (eaten >= PILLS[id].maxCount) continue;
+      const cost = getPillCost(id, eaten);
+      if (herbs >= cost.herbs && stones >= cost.stones) {
+        pillsReady = true;
+        break;
+      }
+    }
+    const cultivateReady = rootsReady || pillsReady;
+
+    let enhanceReady = false;
+    for (const slot of SLOT_ORDER) {
+      const lv = this.save.slotEnhance[slot] ?? 0;
+      if (lv < INFINITE_UPGRADE_CAP && stones >= getSlotEnhanceCost(lv)) {
+        enhanceReady = true;
+        break;
+      }
+    }
+
+    const cp = this.stats.combatPower;
+    const nextTower = (this.save.towerCleared ?? 0) + 1;
+    const nextHerb = (this.save.herbCleared ?? 0) + 1;
+    const nextSword = (this.save.swordCleared ?? 0) + 1;
+    const nextHunt = (this.save.huntCleared ?? 0) + 1;
+    const trialsReady =
+      (nextTower <= TOWER_STAGES.length && cp >= getTrialRecommendedPower('tower', nextTower) * 0.95) ||
+      (nextHerb <= HERB_TRIALS.length && cp >= getTrialRecommendedPower('herb', nextHerb) * 0.95) ||
+      (nextSword <= SWORD_TRIALS.length && cp >= getTrialRecommendedPower('sword', nextSword) * 0.95) ||
+      (nextHunt <= HUNT_TRIALS.length && cp >= getTrialRecommendedPower('hunt', nextHunt) * 0.95);
+
+    const pv = calcAscensionPreview(this.save);
+    const ascensionReady = pv.canAscend && pv.pointsGain > 0;
+
+    return {
+      bagUpgrades,
+      skillsReady,
+      activeReady,
+      passiveReady,
+      petsReady,
+      rootsReady,
+      pillsReady,
+      cultivateReady,
+      enhanceReady,
+      trialsReady,
+      ascensionReady,
+      ascensionPoints: pv.pointsGain,
+      ascensionIsRecord: pv.recordPointsGain > 0,
+    };
+  }
+
   getUnseenAchievementCount(): number {
     return this.unseenAchievements;
   }
@@ -610,6 +756,68 @@ export class GameEngine {
     this.scheduleSave(true);
     this.emitState();
     return true;
+  }
+
+  redeemCode(rawCode: string): {
+    ok: boolean;
+    message: string;
+    title?: string;
+    rewards?: string[];
+  } {
+    const norm = normalizeRedeemCode(rawCode);
+    if (!norm) {
+      return { ok: false, message: '请输入兑换码' };
+    }
+    const def = findRedeemCode(norm);
+    if (!def) {
+      return { ok: false, message: '兑换码无效或不存在' };
+    }
+    if (!Array.isArray(this.save.redeemedCodes)) {
+      this.save.redeemedCodes = [];
+    }
+    if (this.save.redeemedCodes.includes(def.code)) {
+      return { ok: false, message: '该兑换码当前存档已领取过' };
+    }
+
+    const rewards: string[] = [];
+    if (def.stones && def.stones > 0) {
+      this.save.stones = safeAdd(this.save.stones, def.stones, SAFE_RESOURCE_CAP);
+      rewards.push(`灵石 +${formatNum(def.stones)}`);
+    }
+    if (def.herbs && def.herbs > 0) {
+      this.save.herbs = safeAdd(this.save.herbs, def.herbs, SAFE_RESOURCE_CAP);
+      rewards.push(`灵草 +${formatNum(def.herbs)}`);
+    }
+    if (def.talentPoints && def.talentPoints > 0) {
+      this.save.ascensionPoints = (this.save.ascensionPoints ?? 0) + def.talentPoints;
+      rewards.push(`星图道果 +${def.talentPoints}`);
+    }
+    if (def.skinId && PLAYER_SKINS[def.skinId]) {
+      if (!Array.isArray(this.save.unlockedSkins)) {
+        this.save.unlockedSkins = ['default'];
+      }
+      if (!this.save.unlockedSkins.includes(def.skinId)) {
+        this.save.unlockedSkins.push(def.skinId);
+      }
+      if (def.autoEquipSkin) {
+        this.save.activeSkin = def.skinId;
+      }
+      rewards.push(`限定法相【${PLAYER_SKINS[def.skinId].name}】`);
+    }
+
+    this.save.redeemedCodes.push(def.code);
+    this.recomputeStatsPreserveHp();
+    this.checkAchievements(false);
+    const summary = rewards.length > 0 ? rewards.join(' · ') : '专属礼遇';
+    this.pushLog(`兑换【${def.title}】成功：${summary}`, 'realm');
+    this.scheduleSave(true);
+    this.emitState();
+    return {
+      ok: true,
+      message: `兑换成功！获得 ${summary}`,
+      title: def.title,
+      rewards,
+    };
   }
 
   // ===== 玩家操作 =====
@@ -635,10 +843,12 @@ export class GameEngine {
   breakthrough(): boolean {
     if (!this.canBreakthrough()) return false;
     const cost = getQiRequired(this.save.playerLevel, this.save.tribulationStage);
+    const isAlreadyCleared = this.save.tribulationStage < (this.save.highestTribulationStage ?? 0);
     const streak = this.save.breakthroughFailStreak ?? 0;
     const cfg = getBreakthroughConfig(this.save.playerLevel, streak);
+    const successRate = isAlreadyCleared ? 1 : cfg.successRate;
 
-    if (Math.random() >= cfg.successRate) {
+    if (Math.random() >= successRate) {
       const loss = Math.max(1, Math.round(cost * cfg.failLossRatio));
       this.save.qi = safeSub(this.save.qi, loss);
       this.save.breakthroughFailStreak = streak + 1;
@@ -660,6 +870,10 @@ export class GameEngine {
     this.save.tribulationStage = Math.max(
       this.save.tribulationStage + 1,
       Math.floor(this.save.playerLevel / 100)
+    );
+    this.save.highestTribulationStage = Math.max(
+      this.save.highestTribulationStage ?? 0,
+      this.save.tribulationStage
     );
 
     if (prevLevel < AUTO_BREAKTHROUGH_UNLOCK_LEVEL && this.save.playerLevel >= AUTO_BREAKTHROUGH_UNLOCK_LEVEL) {
@@ -716,7 +930,9 @@ export class GameEngine {
       if (this.save.equippedSkills.length <= 1) return;
       this.save.equippedSkills.splice(idx, 1);
     } else {
-      if (this.save.equippedSkills.length >= maxSlots) return;
+      if (this.save.equippedSkills.length >= maxSlots) {
+        this.save.equippedSkills.shift();
+      }
       this.save.equippedSkills.push(skillId);
     }
     this.scheduleSave();
@@ -917,9 +1133,15 @@ export class GameEngine {
     let count = 0;
     let stones = 0;
     const evalDelta = createPowerDeltaEvaluator(this.save);
+    const keepSets = Boolean(this.save.autoSalvage.keepSets);
+    const minSetKeepLv = Math.max(1, this.save.floor - 60);
     const kept: EquipmentItem[] = [];
     for (const item of this.save.bag) {
       if (item.locked) {
+        kept.push(item);
+        continue;
+      }
+      if (keepSets && Boolean(item.setId) && item.itemLevel >= minSetKeepLv) {
         kept.push(item);
         continue;
       }
@@ -943,14 +1165,79 @@ export class GameEngine {
     return { count, stones };
   }
 
-  /** 炼化行囊内全部未锁定装备（严格保留所有已锁定装备） */
-  salvageAllUnlocked(): { count: number; stones: number } {
+  /** 计算当前行囊中会被「一键换装」穿戴的装备 ID 集合（用于全炼化自动保护） */
+  private getBestLoadoutBagIds(): Set<string> {
+    const ids = new Set<string>();
+    if (this.save.bag.length === 0) return ids;
+    const solved = findBestLoadout(this.save);
+    if (solved.changedSlots.length > 0 && solved.powerDelta > 0) {
+      for (const slot of solved.changedSlots) {
+        const target = solved.loadout[slot];
+        if (target) ids.add(target.id);
+      }
+    }
+    return ids;
+  }
+
+  /** 预览「炼化全部未锁定」将影响的数量、潜在提升件数、自动保留的一键换装件数、套装件数与可得灵石 */
+  getSalvageAllUnlockedPreview(): {
+    count: number;
+    upgradeCount: number;
+    protectedUpgradeCount: number;
+    setCount: number;
+    stones: number;
+  } {
+    let count = 0;
+    let upgradeCount = 0;
+    let protectedUpgradeCount = 0;
+    let setCount = 0;
+    let stones = 0;
+    let hasUnlocked = false;
+    for (const it of this.save.bag) {
+      if (!it.locked) {
+        hasUnlocked = true;
+        break;
+      }
+    }
+    if (!hasUnlocked) {
+      return { count: 0, upgradeCount: 0, protectedUpgradeCount: 0, setCount: 0, stones: 0 };
+    }
+    const bestLoadoutBagIds = this.getBestLoadoutBagIds();
+    const toSalvage: EquipmentItem[] = [];
+    for (const it of this.save.bag) {
+      if (it.locked) continue;
+      if (bestLoadoutBagIds.has(it.id)) {
+        protectedUpgradeCount += 1;
+        continue;
+      }
+      toSalvage.push(it);
+    }
+    if (toSalvage.length === 0) {
+      return { count: 0, upgradeCount: 0, protectedUpgradeCount, setCount: 0, stones: 0 };
+    }
+    const evalDelta = createPowerDeltaEvaluator(this.save);
+    for (const it of toSalvage) {
+      count += 1;
+      if (evalDelta(it) > 0) upgradeCount += 1;
+      if (it.setId) setCount += 1;
+      stones = safeAdd(stones, getSalvageValue(it), SAFE_RESOURCE_CAP);
+    }
+    return { count, upgradeCount, protectedUpgradeCount, setCount, stones };
+  }
+
+  /** 炼化行囊内全部未锁定且非「一键换装」候选的装备（严格保留所有已锁定与可一键换装的装备） */
+  salvageAllUnlocked(): { count: number; stones: number; protectedUpgradeCount: number } {
     let count = 0;
     let stones = 0;
+    let protectedUpgradeCount = 0;
+    const bestLoadoutBagIds = this.getBestLoadoutBagIds();
     const kept: EquipmentItem[] = [];
     for (const item of this.save.bag) {
       if (item.locked) {
         kept.push(item);
+      } else if (bestLoadoutBagIds.has(item.id)) {
+        kept.push(item);
+        protectedUpgradeCount += 1;
       } else {
         count += 1;
         stones = safeAdd(stones, getSalvageValue(item), SAFE_RESOURCE_CAP);
@@ -960,12 +1247,20 @@ export class GameEngine {
       this.save.bag = kept;
       this.save.stones = safeAdd(this.save.stones, stones, SAFE_RESOURCE_CAP);
       this.save.totalSalvaged = (this.save.totalSalvaged ?? 0) + count;
-      this.pushLog(`全炼化 ${count} 件（保留锁定） +${formatNum(stones)}灵石`, 'normal');
+      this.pushLog(
+        protectedUpgradeCount > 0
+          ? `全炼化 ${count} 件 +${formatNum(stones)}灵石（已自动保留 ${protectedUpgradeCount} 件可一键换装装备）`
+          : `全炼化 ${count} 件（保留锁定） +${formatNum(stones)}灵石`,
+        'normal'
+      );
       this.checkAchievements(false);
       this.scheduleSave();
       this.emitState();
+    } else if (protectedUpgradeCount > 0) {
+      this.pushLog(`已自动保留行囊内 ${protectedUpgradeCount} 件可一键换装装备，无可炼化项`, 'normal');
+      this.emitState();
     }
-    return { count, stones };
+    return { count, stones, protectedUpgradeCount };
   }
 
   setAutoSalvageRarity(rarity: number): void {
@@ -1047,33 +1342,90 @@ export class GameEngine {
     this.emitState();
   }
 
-  forgeEquipment(): EquipmentItem | null {
-    const forgeFloor = Math.max(this.save.floor, this.save.maxFloor);
-    const cost = getForgeCost(forgeFloor);
-    if (this.save.stones < cost) return null;
-    this.save.stones = safeSub(this.save.stones, cost);
-    this.save.totalForged = (this.save.totalForged ?? 0) + 1;
-    const item = generateEquipment(
-      this.save,
-      forgeFloor,
-      this.stats.dropLuck + 0.25,
-      {
-        minRarity: 1,
-        isBossOrForge: true,
-        wishSetId: this.save.forgeWishSet ?? null,
+  getForgeBatchCost(count = 1): number {
+    const safeCount = Math.max(1, Math.min(50, Math.floor(count)));
+    const rawForgeFloor = Math.max(this.save.floor, this.save.maxFloor);
+    return safeMul(getForgeCost(rawForgeFloor), safeCount, SAFE_RESOURCE_CAP);
+  }
+
+  forgeEquipment(count = 1): number {
+    const safeCount = Math.max(1, Math.min(50, Math.floor(count)));
+    const rawForgeFloor = Math.max(this.save.floor, this.save.maxFloor);
+    const singleCost = getForgeCost(rawForgeFloor);
+    const forgeLevel = Math.max(1, Math.min(rawForgeFloor, this.save.playerLevel));
+
+    let forgedCount = 0;
+    let keptCount = 0;
+    let salvagedCount = 0;
+    let salvagedStones = 0;
+    let bestItem: EquipmentItem | null = null;
+
+    for (let i = 0; i < safeCount; i += 1) {
+      if (this.save.stones < singleCost) break;
+      this.save.stones = safeSub(this.save.stones, singleCost);
+      this.save.totalForged = (this.save.totalForged ?? 0) + 1;
+      const item = generateEquipment(
+        this.save,
+        forgeLevel,
+        this.stats.dropLuck + 0.35,
+        {
+          minRarity: 1,
+          isBossOrForge: true,
+          wishSetId: this.save.forgeWishSet ?? null,
+        }
+      );
+      if (item.itemLevel > this.save.playerLevel) {
+        item.itemLevel = Math.max(1, this.save.playerLevel);
       }
-    );
-    const res = addItemToBagOrSalvage(this.save, item);
-    this.emitVisual({ type: 'loot_drop', targetSlot: 0, rarity: item.rarity, label: item.name });
-    if (res.salvaged) {
-      this.pushLog(`炼宝自动炼化 +${formatNum(res.stones)}灵石`, 'normal');
-    } else {
-      this.pushLog(`炼出 ${RARITIES[item.rarity].name} Lv.${item.itemLevel}【${item.name}】`, 'loot');
+      const res = addItemToBagOrSalvage(this.save, item);
+      forgedCount += 1;
+      if (res.salvaged) {
+        salvagedCount += 1;
+        salvagedStones = safeAdd(salvagedStones, res.stones, SAFE_RESOURCE_CAP);
+      } else {
+        keptCount += 1;
+      }
+      if (
+        !bestItem ||
+        item.rarity > bestItem.rarity ||
+        (item.rarity === bestItem.rarity && item.power > bestItem.power)
+      ) {
+        bestItem = item;
+      }
     }
+
+    if (forgedCount === 0 || !bestItem) return 0;
+
+    this.emitVisual({
+      type: 'loot_drop',
+      targetSlot: 0,
+      rarity: bestItem.rarity,
+      label: forgedCount > 1 ? `炼宝×${forgedCount}` : bestItem.name,
+    });
+
+    if (safeCount === 1) {
+      if (salvagedCount > 0) {
+        this.pushLog(`炼宝自动炼化 +${formatNum(salvagedStones)}灵石`, 'normal');
+      } else {
+        this.pushLog(
+          `炼出 ${RARITIES[bestItem.rarity].name} Lv.${bestItem.itemLevel}【${bestItem.name}】`,
+          'loot'
+        );
+      }
+    } else {
+      const prefix = safeCount === 10 ? '十连炼宝' : '批量炼宝';
+      this.pushLog(
+        salvagedCount > 0
+          ? `${prefix}：铸造 ${forgedCount} 件，留包 ${keptCount} 件，自动炼化 ${salvagedCount} 件 (+${formatNum(salvagedStones)}灵石)`
+          : `${prefix}：铸造 ${forgedCount} 件，留包 ${keptCount} 件`,
+        keptCount > 0 ? 'loot' : 'normal'
+      );
+    }
+
     this.checkAchievements(false);
     this.scheduleSave();
     this.emitState();
-    return item;
+    return forgedCount;
   }
 
   upgradeSkill(skillId: SkillId, mode: BulkMode = '1'): boolean {
@@ -1081,9 +1433,7 @@ export class GameEngine {
     const lv = this.save.skills[skillId] ?? 0;
     if (!isSkillUnlocked(this.save, skillId)) return false;
     if (lv >= def.maxLevel) return false;
-    // 未领悟时先单次领悟，已领悟后按档位批量升级
-    const effMode: BulkMode = lv === 0 ? '1' : mode;
-    const plan = calcBulkUpgrade(lv, def.maxLevel, this.save.stones, effMode, (l) =>
+    const plan = calcBulkUpgrade(lv, def.maxLevel, this.save.stones, mode, (l) =>
       getSkillUpgradeCost(skillId, l)
     );
     if (!plan.canAfford || plan.count <= 0) return false;
@@ -1133,8 +1483,7 @@ export class GameEngine {
   upgradeOrUnlockPet(petId: PetId, mode: BulkMode = '1'): boolean {
     if (!isPetUnlocked(this.save, petId)) return false;
     const lv = this.save.pets[petId] ?? 0;
-    const effMode: BulkMode = lv === 0 ? '1' : mode;
-    const plan = calcBulkUpgrade(lv, INFINITE_UPGRADE_CAP, this.save.stones, effMode, (l) =>
+    const plan = calcBulkUpgrade(lv, INFINITE_UPGRADE_CAP, this.save.stones, mode, (l) =>
       getPetUpgradeCost(petId, l)
     );
     if (!plan.canAfford || plan.count <= 0) return false;
@@ -1152,12 +1501,20 @@ export class GameEngine {
     }
     this.recomputeStatsPreserveHp();
     this.pushLog(
-      lv === 0 ? `唤灵【${PETS[petId].name}】` : `【${PETS[petId].name}】→ ${lv + plan.count}阶`,
+      lv === 0
+        ? plan.count > 1
+          ? `唤灵【${PETS[petId].name}】→ ${lv + plan.count}阶`
+          : `唤灵【${PETS[petId].name}】`
+        : `【${PETS[petId].name}】→ ${lv + plan.count}阶`,
       'realm'
     );
     this.scheduleSave();
     this.emitState();
     return true;
+  }
+
+  upgradePet(petId: PetId, mode: BulkMode = '1'): boolean {
+    return this.upgradeOrUnlockPet(petId, mode);
   }
 
   setActivePet(petId: PetId): void {
@@ -1304,6 +1661,34 @@ export class GameEngine {
     return true;
   }
 
+  /** 道果星图：整枝退点（退回目标节点及其外侧所有失去原点连通性的星点，并自动对齐灵兽/神通出战槽上限） */
+  refundTalentBranch(nodeId: string): number {
+    const current = this.save.talentNodes ?? ['origin'];
+    const toRemove = getBranchRefundNodes(current, nodeId);
+    if (toRemove.length === 0) return 0;
+    const removeSet = new Set<string>(toRemove);
+    this.save.talentNodes = current.filter((id) => !removeSet.has(id));
+    if (!this.save.talentNodes.includes('origin')) {
+      this.save.talentNodes.unshift('origin');
+    }
+    this.recomputeStatsPreserveHp();
+    let trimmed = false;
+    if (this.save.activePets.length > this.stats.maxActivePets) {
+      this.save.activePets = this.save.activePets.slice(0, this.stats.maxActivePets);
+      this.save.activePet = this.save.activePets[0] ?? null;
+      trimmed = true;
+    }
+    if (this.save.equippedSkills.length > this.stats.maxEquippedSkills) {
+      this.save.equippedSkills = this.save.equippedSkills.slice(0, this.stats.maxEquippedSkills);
+      trimmed = true;
+    }
+    if (trimmed) this.recomputeStatsPreserveHp();
+    this.pushLog(`已退回整条星脉共 ${toRemove.length} 颗星点`, 'system');
+    this.scheduleSave();
+    this.emitState();
+    return toRemove.length;
+  }
+
   /** 无尽星图巅峰：投入剩余道果点数强化「混沌道果」（消化 F2500+ 溢出道果） */
   infuseChaosPoints(maxSteps = 1): { levels: number; cost: number } {
     const avail = getAvailableTalentPoints(this.save);
@@ -1347,7 +1732,22 @@ export class GameEngine {
   performAscension(): boolean {
     const preview = calcAscensionPreview(this.save);
     if (!preview.canAscend) return false;
-    this.save.ascensionBestFloor = Math.max(this.save.ascensionBestFloor ?? 0, this.save.maxFloor);
+    const nextBest = Math.max(this.save.ascensionBestFloor ?? 0, this.save.maxFloor);
+    this.save.highestTribulationStage = Math.max(
+      this.save.highestTribulationStage ?? 0,
+      this.save.tribulationStage
+    );
+    this.save.ascensionBestFloor = nextBest;
+    if (preview.willRefreshBracket) {
+      this.save.ascensionBracketUsed = 0;
+      this.save.ascensionBracketFloor = nextBest;
+    } else if (preview.repeatPointsGain > 0) {
+      this.save.ascensionBracketUsed = Math.min(
+        ASCENSION_BRACKET_QUOTA,
+        (this.save.ascensionBracketUsed ?? 0) + 1
+      );
+      this.save.ascensionBracketFloor = this.save.ascensionBracketFloor || nextBest;
+    }
     this.save.ascensionCount = (this.save.ascensionCount ?? 0) + 1;
     this.save.ascensionPoints = (this.save.ascensionPoints ?? 0) + preview.pointsGain;
     // 重置爬塔层数 + 道行境界/修为/渡劫连败 + 装备与行囊（重发初始飞剑）
@@ -1358,6 +1758,7 @@ export class GameEngine {
     this.save.qi = 0;
     this.save.tribulationStage = 0;
     this.save.breakthroughFailStreak = 0;
+    this.save.autoBreakthrough = true;
     this.save.equipped = {
       weapon: createStarterWeapon(),
       armor: null,
@@ -1373,12 +1774,24 @@ export class GameEngine {
     this.resetRuntimeCombatState();
     this.recomputeStatsPreserveHp();
 
-    // 融合保底起步层：上限为历史最高层 25% 取整十/整百，按当前战力二分查找安全起步层
+    // 融合保底起步层：上限为历史最高层 25% 取整十/整百，按当前战力二分查找安全起步层并同步传承道行
     const startFloor = calcAscensionStartFloor(this.save, this.stats);
     const leapCap = getAscensionLeapCap(this.save.ascensionBestFloor ?? 0);
     if (startFloor > 1) {
       this.save.floor = startFloor;
       this.save.maxFloor = startFloor;
+      const inheritedLevel = Math.max(1, startFloor);
+      const inheritedTrib = Math.min(
+        Math.floor(CLASSIC_REALM_LEVEL_CAP / 100),
+        Math.floor(inheritedLevel / 100)
+      );
+      this.save.playerLevel = inheritedLevel;
+      this.save.tribulationStage = inheritedTrib;
+      this.save.highestTribulationStage = Math.max(
+        this.save.highestTribulationStage ?? 0,
+        inheritedTrib
+      );
+      this.unlockEligibleSkills();
       this.recomputeStatsPreserveHp();
     }
     const fastStart = shouldStartFloorAtBoss(this.save, this.stats, this.save.floor);
@@ -1388,7 +1801,7 @@ export class GameEngine {
     this.runtime.playerHp = this.stats.maxHp;
     this.pushLog(
       startFloor > 1
-        ? `第 ${this.save.ascensionCount} 次兵解飞升！获 +${preview.pointsGain} 道果，轮回乘区 ×${preview.nextAscensionMult.toFixed(2)} · 轮回起步直达第 ${startFloor} 层（单次最高跃 +${leapCap} 层）`
+        ? `第 ${this.save.ascensionCount} 次兵解飞升！获 +${preview.pointsGain} 道果，轮回乘区 ×${preview.nextAscensionMult.toFixed(2)} · 轮回起步直达第 ${startFloor} 层（传承 Lv.${this.save.playerLevel}，单次最高跃 +${leapCap} 层）`
         : `第 ${this.save.ascensionCount} 次兵解飞升！获 +${preview.pointsGain} 道果，轮回乘区 ×${preview.nextAscensionMult.toFixed(2)} · 轮回疾行单次最高跃 +${leapCap} 层`,
       'realm'
     );
@@ -1631,6 +2044,49 @@ export class GameEngine {
     }
     this.recomputeStatsPreserveHp();
     this.pushLog(`上阵灵兽一键均升 +${sim.totalSteps} 阶`, 'realm');
+    this.scheduleSave();
+    this.emitState();
+    return sim.totalSteps;
+  }
+
+  previewAverageAllPets(): number {
+    const targets = PET_ORDER.filter((id) => isPetUnlocked(this.save, id));
+    const stateSig = targets.map((id) => `${id}:${this.save.pets[id] ?? 0}`).join(',');
+    return this.getCachedStoneAvgPreview('allPet', stateSig, () =>
+      this.simulateStoneAverage(
+        targets,
+        (id) => this.save.pets[id] ?? 0,
+        () => INFINITE_UPGRADE_CAP,
+        (id, lv) => getPetUpgradeCost(id, lv)
+      )
+    );
+  }
+
+  upgradeAllPetsAverage(): number {
+    const targets = PET_ORDER.filter((id) => isPetUnlocked(this.save, id));
+    const sim = this.simulateStoneAverage(
+      targets,
+      (id) => this.save.pets[id] ?? 0,
+      () => INFINITE_UPGRADE_CAP,
+      (id, lv) => getPetUpgradeCost(id, lv)
+    );
+    if (sim.totalSteps <= 0) return 0;
+    this.save.stones = safeSub(this.save.stones, sim.totalCost);
+    for (const [id, lv] of sim.nextLevels) {
+      const prevLv = this.save.pets[id] ?? 0;
+      this.save.pets[id] = lv;
+      if (
+        prevLv === 0 &&
+        lv > 0 &&
+        this.save.activePets.length < this.stats.maxActivePets &&
+        !this.save.activePets.includes(id)
+      ) {
+        this.save.activePets.push(id);
+        this.save.activePet = this.save.activePets[0] ?? null;
+      }
+    }
+    this.recomputeStatsPreserveHp();
+    this.pushLog(`全灵兽一键均升 +${sim.totalSteps} 阶`, 'realm');
     this.scheduleSave();
     this.emitState();
     return sim.totalSteps;
@@ -2216,6 +2672,7 @@ export class GameEngine {
     this.save = parsed;
     this.stoneAvgCache.clear();
     this.pillAvgCache = null;
+    this.bagUpgradesCache = null;
     this.unseenAchievements = 0;
     this.achievementCheckTimer = 0;
     setNumberFormatMode(this.save.numberFormat);
@@ -2245,6 +2702,7 @@ export class GameEngine {
     this.save = createInitialSave();
     this.stoneAvgCache.clear();
     this.pillAvgCache = null;
+    this.bagUpgradesCache = null;
     this.unseenAchievements = 0;
     this.achievementCheckTimer = 0;
     setNumberFormatMode(this.save.numberFormat);

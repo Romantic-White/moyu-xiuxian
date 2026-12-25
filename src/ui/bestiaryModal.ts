@@ -7,10 +7,69 @@ import {
   type BestiaryEntry,
   type RealmBestiaryGroup,
 } from '../game/bestiary';
-import { MONSTER_RARITIES, MONSTER_RARITY_ORDER } from '../game/data';
+import {
+  HUNT_TRIALS,
+  MONSTER_RARITIES,
+  MONSTER_RARITY_ORDER,
+  SWORD_TRIALS,
+  TOWER_STAGES,
+} from '../game/data';
 import type { GameEngine } from '../game/engine';
-import type { MonsterRarity } from '../game/types';
+import type { ChallengeMode, MonsterRarity } from '../game/types';
 import { formatNum } from './format';
+
+type BestiaryStatusFilter = 'all' | 'uncollected' | 'not_max_star';
+
+const ENTRY_START_FLOOR = new Map<string, number>();
+for (const group of REALM_BESTIARY_GROUPS) {
+  if (!group.isTowerGroup) {
+    const startFloor = group.realmOrderIndex * 10 + 1;
+    for (const entry of group.entries) {
+      if (!ENTRY_START_FLOOR.has(entry.id)) {
+        ENTRY_START_FLOOR.set(entry.id, startFloor);
+      }
+    }
+  }
+}
+
+function resolveExclusiveTrialTarget(
+  entry: BestiaryEntry,
+  save: GameEngine['save']
+): { mode: ChallengeMode; stage: number; unlocked: boolean; lockLabel: string } | null {
+  if (!entry.isTowerExclusive || !entry.towerStage) return null;
+  const stage = entry.towerStage;
+  switch (entry.exclusiveSource) {
+    case 'tower': {
+      const unlocked = stage <= (save.towerCleared ?? 0) + 1;
+      return { mode: 'tower', stage, unlocked, lockLabel: `需通镇妖${stage - 1}重` };
+    }
+    case 'sword': {
+      const unlocked = stage <= (save.swordCleared ?? 0) + 1;
+      return { mode: 'sword', stage, unlocked, lockLabel: `需通剑碑${stage - 1}碑` };
+    }
+    case 'hunt': {
+      const unlocked = stage <= (save.huntCleared ?? 0) + 1;
+      return { mode: 'hunt', stage, unlocked, lockLabel: `需通猎场${stage - 1}阶` };
+    }
+    case 'endless': {
+      const swordStage = SWORD_TRIALS.length + stage;
+      if (swordStage <= (save.swordCleared ?? 0) + 1) {
+        return { mode: 'sword', stage: swordStage, unlocked: true, lockLabel: '' };
+      }
+      const huntStage = HUNT_TRIALS.length + stage;
+      if (huntStage <= (save.huntCleared ?? 0) + 1) {
+        return { mode: 'hunt', stage: huntStage, unlocked: true, lockLabel: '' };
+      }
+      const towerStage = TOWER_STAGES.length + stage;
+      if (towerStage <= (save.towerCleared ?? 0) + 1) {
+        return { mode: 'tower', stage: towerStage, unlocked: true, lockLabel: '' };
+      }
+      return { mode: 'sword', stage: swordStage, unlocked: false, lockLabel: '需开启无尽历练' };
+    }
+    default:
+      return null;
+  }
+}
 
 function getLockedHint(entry: BestiaryEntry): string {
   if (!entry.isTowerExclusive) {
@@ -52,6 +111,7 @@ function getGroupMasteryLabels(group: RealmBestiaryGroup): { labelA: string; lab
 export class BestiaryModal {
   private selectedGroupIdx = 0;
   private rarityFilter: MonsterRarity | 'all' = 'all';
+  private statusFilter: BestiaryStatusFilter = 'all';
   private searchQuery = '';
   private isComposing = false;
   private host: HTMLElement | null = null;
@@ -98,7 +158,10 @@ export class BestiaryModal {
           <div class="bestiary-milestone-strip" data-b-milestones></div>
 
           <div class="bestiary-filter-row">
-            <div class="b-filter-pills" data-b-pills></div>
+            <div class="b-filter-groups">
+              <div class="b-filter-pills" data-b-pills></div>
+              <div class="b-status-pills" data-b-status-pills></div>
+            </div>
             <input class="b-search-input" type="text" placeholder="搜索妖兽名或秘境..." value="${this.searchQuery.replace(/"/g, '&quot;')}" data-b-search />
           </div>
 
@@ -146,14 +209,27 @@ export class BestiaryModal {
       this.updateDynamicContent(false, true);
     });
 
+    host.querySelector('[data-b-status-pills]')?.addEventListener('click', (ev) => {
+      const btn = (ev.target as HTMLElement).closest<HTMLButtonElement>('[data-b-status]');
+      if (!btn) return;
+      const nextStatus = (btn.dataset.bStatus as BestiaryStatusFilter) || 'all';
+      if (nextStatus === this.statusFilter) return;
+      this.statusFilter = nextStatus;
+      this.updateDynamicContent(false, true);
+    });
+
     host.querySelector('[data-b-tabs]')?.addEventListener('click', (ev) => {
       const btn = (ev.target as HTMLElement).closest<HTMLButtonElement>('[data-b-realm]');
       if (!btn) return;
       const nextIdx = Number(btn.dataset.bRealm) || 0;
-      const wasFiltering = this.searchQuery.trim().length > 0 || this.rarityFilter !== 'all';
+      const wasFiltering =
+        this.searchQuery.trim().length > 0 ||
+        this.rarityFilter !== 'all' ||
+        this.statusFilter !== 'all';
       if (nextIdx === this.selectedGroupIdx && !wasFiltering) return;
       this.selectedGroupIdx = nextIdx;
       this.rarityFilter = 'all';
+      this.statusFilter = 'all';
       this.searchQuery = '';
       if (searchInput) searchInput.value = '';
       this.updateDynamicContent(true, true);
@@ -163,9 +239,37 @@ export class BestiaryModal {
       const btn = (ev.target as HTMLElement).closest<HTMLButtonElement>('[data-b-clear-filter]');
       if (!btn) return;
       this.rarityFilter = 'all';
+      this.statusFilter = 'all';
       this.searchQuery = '';
       if (searchInput) searchInput.value = '';
       this.updateDynamicContent(true, true);
+    });
+
+    host.querySelector('[data-b-grid]')?.addEventListener('click', (ev) => {
+      if (!this.engine) return;
+      const floorBtn = (ev.target as HTMLElement).closest<HTMLButtonElement>('[data-b-jump-floor]');
+      if (floorBtn && !floorBtn.disabled) {
+        const targetFloor = Number(floorBtn.dataset.bJumpFloor);
+        if (Number.isFinite(targetFloor) && targetFloor >= 1 && this.engine.save.maxFloor >= targetFloor) {
+          this.engine.jumpToFloor(targetFloor);
+          this.onClose?.();
+        }
+        return;
+      }
+      const trialBtn = (ev.target as HTMLElement).closest<HTMLButtonElement>('[data-b-jump-trial]');
+      if (trialBtn && !trialBtn.disabled) {
+        const [mode, stageStr] = (trialBtn.dataset.bJumpTrial ?? '').split(':');
+        const stage = Number(stageStr);
+        if (
+          (mode === 'tower' || mode === 'herb' || mode === 'sword' || mode === 'hunt') &&
+          Number.isFinite(stage) &&
+          stage >= 1
+        ) {
+          if (this.engine.challengeTrial(mode, stage)) {
+            this.onClose?.();
+          }
+        }
+      }
     });
   }
 
@@ -185,7 +289,8 @@ export class BestiaryModal {
     const record = save.bestiary ?? {};
     const activeGroup = REALM_BESTIARY_GROUPS[this.selectedGroupIdx] ?? REALM_BESTIARY_GROUPS[0];
     const query = this.searchQuery.trim().toLowerCase();
-    const isFiltering = query.length > 0 || this.rarityFilter !== 'all';
+    const isFiltering =
+      query.length > 0 || this.rarityFilter !== 'all' || this.statusFilter !== 'all';
 
     const countEl = host.querySelector<HTMLElement>('[data-b-count]');
     if (countEl) {
@@ -246,10 +351,32 @@ export class BestiaryModal {
       }),
     ].join('');
 
+    let uncollectedTotal = 0;
+    let notMaxStarTotal = 0;
+    for (const entry of UNIQUE_BESTIARY_ENTRIES) {
+      const stars = getBestiaryStar(record[entry.id] ?? 0, entry.isTowerExclusive);
+      if (stars === 0) uncollectedTotal += 1;
+      if (stars < 5) notMaxStarTotal += 1;
+    }
+
+    const statusPillsHtml = [
+      { id: 'all' as const, label: '全部状态' },
+      { id: 'uncollected' as const, label: `未收录(${uncollectedTotal})` },
+      { id: 'not_max_star' as const, label: `未满星(${notMaxStarTotal})` },
+    ]
+      .map(
+        (s) =>
+          `<button class="b-status-pill ${this.statusFilter === s.id ? 'active' : ''}" type="button" data-b-status="${s.id}">${s.label}</button>`
+      )
+      .join('');
+
     let visibleEntries: BestiaryEntry[];
     if (isFiltering) {
       visibleEntries = UNIQUE_BESTIARY_ENTRIES.filter((entry) => {
         if (this.rarityFilter !== 'all' && entry.monsterRarity !== this.rarityFilter) return false;
+        const stars = getBestiaryStar(record[entry.id] ?? 0, entry.isTowerExclusive);
+        if (this.statusFilter === 'uncollected' && stars > 0) return false;
+        if (this.statusFilter === 'not_max_star' && stars >= 5) return false;
         if (query) {
           const hay = `${entry.name} ${entry.realmName} ${entry.title ?? ''}`.toLowerCase();
           if (!hay.includes(query)) return false;
@@ -283,6 +410,22 @@ export class BestiaryModal {
                   ? `filter:hue-rotate(${entry.hue ?? 0}deg) saturate(${entry.sat ?? 1})`
                   : '';
 
+              let actionBtnHtml = '';
+              if (!entry.isTowerExclusive) {
+                const targetFloor = ENTRY_START_FLOOR.get(entry.id) ?? 1;
+                const canJump = save.maxFloor >= targetFloor;
+                actionBtnHtml = canJump
+                  ? `<button class="b-jump-btn" type="button" data-b-jump-floor="${targetFloor}" title="传送至 ${entry.realmName} 第 ${targetFloor} 层">前往第 ${targetFloor} 层</button>`
+                  : `<button class="b-jump-btn locked" type="button" disabled title="最高层抵达第 ${targetFloor} 层解锁直达">需到达第 ${targetFloor} 层</button>`;
+              } else {
+                const trial = resolveExclusiveTrialTarget(entry, save);
+                if (trial) {
+                  actionBtnHtml = trial.unlocked
+                    ? `<button class="b-jump-btn trial" type="button" data-b-jump-trial="${trial.mode}:${trial.stage}" title="立即进入对应试炼挑战">前往挑战</button>`
+                    : `<button class="b-jump-btn locked" type="button" disabled title="${trial.lockLabel}">${trial.lockLabel}</button>`;
+                }
+              }
+
               return `
                 <div class="bestiary-card ${unlocked ? 'unlocked' : 'locked'} ${entry.isBoss ? 'is-boss' : ''} rarity-${entry.monsterRarity}"
                      style="${unlocked ? `border-color:${rMeta.border}` : ''}">
@@ -298,9 +441,12 @@ export class BestiaryModal {
                     <div class="bestiary-bonus mono">
                       ${unlocked ? bonusText : getLockedHint(entry)}
                     </div>
-                    <div class="bestiary-prog">
-                      <div class="bestiary-prog-bar"><div class="bestiary-prog-fill" style="width:${pct}%"></div></div>
-                      <span class="mono bestiary-prog-txt">${nextReq ? `${formatNum(kills)} / ${formatNum(nextReq)}` : `${formatNum(kills)} · 满星`}</span>
+                    <div class="bestiary-foot-row">
+                      <div class="bestiary-prog">
+                        <div class="bestiary-prog-bar"><div class="bestiary-prog-fill" style="width:${pct}%"></div></div>
+                        <span class="mono bestiary-prog-txt">${nextReq ? `${formatNum(kills)} / ${formatNum(nextReq)}` : `${formatNum(kills)} · 满星`}</span>
+                      </div>
+                      ${actionBtnHtml}
                     </div>
                   </div>
                 </div>
@@ -312,6 +458,9 @@ export class BestiaryModal {
 
     const pillsEl = host.querySelector<HTMLElement>('[data-b-pills]');
     if (pillsEl) pillsEl.innerHTML = filterPillsHtml;
+
+    const statusPillsEl = host.querySelector<HTMLElement>('[data-b-status-pills]');
+    if (statusPillsEl) statusPillsEl.innerHTML = statusPillsHtml;
 
     const tabsEl = host.querySelector<HTMLElement>('[data-b-tabs]');
     if (tabsEl) {

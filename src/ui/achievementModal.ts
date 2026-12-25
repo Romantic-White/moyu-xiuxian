@@ -1,7 +1,7 @@
 import {
   ACHIEVEMENTS,
   getSkinCollectionBonus,
-  PLAYER_SKIN_ORDER,
+  getVisibleSkinOrder,
   PLAYER_SKINS,
   type AchievementCategory,
 } from '../game/achievements';
@@ -11,6 +11,7 @@ import { formatNum } from './format';
 
 type AchModalTab = 'skins' | 'achievements';
 type AchCategoryFilter = AchievementCategory | 'all';
+type AchStatusFilter = 'all' | 'unachieved' | 'unachieved_first';
 
 const CATEGORY_TABS: Array<{ id: AchCategoryFilter; label: string }> = [
   { id: 'all', label: '全部' },
@@ -36,6 +37,9 @@ const CATEGORY_LABELS: Record<AchievementCategory, string> = {
 export class AchievementModal {
   private activeTab: AchModalTab = 'skins';
   private categoryFilter: AchCategoryFilter = 'all';
+  private statusFilter: AchStatusFilter = 'all';
+  private knownAchievedIds: Set<string> | null = null;
+  private newlyAchievedSnapshot = new Set<string>();
   private host: HTMLElement | null = null;
   private engine: GameEngine | null = null;
   private onClose: (() => void) | null = null;
@@ -54,7 +58,33 @@ export class AchievementModal {
 
     const existingShell = host.querySelector<HTMLElement>('[data-ach-shell]');
     if (!existingShell) {
+      const unseenCount = engine.getUnseenAchievementCount();
+      const currentIds = engine.save.achievements ?? [];
+      this.newlyAchievedSnapshot.clear();
+      if (this.knownAchievedIds !== null) {
+        for (const id of currentIds) {
+          if (!this.knownAchievedIds.has(id)) {
+            this.newlyAchievedSnapshot.add(id);
+          }
+        }
+      }
+      if (unseenCount > 0) {
+        this.activeTab = 'achievements';
+        if (this.newlyAchievedSnapshot.size === 0 && currentIds.length > 0) {
+          const sliceCount = Math.min(unseenCount, currentIds.length);
+          for (let i = currentIds.length - sliceCount; i < currentIds.length; i += 1) {
+            this.newlyAchievedSnapshot.add(currentIds[i]);
+          }
+        }
+      } else if (this.newlyAchievedSnapshot.size > 0) {
+        this.activeTab = 'achievements';
+      }
+      this.knownAchievedIds = new Set(currentIds);
       this.mountShell(host);
+    } else {
+      for (const id of engine.save.achievements ?? []) {
+        this.knownAchievedIds?.add(id);
+      }
     }
 
     this.updateDynamicContent();
@@ -120,6 +150,19 @@ export class AchievementModal {
           this.categoryFilter = cat;
           this.updateDynamicContent();
         }
+        return;
+      }
+
+      const statusBtn = target.closest<HTMLButtonElement>('[data-ach-status]');
+      if (statusBtn) {
+        const nextStatus = statusBtn.dataset.achStatus as AchStatusFilter | undefined;
+        if (
+          (nextStatus === 'all' || nextStatus === 'unachieved' || nextStatus === 'unachieved_first') &&
+          nextStatus !== this.statusFilter
+        ) {
+          this.statusFilter = nextStatus;
+          this.updateDynamicContent();
+        }
       }
     });
   }
@@ -181,10 +224,11 @@ export class AchievementModal {
     const unlockedSet = new Set<PlayerSkinId>(save.unlockedSkins ?? ['default']);
     unlockedSet.add('default');
 
-    const cardsHtml = PLAYER_SKIN_ORDER.map((skinId) => {
+    const cardsHtml = getVisibleSkinOrder(save).map((skinId) => {
       const skin = PLAYER_SKINS[skinId];
       const isUnlocked = unlockedSet.has(skinId);
       const isEquipped = activeSkin === skinId;
+      const isHiddenLimited = Boolean(skin.hidden);
 
       const auraStyle = isUnlocked
         ? `border-color:${skin.swordColor};box-shadow:0 0 ${isEquipped ? '20px' : '12px'} ${skin.swordGlow}${isEquipped ? '88' : '44'},inset 0 0 12px ${skin.swordColor}2e`
@@ -197,7 +241,7 @@ export class AchievementModal {
           : `<button class="skin-act-btn locked" type="button" disabled>未解锁</button>`;
 
       return `
-        <article class="skin-card ${isUnlocked ? 'unlocked' : 'locked'} ${isEquipped ? 'equipped' : ''}"
+        <article class="skin-card ${isUnlocked ? 'unlocked' : 'locked'} ${isEquipped ? 'equipped' : ''} ${isHiddenLimited ? 'limited-skin' : ''}"
                  style="--skin-color:${skin.swordColor};--skin-glow:${skin.swordGlow}">
           <div class="skin-sprite-box ${isUnlocked ? 'unlocked' : 'locked'} ${isEquipped ? 'equipped' : ''}" style="${auraStyle}">
             <img class="skin-preview-img" src="${base}sprites/${skin.spriteKey}.png" alt="${skin.name}" />
@@ -205,6 +249,7 @@ export class AchievementModal {
           <div class="skin-card-info">
             <div class="skin-name-row">
               <strong class="skin-name">${skin.name}</strong>
+              ${isHiddenLimited ? '<span class="skin-limited-badge">限定</span>' : ''}
               <span class="skin-title">${skin.title}</span>
             </div>
             <div class="skin-sword-chip">
@@ -245,53 +290,92 @@ export class AchievementModal {
       `;
     }).join('');
 
-    const visibleAchievements =
+    const baseAchievements =
       this.categoryFilter === 'all'
         ? ACHIEVEMENTS
         : ACHIEVEMENTS.filter((a) => a.category === this.categoryFilter);
 
-    const cardsHtml = visibleAchievements
-      .map((ach) => {
-        const isDone = achSet.has(ach.id);
-        const rawCur = Math.max(0, ach.getCurrent(save));
-        const displayCur = isDone ? Math.max(rawCur, ach.target) : Math.min(rawCur, ach.target);
-        const pct = isDone ? 100 : Math.min(100, Math.round((rawCur / Math.max(1, ach.target)) * 100));
-        const rewardSkin = ach.rewardSkinId ? PLAYER_SKINS[ach.rewardSkinId] : null;
-
-        return `
-          <article class="ach-card ${isDone ? 'completed' : ''} ${rewardSkin ? 'has-skin-reward' : ''}">
-            <div class="ach-card-head">
-              <div class="ach-card-title">
-                <strong class="ach-name">${ach.name}</strong>
-                <span class="ach-cat-tag">${CATEGORY_LABELS[ach.category]}</span>
-              </div>
-              <div class="ach-card-right">
-                ${
-                  rewardSkin
-                    ? `<span class="ach-reward-badge" style="--skin-color:${rewardSkin.swordColor}" title="达成后解锁法相：${rewardSkin.name}">
-                         <span class="skin-sword-dot" style="background:${rewardSkin.swordColor};box-shadow:0 0 6px ${rewardSkin.swordGlow}"></span>
-                         <span>法相·${rewardSkin.name}</span>
-                       </span>`
-                    : ''
-                }
-                <span class="ach-status ${isDone ? 'done' : ''}">${isDone ? '✓ 已达成' : '未达成'}</span>
-              </div>
-            </div>
-            <div class="ach-desc" title="${ach.desc}">${ach.desc}</div>
-            <div class="ach-prog-row">
-              <div class="ach-prog-bar">
-                <div class="ach-prog-fill" style="width:${pct}%"></div>
-              </div>
-              <span class="ach-prog-txt mono">${formatNum(displayCur)} / ${formatNum(ach.target)}</span>
-            </div>
-          </article>
-        `;
-      })
+    const unachievedCount = baseAchievements.filter((a) => !achSet.has(a.id)).length;
+    const statusPillsHtml = [
+      { id: 'all' as const, label: '全部' },
+      { id: 'unachieved' as const, label: `仅看未达成(${unachievedCount})` },
+      { id: 'unachieved_first' as const, label: '未达成优先' },
+    ]
+      .map(
+        (opt) =>
+          `<button class="ach-status-pill ${this.statusFilter === opt.id ? 'active' : ''}" type="button" data-ach-status="${opt.id}">${opt.label}</button>`
+      )
       .join('');
 
+    let visibleAchievements = baseAchievements;
+    if (this.statusFilter === 'unachieved') {
+      visibleAchievements = baseAchievements.filter((a) => !achSet.has(a.id));
+    } else if (this.statusFilter === 'unachieved_first') {
+      visibleAchievements = [...baseAchievements].sort((a, b) => {
+        const aDone = achSet.has(a.id) ? 1 : 0;
+        const bDone = achSet.has(b.id) ? 1 : 0;
+        return aDone - bDone;
+      });
+    } else if (this.newlyAchievedSnapshot.size > 0) {
+      visibleAchievements = [...baseAchievements].sort((a, b) => {
+        const aNew = this.newlyAchievedSnapshot.has(a.id) ? 0 : 1;
+        const bNew = this.newlyAchievedSnapshot.has(b.id) ? 0 : 1;
+        return aNew - bNew;
+      });
+    }
+
+    const cardsHtml =
+      visibleAchievements.length === 0
+        ? `<div class="ach-empty">当前分类下的成就已全部达成！</div>`
+        : visibleAchievements
+            .map((ach) => {
+              const isDone = achSet.has(ach.id);
+              const isNew = isDone && this.newlyAchievedSnapshot.has(ach.id);
+              const rawCur = Math.max(0, ach.getCurrent(save));
+              const displayCur = isDone ? Math.max(rawCur, ach.target) : Math.min(rawCur, ach.target);
+              const pct = isDone ? 100 : Math.min(100, Math.round((rawCur / Math.max(1, ach.target)) * 100));
+              const rewardSkin = ach.rewardSkinId ? PLAYER_SKINS[ach.rewardSkinId] : null;
+
+              return `
+                <article class="ach-card ${isDone ? 'completed' : ''} ${isNew ? 'is-new' : ''} ${rewardSkin ? 'has-skin-reward' : ''}">
+                  <div class="ach-card-head">
+                    <div class="ach-card-title">
+                      <strong class="ach-name">${ach.name}</strong>
+                      <span class="ach-cat-tag">${CATEGORY_LABELS[ach.category]}</span>
+                      ${isNew ? '<span class="ach-new-badge">新达成</span>' : ''}
+                    </div>
+                    <div class="ach-card-right">
+                      ${
+                        rewardSkin
+                          ? `<span class="ach-reward-badge" style="--skin-color:${rewardSkin.swordColor}" title="达成后解锁法相：${rewardSkin.name}">
+                               <span class="skin-sword-dot" style="background:${rewardSkin.swordColor};box-shadow:0 0 6px ${rewardSkin.swordGlow}"></span>
+                               <span>法相·${rewardSkin.name}</span>
+                             </span>`
+                          : ''
+                      }
+                      <span class="ach-status ${isDone ? 'done' : ''}">${isDone ? '✓ 已达成' : '未达成'}</span>
+                    </div>
+                  </div>
+                  <div class="ach-desc" title="${ach.desc}">${ach.desc}</div>
+                  <div class="ach-prog-row">
+                    <div class="ach-prog-bar">
+                      <div class="ach-prog-fill" style="width:${pct}%"></div>
+                    </div>
+                    <span class="ach-prog-txt mono">${formatNum(displayCur)} / ${formatNum(ach.target)}</span>
+                  </div>
+                </article>
+              `;
+            })
+            .join('');
+
     return `
-      <div class="ach-filter-row">
-        ${filterPillsHtml}
+      <div class="ach-toolbar-row">
+        <div class="ach-filter-row">
+          ${filterPillsHtml}
+        </div>
+        <div class="ach-status-pills" role="group" aria-label="成就状态筛选">
+          ${statusPillsHtml}
+        </div>
       </div>
       <div class="ach-list" data-ach-scroll>
         ${cardsHtml}

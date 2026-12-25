@@ -14,7 +14,6 @@ import {
   getBagExpandCost,
   getBreakthroughConfig,
   getCultivationStaircaseInfo,
-  getForgeCost,
   getHerbTrialConfig,
   getHuntTrialConfig,
   getPetUnlockText,
@@ -62,6 +61,7 @@ import type {
   ActiveSkillId,
   AutoSalvageConfig,
   ElementRootId,
+  EquipSlot,
   EquipmentItem,
   GearSetId,
   NumberFormatMode,
@@ -106,12 +106,15 @@ export class AppView {
   private salvagePopoverAnchor: { top: number; right: number } | null = null;
   private wishPopoverOpen = false;
   private wishPopoverAnchor: { top: number; right: number } | null = null;
+  private inspectedEquipSlot: EquipSlot | null = null;
+  private logExpanded = false;
   private bestiaryModal = new BestiaryModal();
   private talentModal = new TalentTreeModal();
   private towerModal = new TowerModal();
   private floorJumpModal = new FloorJumpModal();
   private achievementModal = new AchievementModal();
   private saveToast = '';
+  private redeemFeedback: { ok: boolean; text: string } | null = null;
   private lastPanelSig = '';
   private lastLogSig = '';
   private lastModalSig = '';
@@ -138,10 +141,23 @@ export class AppView {
   private headerStonesEl!: HTMLElement;
   private headerHerbsEl!: HTMLElement;
   private headerPowerEl!: HTMLElement;
+  private talentBtnEl!: HTMLButtonElement;
   private talentPtsDotEl!: HTMLElement;
+  private talentAscTagEl!: HTMLElement;
+  private towerBtnEl!: HTMLButtonElement;
   private towerProgTagEl!: HTMLElement;
+  private towerReadyDotEl!: HTMLElement;
   private achDotEl!: HTMLElement;
   private soundBtnEl!: HTMLButtonElement;
+
+  private sideBagBadgeEl!: HTMLElement;
+  private sideSkillsDotEl!: HTMLElement;
+  private sideCultivateDotEl!: HTMLElement;
+  private sideRefineDotEl!: HTMLElement;
+  private mobileBagBadgeEl!: HTMLElement;
+  private mobileSkillsDotEl!: HTMLElement;
+  private mobileCultivateDotEl!: HTMLElement;
+  private mobileRefineDotEl!: HTMLElement;
 
   private realmTitleEl!: HTMLElement;
   private floorTextEl!: HTMLElement;
@@ -168,6 +184,9 @@ export class AppView {
   private dpsTextEl!: HTMLElement;
 
   private skillBarEl!: HTMLElement;
+  private logPanelEl!: HTMLElement;
+  private logTitleEl!: HTMLElement;
+  private logToggleBtn!: HTMLButtonElement;
   private logListEl!: HTMLElement;
   private sideTabsEl!: HTMLElement;
   private sideBodyEl!: HTMLElement;
@@ -229,12 +248,12 @@ export class AppView {
           </div>
 
           <div class="top-controls">
-            <button class="icon-btn feature-btn tower-btn" type="button" data-action="open-tower">
-              历练 <span class="tower-prog-tag mono" data-ref="tower-prog-tag"></span>
+            <button class="icon-btn feature-btn tower-btn" type="button" data-action="open-tower" data-ref="tower-btn">
+              历练 <span class="tower-prog-tag mono" data-ref="tower-prog-tag"></span><span class="nav-dot trial-ready-dot" data-ref="tower-ready-dot" aria-hidden="true"></span>
             </button>
             <button class="icon-btn feature-btn" type="button" data-action="open-bestiary">图鉴</button>
-            <button class="icon-btn feature-btn talent-btn" type="button" data-action="open-talent">
-              星图 <span class="talent-dot mono" data-ref="talent-pts-dot"></span>
+            <button class="icon-btn feature-btn talent-btn" type="button" data-action="open-talent" data-ref="talent-btn">
+              星图 <span class="talent-dot mono" data-ref="talent-pts-dot"></span><span class="talent-asc-tag mono" data-ref="talent-asc-tag"></span>
             </button>
             <button class="icon-btn feature-btn ach-btn" type="button" data-action="open-achievement">
               仙途 <span class="ach-dot mono" data-ref="ach-dot"></span>
@@ -326,17 +345,29 @@ export class AppView {
 
             <div class="skill-strip" data-ref="skill-bar"></div>
 
-            <div class="log-panel">
+            <div class="log-panel" data-ref="log-panel">
+              <div class="log-bar">
+                <span class="log-bar-title" data-ref="log-title">问道手记</span>
+                <button class="log-toggle-btn mono" type="button" data-ref="log-toggle-btn" data-action="toggle-log-expand">展开(0)</button>
+              </div>
               <div class="log-list" data-ref="log-list"></div>
             </div>
           </section>
 
           <aside class="side-column">
             <nav class="side-tabs" data-ref="side-tabs">
-              <button class="side-tab active" type="button" data-tab="bag">行囊法宝</button>
-              <button class="side-tab" type="button" data-tab="skills">功法灵兽</button>
-              <button class="side-tab" type="button" data-tab="cultivate">灵根丹道</button>
-              <button class="side-tab" type="button" data-tab="refine">淬炼属性</button>
+              <button class="side-tab active" type="button" data-tab="bag">
+                <span>行囊法宝</span><span class="nav-count-badge mono" data-ref="side-bag-badge"></span>
+              </button>
+              <button class="side-tab" type="button" data-tab="skills">
+                <span>功法灵兽</span><span class="nav-dot" data-ref="side-skills-dot" aria-hidden="true"></span>
+              </button>
+              <button class="side-tab" type="button" data-tab="cultivate">
+                <span>灵根丹道</span><span class="nav-dot" data-ref="side-cultivate-dot" aria-hidden="true"></span>
+              </button>
+              <button class="side-tab" type="button" data-tab="refine">
+                <span>淬炼属性</span><span class="nav-dot" data-ref="side-refine-dot" aria-hidden="true"></span>
+              </button>
             </nav>
             <div class="side-body" data-ref="side-body"></div>
           </aside>
@@ -344,10 +375,10 @@ export class AppView {
       </div>
       <nav class="mobile-bottom-nav" data-ref="mobile-nav" aria-label="手机底部导航">
         <button class="m-nav-btn active" type="button" data-mpane="battle"><span>⚔</span><small>战斗</small></button>
-        <button class="m-nav-btn" type="button" data-mpane="bag"><span>❖</span><small>行囊</small></button>
-        <button class="m-nav-btn" type="button" data-mpane="skills"><span>✦</span><small>功法</small></button>
-        <button class="m-nav-btn" type="button" data-mpane="cultivate"><span>☯</span><small>灵根</small></button>
-        <button class="m-nav-btn" type="button" data-mpane="refine"><span>⚒</span><small>淬炼</small></button>
+        <button class="m-nav-btn" type="button" data-mpane="bag"><span>❖</span><small>行囊</small><span class="m-nav-count mono" data-ref="mobile-bag-badge"></span></button>
+        <button class="m-nav-btn" type="button" data-mpane="skills"><span>✦</span><small>功法</small><span class="m-nav-dot" data-ref="mobile-skills-dot" aria-hidden="true"></span></button>
+        <button class="m-nav-btn" type="button" data-mpane="cultivate"><span>☯</span><small>灵根</small><span class="m-nav-dot" data-ref="mobile-cultivate-dot" aria-hidden="true"></span></button>
+        <button class="m-nav-btn" type="button" data-mpane="refine"><span>⚒</span><small>淬炼</small><span class="m-nav-dot" data-ref="mobile-refine-dot" aria-hidden="true"></span></button>
       </nav>
       <div class="modal-host" data-ref="modal-host"></div>
       <div class="popover-host" data-ref="popover-host"></div>
@@ -364,10 +395,23 @@ export class AppView {
     this.headerStonesEl = q('[data-ref="header-stones"]');
     this.headerHerbsEl = q('[data-ref="header-herbs"]');
     this.headerPowerEl = q('[data-ref="header-power"]');
+    this.talentBtnEl = q<HTMLButtonElement>('[data-ref="talent-btn"]');
     this.talentPtsDotEl = q('[data-ref="talent-pts-dot"]');
+    this.talentAscTagEl = q('[data-ref="talent-asc-tag"]');
+    this.towerBtnEl = q<HTMLButtonElement>('[data-ref="tower-btn"]');
     this.towerProgTagEl = q('[data-ref="tower-prog-tag"]');
+    this.towerReadyDotEl = q('[data-ref="tower-ready-dot"]');
     this.achDotEl = q('[data-ref="ach-dot"]');
     this.soundBtnEl = q('[data-action="toggle-sound"]');
+
+    this.sideBagBadgeEl = q('[data-ref="side-bag-badge"]');
+    this.sideSkillsDotEl = q('[data-ref="side-skills-dot"]');
+    this.sideCultivateDotEl = q('[data-ref="side-cultivate-dot"]');
+    this.sideRefineDotEl = q('[data-ref="side-refine-dot"]');
+    this.mobileBagBadgeEl = q('[data-ref="mobile-bag-badge"]');
+    this.mobileSkillsDotEl = q('[data-ref="mobile-skills-dot"]');
+    this.mobileCultivateDotEl = q('[data-ref="mobile-cultivate-dot"]');
+    this.mobileRefineDotEl = q('[data-ref="mobile-refine-dot"]');
 
     this.realmTitleEl = q('[data-ref="realm-title"]');
     this.floorTextEl = q('[data-ref="floor-text"]');
@@ -394,6 +438,9 @@ export class AppView {
     this.dpsTextEl = q('[data-ref="dps-text"]');
 
     this.skillBarEl = q('[data-ref="skill-bar"]');
+    this.logPanelEl = q('[data-ref="log-panel"]');
+    this.logTitleEl = q('[data-ref="log-title"]');
+    this.logToggleBtn = q<HTMLButtonElement>('[data-ref="log-toggle-btn"]');
     this.logListEl = q('[data-ref="log-list"]');
     this.sideTabsEl = q('[data-ref="side-tabs"]');
     this.sideBodyEl = q('[data-ref="side-body"]');
@@ -443,9 +490,16 @@ export class AppView {
       this.saveModalOpen = false;
       this.floorJumpModalOpen = false;
       this.achievementModalOpen = true;
-      this.engine.markAchievementsSeen();
       this.lastModalSig = '';
       this.renderModals();
+      if (this.engine.getUnseenAchievementCount() > 0) {
+        this.engine.markAchievementsSeen();
+      }
+    });
+    this.logToggleBtn.addEventListener('click', () => {
+      this.logExpanded = !this.logExpanded;
+      this.logPanelEl.classList.toggle('expanded', this.logExpanded);
+      this.renderLogs(true);
     });
     this.root.querySelector('[data-action="open-save"]')?.addEventListener('click', () => {
       this.towerModalOpen = false;
@@ -455,6 +509,7 @@ export class AppView {
       this.achievementModalOpen = false;
       this.saveModalOpen = true;
       this.saveToast = '';
+      this.redeemFeedback = null;
       this.renderModals();
     });
     this.root.querySelectorAll('[data-action="open-floor-jump"]').forEach((btn) => {
@@ -512,6 +567,7 @@ export class AppView {
       }
       if (this.activeTab !== 'bag') {
         this.closeAllPopovers();
+        this.inspectedEquipSlot = null;
       }
       this.sideTabsEl.querySelectorAll('[data-tab]').forEach((b) => {
         b.classList.toggle('active', (b as HTMLElement).dataset.tab === tab);
@@ -646,16 +702,34 @@ export class AppView {
       const id = target.dataset.id ?? '';
       try {
         if (act === 'equip') this.engine.equipItem(id);
-        else if (act === 'unequip') this.engine.unequipSlot(id as keyof GameEngine['save']['equipped']);
-        else if (act === 'lock') this.engine.toggleItemLock(id);
+        else if (act === 'unequip') {
+          if (this.inspectedEquipSlot === id) this.inspectedEquipSlot = null;
+          this.engine.unequipSlot(id as keyof GameEngine['save']['equipped']);
+        } else if (act === 'inspect-equip-slot') {
+          const slot = id as EquipSlot;
+          if (!this.engine.save.equipped[slot]) {
+            this.inspectedEquipSlot = null;
+          } else {
+            this.inspectedEquipSlot = this.inspectedEquipSlot === slot ? null : slot;
+          }
+          this.renderSidePanel();
+          this.lastPanelSig = this.computePanelSignature();
+          this.scheduleBagFitCheck();
+        } else if (act === 'close-equip-detail') {
+          this.inspectedEquipSlot = null;
+          this.renderSidePanel();
+          this.lastPanelSig = this.computePanelSignature();
+          this.scheduleBagFitCheck();
+        } else if (act === 'lock') this.engine.toggleItemLock(id);
         else if (act === 'lock-all') this.engine.lockAllBagItems();
         else if (act === 'unlock-all') this.engine.unlockAllBagItems();
         else if (act === 'expand-bag') this.engine.expandBag();
         else if (act === 'salvage') this.engine.salvageItem(id);
         else if (act === 'equip-best') this.engine.equipBestAll();
         else if (act === 'salvage-weaker') this.engine.salvageWeakerAll();
-        else if (act === 'salvage-all-unlocked') this.engine.salvageAllUnlocked();
-        else if (act === 'forge') this.engine.forgeEquipment();
+        else if (act === 'salvage-all-unlocked') void this.confirmSalvageAllUnlocked();
+        else if (act === 'forge') this.engine.forgeEquipment(1);
+        else if (act === 'forge-ten') this.engine.forgeEquipment(10);
         else if (act === 'toggle-wish-popover') {
           if (this.wishPopoverOpen) {
             this.closeWishPopover();
@@ -684,6 +758,7 @@ export class AppView {
         } else if (act === 'avg-equipped-skills') this.engine.upgradeEquippedSkillsAverage();
         else if (act === 'avg-passives') this.engine.upgradePassivesAverage();
         else if (act === 'avg-active-pets') this.engine.upgradeActivePetsAverage();
+        else if (act === 'avg-all-pets') this.engine.upgradeAllPetsAverage();
         else if (act === 'avg-roots') this.engine.upgradeRootsAverage();
         else if (act === 'avg-pills') this.engine.brewPillsAverage();
         else if (act === 'avg-enhance') this.engine.enhanceSlotsAverage();
@@ -787,16 +862,37 @@ export class AppView {
     this.headerPowerEl.textContent = formatNum(stats.combatPower);
     this.headerStonesEl.textContent = formatNum(save.stones);
     this.headerHerbsEl.textContent = formatNum(save.herbs);
+    const badges = this.engine.getNavigationBadges();
     const availPts = getAvailableTalentPoints(save);
-    this.talentPtsDotEl.textContent = availPts > 0 ? `+${availPts}` : '';
+    const nextTalentPts = availPts > 0 ? `+${availPts}` : '';
+    if (this.talentPtsDotEl.textContent !== nextTalentPts) {
+      this.talentPtsDotEl.textContent = nextTalentPts;
+    }
     this.talentPtsDotEl.classList.toggle('has-pts', availPts > 0);
+    const showAsc = badges.ascensionReady && badges.ascensionPoints > 0;
+    const nextAscTxt = showAsc ? `可飞 +${formatNum(badges.ascensionPoints)}` : '';
+    if (this.talentAscTagEl.textContent !== nextAscTxt) {
+      this.talentAscTagEl.textContent = nextAscTxt;
+    }
+    this.talentAscTagEl.classList.toggle('visible', showAsc);
+    this.talentAscTagEl.classList.toggle('is-record', showAsc && badges.ascensionIsRecord);
+    this.talentBtnEl.classList.toggle('asc-record-glow', showAsc && badges.ascensionIsRecord);
+
+    this.towerBtnEl.classList.toggle('trial-ready', badges.trialsReady);
+    this.towerReadyDotEl.classList.toggle('on', badges.trialsReady);
+
     const unseenAchRaw = this.engine.getUnseenAchievementCount();
-    if (this.achievementModalOpen && unseenAchRaw > 0) {
+    const achMounted = Boolean(this.modalHostEl.querySelector('[data-ach-shell]'));
+    if (this.achievementModalOpen && achMounted && unseenAchRaw > 0) {
       this.engine.markAchievementsSeen();
     }
     const unseenAch = this.achievementModalOpen ? 0 : unseenAchRaw;
-    this.achDotEl.textContent = unseenAch > 0 ? `+${unseenAch}` : '';
+    const nextAchTxt = unseenAch > 0 ? `+${unseenAch}` : '';
+    if (this.achDotEl.textContent !== nextAchTxt) {
+      this.achDotEl.textContent = nextAchTxt;
+    }
     this.achDotEl.classList.toggle('has-pts', unseenAch > 0);
+    this.syncNavigationBadges(badges);
     const towerCleared = save.towerCleared ?? 0;
     const herbCleared = save.herbCleared ?? 0;
     const swordCleared = save.swordCleared ?? 0;
@@ -1127,11 +1223,19 @@ export class AppView {
           } else if (this.activeTab === 'bag') {
             const forgeBtn = this.sideBodyEl.querySelector<HTMLButtonElement>('[data-act="forge"]');
             if (forgeBtn) {
-              const forgeCost = getForgeCost(Math.max(save.floor, save.maxFloor));
+              const forgeCost = this.engine.getForgeBatchCost(1);
               const nextForgeTxt = `炼宝·${formatNum(forgeCost)}`;
               if (forgeBtn.textContent !== nextForgeTxt) forgeBtn.textContent = nextForgeTxt;
               const disabled = save.stones < forgeCost;
               if (forgeBtn.disabled !== disabled) forgeBtn.disabled = disabled;
+            }
+            const forgeTenBtn = this.sideBodyEl.querySelector<HTMLButtonElement>('[data-act="forge-ten"]');
+            if (forgeTenBtn) {
+              const forge10Cost = this.engine.getForgeBatchCost(10);
+              const disabled10 = save.stones < forge10Cost;
+              if (forgeTenBtn.disabled !== disabled10) forgeTenBtn.disabled = disabled10;
+              const nextTitle = `十连炼宝（自动适配穿戴等级与自动炼化）· 消耗 ${formatNum(forge10Cost)} 灵石`;
+              if (forgeTenBtn.title !== nextTitle) forgeTenBtn.title = nextTitle;
             }
           }
         }
@@ -1214,9 +1318,53 @@ export class AppView {
     });
   }
 
+  private syncNavigationBadges(badges: ReturnType<GameEngine['getNavigationBadges']>): void {
+    const hasBagUp = badges.bagUpgrades > 0;
+    const bagTxt = hasBagUp ? (badges.bagUpgrades > 99 ? '99+' : `${badges.bagUpgrades}`) : '';
+    if (this.sideBagBadgeEl.textContent !== bagTxt) {
+      this.sideBagBadgeEl.textContent = bagTxt;
+    }
+    this.sideBagBadgeEl.classList.toggle('on', hasBagUp);
+    if (this.mobileBagBadgeEl.textContent !== bagTxt) {
+      this.mobileBagBadgeEl.textContent = bagTxt;
+    }
+    this.mobileBagBadgeEl.classList.toggle('on', hasBagUp);
+
+    this.sideSkillsDotEl.classList.toggle('on', badges.skillsReady);
+    this.mobileSkillsDotEl.classList.toggle('on', badges.skillsReady);
+    this.sideCultivateDotEl.classList.toggle('on', badges.cultivateReady);
+    this.mobileCultivateDotEl.classList.toggle('on', badges.cultivateReady);
+    this.sideRefineDotEl.classList.toggle('on', badges.enhanceReady);
+    this.mobileRefineDotEl.classList.toggle('on', badges.enhanceReady);
+
+    const subMap: Record<string, boolean> = {
+      active: badges.activeReady,
+      passive: badges.passiveReady,
+      pets: badges.petsReady,
+      roots: badges.rootsReady,
+      pills: badges.pillsReady,
+    };
+    this.sideBodyEl.querySelectorAll<HTMLElement>('[data-sub-badge]').forEach((dot) => {
+      const key = dot.dataset.subBadge;
+      if (key && key in subMap) {
+        dot.classList.toggle('on', subMap[key]);
+      }
+    });
+  }
+
   private renderLogs(force: boolean): void {
-    const logs = this.engine.runtime.logs.slice(0, 4);
-    const sig = logs.map((l) => l.id).join(',');
+    const allLogs = this.engine.runtime.logs;
+    const totalCount = allLogs.length;
+    const logs = this.logExpanded ? allLogs.slice(0, 40) : allLogs.slice(0, 4);
+    const nextBtnText = this.logExpanded ? '收起' : `展开(${totalCount})`;
+    if (this.logToggleBtn.textContent !== nextBtnText) {
+      this.logToggleBtn.textContent = nextBtnText;
+    }
+    const nextTitle = this.logExpanded ? `问道手记 · 近 ${logs.length} 条` : '问道手记';
+    if (this.logTitleEl.textContent !== nextTitle) {
+      this.logTitleEl.textContent = nextTitle;
+    }
+    const sig = `${this.logExpanded ? '1' : '0'}:${totalCount}:${logs.map((l) => l.id).join(',')}`;
     if (!force && sig === this.lastLogSig) return;
     this.lastLogSig = sig;
     this.logListEl.innerHTML = logs
@@ -1235,7 +1383,8 @@ export class AppView {
     const { save } = this.engine;
     const fmt = save.numberFormat;
     if (this.activeTab === 'bag') {
-      const canForge = save.stones >= getForgeCost(Math.max(save.floor, save.maxFloor)) ? 1 : 0;
+      const canForge = save.stones >= this.engine.getForgeBatchCost(1) ? 1 : 0;
+      const canForge10 = save.stones >= this.engine.getForgeBatchCost(10) ? 1 : 0;
       const canExpand =
         save.bagCapacity < MAX_BAG_CAPACITY && save.stones >= getBagExpandCost(save.bagCapacity)
           ? 1
@@ -1244,7 +1393,7 @@ export class AppView {
       const bagSig = save.bag.map((it) => `${it.id}:${it.locked ? 1 : 0}`).join(',');
       const sal = save.autoSalvage;
       const salSig = `${sal.enabled ? 1 : 0}:${sal.maxRarity}:${sal.salvageLowerPower ? 1 : 0}:${sal.keepSets ? 1 : 0}:${sal.keepHigherPower ? 1 : 0}:${sal.salvageReplacedOnEquip !== false ? 1 : 0}`;
-      return `bag#${fmt}#${this.bagPage}#${this.bagPageSize}#${save.playerLevel}#${save.bagCapacity}#${canExpand}#${save.forgeWishSet ?? 'none'}#${salSig}#${canForge}#${eqSig}#${bagSig}`;
+      return `bag#${fmt}#${this.bagPage}#${this.bagPageSize}#${this.inspectedEquipSlot ?? '-'}#${save.playerLevel}#${save.bagCapacity}#${canExpand}#${save.forgeWishSet ?? 'none'}#${salSig}#${canForge}:${canForge10}#${eqSig}#${bagSig}`;
     }
     if (this.activeTab === 'skills') {
       let listSig = '';
@@ -1278,7 +1427,7 @@ export class AppView {
           );
           return `${lv}:${p.count}:${p.canAfford ? 1 : 0}`;
         }).join(',');
-        avgCnt = this.engine.previewAverageActivePets();
+        avgCnt = this.engine.previewAverageActivePets() * 10000 + this.engine.previewAverageAllPets();
       }
       return `skills#${this.skillSubTab}#${fmt}#${this.bulkMode}#${save.playerLevel}#${save.towerCleared}#${save.swordCleared}#${save.huntCleared}#${avgCnt}#${this.engine.stats.maxEquippedSkills}#${this.engine.stats.maxActivePets}#${save.equippedSkills.join(',')}#${save.activePets.join(',')}#${listSig}`;
     }
@@ -1347,11 +1496,17 @@ export class AppView {
       deltaById.set(it.id, evalDelta(it));
     }
 
-    const forgeCost = getForgeCost(Math.max(save.floor, save.maxFloor));
+    const forgeCost = this.engine.getForgeBatchCost(1);
+    const forge10Cost = this.engine.getForgeBatchCost(10);
     const expandCost = getBagExpandCost(save.bagCapacity);
     const canExpand = save.bagCapacity < MAX_BAG_CAPACITY && save.stones >= expandCost;
     const lockedCount = save.bag.filter((it) => it.locked).length;
     const bagFull = save.bag.length >= save.bagCapacity;
+    const salvageAllPreview = this.engine.getSalvageAllUnlockedPreview();
+
+    if (this.inspectedEquipSlot && !save.equipped[this.inspectedEquipSlot]) {
+      this.inspectedEquipSlot = null;
+    }
 
     const loadoutSig = `${save.playerLevel}#${stats.combatPower}#${stats.setBonusScale.toFixed(3)}#${SLOT_ORDER.map((s) => save.slotEnhance[s] ?? 0).join(',')}#${SLOT_ORDER.map((s) => save.equipped[s]?.id ?? '').join(',')}#${save.bag.length}#${save.bag[0]?.id ?? ''}#${save.bag[save.bag.length - 1]?.id ?? ''}`;
     if (loadoutSig !== this.cachedLoadoutSig) {
@@ -1367,12 +1522,15 @@ export class AppView {
       const item = save.equipped[slot];
       const enh = save.slotEnhance[slot] ?? 0;
       const r = item ? RARITIES[item.rarity] : null;
+      const isInspected = Boolean(item && this.inspectedEquipSlot === slot);
       const setTag = item?.setId
         ? `<span class="slot-set-dot" style="color:${GEAR_SETS[item.setId].color}">[${GEAR_SETS[item.setId].tag}]</span>`
         : '';
       const iconSrc = item ? this.getEquipmentIconUrl(item, baseUrl) : `${baseUrl}icons/equip/slot_${slot}.png`;
       return `
-        <div class="equip-slot" style="${r ? `border-color:${r.border};background:${r.bgTint}` : ''}">
+        <div class="equip-slot ${item ? 'filled' : ''} ${isInspected ? 'inspected' : ''}"
+             ${item ? `data-act="inspect-equip-slot" data-id="${slot}" title="点击查看完整词条与单件战力"` : ''}
+             style="${r ? `border-color:${r.border};background:${r.bgTint}` : ''}">
           <div class="slot-head">
             <span class="slot-tag">${meta.name}${enh > 0 ? ` +${enh}` : ''} ${setTag}</span>
             ${
@@ -1399,6 +1557,10 @@ export class AppView {
         </div>
       `;
     }).join('');
+
+    const equipDetailHtml = this.inspectedEquipSlot
+      ? this.renderEquipDetailPanel(this.inspectedEquipSlot, baseUrl)
+      : '';
 
     const setResTag =
       stats.setBonusScale > 1.001
@@ -1458,8 +1620,16 @@ export class AppView {
           : '';
 
     const unlockedCount = save.bag.length - lockedCount;
+    const salvageAllTitle =
+      salvageAllPreview.count === 0 && salvageAllPreview.protectedUpgradeCount > 0
+        ? `行囊内仅剩已锁定或 ${salvageAllPreview.protectedUpgradeCount} 件「一键换装」更强装备，已自动保护不参与全炼化`
+        : salvageAllPreview.protectedUpgradeCount > 0
+          ? `炼化其余未锁定装备（已锁定及 ${salvageAllPreview.protectedUpgradeCount} 件「一键换装」更强装备自动保留）`
+          : '炼化行囊内全部未锁定装备（已锁定装备保留）';
+
     this.sideBodyEl.innerHTML = `
       <div class="equip-grid">${equippedHtml}</div>
+      ${equipDetailHtml}
       <div class="bag-sets-box">${setsHtml}</div>
 
       <div class="bag-toolbar">
@@ -1467,8 +1637,12 @@ export class AppView {
           一键换装${upgradesCount > 0 ? `(${upgradesCount})` : ''}
         </button>
         <button class="act-btn" type="button" data-act="salvage-weaker">炼化低战</button>
-        <button class="act-btn gold" type="button" data-act="forge" ${save.stones < forgeCost ? 'disabled' : ''}>
+        <button class="act-btn gold" type="button" data-act="forge" ${save.stones < forgeCost ? 'disabled' : ''} title="单次炼宝 · 消耗 ${formatNum(forgeCost)} 灵石">
           炼宝·${formatNum(forgeCost)}
+        </button>
+        <button class="act-btn gold forge-ten-btn" type="button" data-act="forge-ten" ${save.stones < forge10Cost ? 'disabled' : ''}
+                title="十连炼宝（自动适配穿戴等级与自动炼化）· 消耗 ${formatNum(forge10Cost)} 灵石">
+          十连×10
         </button>
         <button class="act-btn wish-btn ${save.forgeWishSet ? 'on' : ''} ${this.wishPopoverOpen ? 'open' : ''}" type="button" data-act="toggle-wish-popover"
                 style="${save.forgeWishSet ? `border-color:${GEAR_SETS[save.forgeWishSet].color}88;color:${GEAR_SETS[save.forgeWishSet].color}` : ''}"
@@ -1485,8 +1659,8 @@ export class AppView {
         <button class="bag-batch-btn" type="button" data-act="unlock-all" ${lockedCount === 0 ? 'disabled' : ''} title="解锁行囊内全部已锁定装备">
           全解锁${lockedCount > 0 ? `(${lockedCount})` : ''}
         </button>
-        <button class="bag-batch-btn danger" type="button" data-act="salvage-all-unlocked" ${unlockedCount === 0 ? 'disabled' : ''} title="炼化行囊内全部未锁定装备（已锁定装备保留）">
-          全炼化${unlockedCount > 0 ? `(${unlockedCount})` : ''}
+        <button class="bag-batch-btn danger" type="button" data-act="salvage-all-unlocked" ${salvageAllPreview.count === 0 ? 'disabled' : ''} title="${salvageAllTitle}">
+          全炼化${salvageAllPreview.count > 0 ? `(${salvageAllPreview.count})` : ''}
         </button>
       </div>
 
@@ -1514,6 +1688,100 @@ export class AppView {
         <button class="pager-btn" type="button" data-act="bag-next" ${this.bagPage >= totalPages - 1 ? 'disabled' : ''}>▶</button>
       </div>
     `;
+  }
+
+  private renderEquipDetailPanel(slot: EquipSlot, baseUrl: string): string {
+    const { save } = this.engine;
+    const item = save.equipped[slot];
+    if (!item) return '';
+    const meta = SLOTS[slot];
+    const enh = save.slotEnhance[slot] ?? 0;
+    const r = RARITIES[item.rarity];
+    const iconSrc = this.getEquipmentIconUrl(item, baseUrl);
+    const setMeta = item.setId ? GEAR_SETS[item.setId] : null;
+    const setBadge = setMeta
+      ? `<span class="set-mini" style="color:${setMeta.color};border-color:${setMeta.color}66">${setMeta.name}</span>`
+      : '';
+    const affixesHtml =
+      item.affixes.length > 0
+        ? item.affixes.map((a) => `<span class="mod-affix">${formatModifier(a)}</span>`).join('')
+        : `<span class="equip-detail-empty">无附加词条</span>`;
+
+    return `
+      <section class="equip-detail-panel" style="border-color:${r.border};background:${r.bgTint}" aria-label="已穿戴装备详情">
+        <div class="equip-detail-head">
+          <div class="equip-detail-title">
+            <span class="bag-icon-box" style="border-color:${r.border};background:${r.bgTint}">
+              <img class="bag-icon-img" src="${iconSrc}" alt="${item.name}" />
+            </span>
+            <span class="rarity-pill" style="color:${r.color};border-color:${r.border}">${r.name}</span>
+            ${setBadge}
+            <strong class="equip-detail-name" style="color:${r.color}">${item.name}</strong>
+            <span class="equip-detail-meta mono">${meta.name}${enh > 0 ? `+${enh}` : ''} · Lv.${item.itemLevel}</span>
+          </div>
+          <div class="equip-detail-right">
+            <span class="equip-detail-power mono">战力 ${formatNum(item.power)}</span>
+            <button class="equip-detail-close" type="button" data-act="close-equip-detail" aria-label="关闭详情">✕</button>
+          </div>
+        </div>
+        <div class="equip-detail-mods">
+          <span class="mod-base">${formatModifier(item.baseMod)}</span>
+          ${affixesHtml}
+        </div>
+        ${
+          setMeta
+            ? `<div class="equip-detail-setline">
+                 <strong style="color:${setMeta.color}">${setMeta.name}</strong>
+                 <span>2件 ${setMeta.bonus2Text} · 4件 ${setMeta.bonus4Text} · 6件 ${setMeta.bonus6Text}</span>
+               </div>`
+            : ''
+        }
+      </section>
+    `;
+  }
+
+  private async confirmSalvageAllUnlocked(): Promise<void> {
+    const pv = this.engine.getSalvageAllUnlockedPreview();
+    if (pv.count <= 0) return;
+
+    const sections: Array<{ heading: string; tone: 'reset' | 'keep' | 'info'; items: string[] }> = [];
+    if (pv.protectedUpgradeCount > 0) {
+      sections.push({
+        heading: '自动保护保留',
+        tone: 'keep',
+        items: [`已自动保留 ${pv.protectedUpgradeCount} 件「一键换装」更强装备（不参与全炼化）`],
+      });
+    }
+
+    const warnItems: string[] = [];
+    if (pv.setCount > 0) {
+      warnItems.push(`⚠️ 包含 ${pv.setCount} 件未锁定套装部件`);
+    }
+    if (pv.upgradeCount > 0) {
+      warnItems.push(`⚠️ 包含 ${pv.upgradeCount} 件高战待穿装备（如越级未达穿戴等级的备选装）`);
+    }
+    if (warnItems.length > 0) {
+      sections.push({
+        heading: '高价值装备提醒',
+        tone: 'reset',
+        items: warnItems,
+      });
+    }
+
+    const hasRisk = warnItems.length > 0;
+    const confirmed = await showConfirmModal({
+      title: '确认全炼化未锁定装备',
+      message: `本次将炼化 ${pv.count} 件未锁定装备，预计获得 +${formatNum(pv.stones)} 灵石。`,
+      sections: sections.length > 0 ? sections : undefined,
+      confirmText: `确认炼化 (${pv.count}件)`,
+      cancelText: '取消',
+      danger: hasRisk,
+      confirmTone: hasRisk ? 'danger' : 'gold',
+    });
+
+    if (confirmed) {
+      this.engine.salvageAllUnlocked();
+    }
   }
 
   /** 根据装备槽位、名称关键字与套装五行属性匹配 36 款专属高清像素装备配图（同槽位 6 种独立外观） */
@@ -1699,10 +1967,14 @@ export class AppView {
     );
     const canPay = unlocked && !maxed && plan.canAfford;
     const isEquipped = def.kind === 'active' && save.equippedSkills.includes(id as ActiveSkillId);
+    const isSlotsFull = eqCount >= maxSlots;
     const canToggleEquip =
       def.kind === 'active' &&
       lv > 0 &&
-      (isEquipped ? eqCount > 1 : eqCount < maxSlots);
+      (isEquipped ? eqCount > 1 : true);
+    const equipBtnLabel = isEquipped ? '已装' : isSlotsFull ? '替换出战' : '装配';
+    const equipBtnTitle =
+      !isEquipped && isSlotsFull ? '出战槽位已满，点击将替换最早出战的主动神通' : '';
     const lockReason = getSkillUnlockText(id);
     const isTrialSkill = Boolean(def.unlockTowerStage || def.unlockSwordStage || def.unlockHuntStage);
     const upgLabel = maxed
@@ -1724,7 +1996,7 @@ export class AppView {
           <div class="skill-head-btns">
             ${
               def.kind === 'active' && lv > 0
-                ? `<button class="mini-btn ${isEquipped ? 'equip' : ''}" type="button" data-act="toggle-skill-equip" data-id="${id}" ${!canToggleEquip ? 'disabled' : ''}>${isEquipped ? '已装' : '装配'}</button>`
+                ? `<button class="mini-btn ${isEquipped ? 'equip' : isSlotsFull ? 'replace' : ''}" type="button" data-act="toggle-skill-equip" data-id="${id}" ${!canToggleEquip ? 'disabled' : ''} ${equipBtnTitle ? `title="${equipBtnTitle}"` : ''}>${equipBtnLabel}</button>`
                 : ''
             }
             <button class="mini-act-btn ${canPay ? 'gold' : ''}" type="button" data-act="upgrade-skill" data-id="${id}" ${
@@ -1746,16 +2018,17 @@ export class AppView {
     const unlockedPassives = PASSIVE_SKILL_ORDER.filter((id) => isSkillUnlocked(save, id)).length;
     const ownedPets = PET_ORDER.filter((id) => (save.pets[id] ?? 0) > 0).length;
 
+    const badges = this.engine.getNavigationBadges();
     const subTabsHtml = `
       <div class="subtab-bar">
         <button class="subtab-btn ${this.skillSubTab === 'active' ? 'active' : ''}" type="button" data-act="set-skill-sub" data-id="active">
-          主动神通 <small class="mono">${eqCount}/${maxSlots}</small>
+          <span>主动神通</span><small class="mono">${eqCount}/${maxSlots}</small><span class="subtab-dot ${badges.activeReady ? 'on' : ''}" data-sub-badge="active" aria-hidden="true"></span>
         </button>
         <button class="subtab-btn ${this.skillSubTab === 'passive' ? 'active' : ''}" type="button" data-act="set-skill-sub" data-id="passive">
-          被动心法 <small class="mono">${unlockedPassives}/${PASSIVE_SKILL_ORDER.length}</small>
+          <span>被动心法</span><small class="mono">${unlockedPassives}/${PASSIVE_SKILL_ORDER.length}</small><span class="subtab-dot ${badges.passiveReady ? 'on' : ''}" data-sub-badge="passive" aria-hidden="true"></span>
         </button>
         <button class="subtab-btn ${this.skillSubTab === 'pets' ? 'active' : ''}" type="button" data-act="set-skill-sub" data-id="pets">
-          本命灵兽 <small class="mono">${ownedPets}/${PET_ORDER.length}</small>
+          <span>本命灵兽</span><small class="mono">${ownedPets}/${PET_ORDER.length}</small><span class="subtab-dot ${badges.petsReady ? 'on' : ''}" data-sub-badge="pets" aria-hidden="true"></span>
         </button>
       </div>
     `;
@@ -1811,6 +2084,7 @@ export class AppView {
 
     const base = import.meta.env.BASE_URL || './';
     const avgPets = this.engine.previewAverageActivePets();
+    const avgAllPets = this.engine.previewAverageAllPets();
     const petsHtml = PET_ORDER.map((id) => {
       const meta = PETS[id];
       const lv = save.pets[id] ?? 0;
@@ -1869,6 +2143,9 @@ export class AppView {
           <button class="avg-upg-btn ${avgPets > 0 ? 'ready' : ''}" type="button" data-act="avg-active-pets" ${avgPets <= 0 ? 'disabled' : ''}>
             一键均升上阵${avgPets > 0 ? ` +${avgPets}` : ''}
           </button>
+          <button class="avg-upg-btn avg-all-pets-btn ${avgAllPets > 0 ? 'ready' : ''}" type="button" data-act="avg-all-pets" ${avgAllPets <= 0 ? 'disabled' : ''} title="均升全部已解锁灵兽，快速吃满永久光环与破境阶梯加成">
+            均升全部${avgAllPets > 0 ? ` (+${avgAllPets})` : ''}
+          </button>
         </div>
         ${this.renderBulkBarHtml()}
       </div>
@@ -1886,13 +2163,14 @@ export class AppView {
     const rootTier = getCultivationStaircaseInfo(totalRoot);
     const pillTier = getCultivationStaircaseInfo(totalPillsEaten);
 
+    const badges = this.engine.getNavigationBadges();
     const subTabsHtml = `
       <div class="subtab-bar">
         <button class="subtab-btn ${this.cultivateSubTab === 'roots' ? 'active' : ''}" type="button" data-act="set-cult-sub" data-id="roots">
-          五行灵根 <small class="mono">共${totalRoot}重</small>
+          <span>五行灵根</span><small class="mono">共${totalRoot}重</small><span class="subtab-dot ${badges.rootsReady ? 'on' : ''}" data-sub-badge="roots" aria-hidden="true"></span>
         </button>
         <button class="subtab-btn ${this.cultivateSubTab === 'pills' ? 'active' : ''}" type="button" data-act="set-cult-sub" data-id="pills">
-          洞府炼丹 <small class="mono">${unlockedPills}/${PILL_ORDER.length}方·服${totalPillsEaten}</small>
+          <span>洞府炼丹</span><small class="mono">${unlockedPills}/${PILL_ORDER.length}方·服${totalPillsEaten}</small><span class="subtab-dot ${badges.pillsReady ? 'on' : ''}" data-sub-badge="pills" aria-hidden="true"></span>
         </button>
       </div>
     `;
@@ -2181,7 +2459,7 @@ export class AppView {
     const report = this.engine.runtime.pendingOfflineReport;
     const fmt = this.engine.save.numberFormat;
     if (report) {
-      return `offline#${report.id}#${report.rawElapsedSec}#${report.kills}#${report.itemsKept.length}#${report.levelAfter}#${fmt}`;
+      return `offline#${report.id}#${report.rawElapsedSec}#${report.kills}#${report.itemsKept.length}#${report.levelAfter}#${report.floorBefore ?? report.floor}#${report.floor}#${report.tribulationsCleared ?? 0}#${report.overflowDropsSalvaged ?? 0}#${fmt}`;
     }
     if (this.talentModalOpen) {
       return `talent#open`;
@@ -2200,7 +2478,8 @@ export class AppView {
       return `floorjump#${this.engine.save.floor}#${this.engine.save.maxFloor}`;
     }
     if (this.saveModalOpen) {
-      return `save#${fmt}#${Boolean(this.engine.save.powerSaver)}#${this.saveToast}`;
+      const redeemedCnt = this.engine.save.redeemedCodes?.length ?? 0;
+      return `save#${fmt}#${Boolean(this.engine.save.powerSaver)}#${redeemedCnt}#${this.saveToast}#${this.redeemFeedback?.text ?? ''}`;
     }
     return 'none';
   }
@@ -2227,6 +2506,9 @@ export class AppView {
       this.talentModal.unmount();
       const realmName = getSecretRealmTheme(report.floor).name;
       const leveledUp = report.levelAfter > report.levelBefore;
+      const floorAdvanced = Boolean(report.floorBefore && report.floor > report.floorBefore);
+      const tribulationsCleared = report.tribulationsCleared ?? 0;
+      const overflowDropsSalvaged = report.overflowDropsSalvaged ?? 0;
       const atCap =
         !leveledUp &&
         isAtTribulationCap(this.engine.save.playerLevel, this.engine.save.tribulationStage);
@@ -2252,13 +2534,20 @@ export class AppView {
               <span class="offline-time-pill mono">离线 ${formatDuration(report.rawElapsedSec)}${report.capped ? ` · 上限${24 + this.engine.stats.extraOfflineHours}时` : ''}</span>
             </div>
             <div class="offline-meta">
-              <span class="offline-floor mono">第 ${report.floor} 层 · ${realmName}</span>
+              <span class="offline-floor ${floorAdvanced ? 'offline-floor-up' : ''} mono">
+                ${floorAdvanced ? `离线推进：第 ${report.floorBefore} 层 → 第 ${report.floor} 层 · ${realmName}` : `第 ${report.floor} 层 · ${realmName}`}
+              </span>
               ${
                 leveledUp
                   ? `<span class="offline-lv-up">${getRealmDisplay(report.levelBefore)} → ${getRealmDisplay(report.levelAfter)}</span>`
                   : atCap
                     ? `<span class="offline-cap-hint">${getRealmDisplay(report.levelAfter)} · 待突破</span>`
                     : `<span class="offline-realm-cur">${getRealmDisplay(report.levelAfter)}</span>`
+              }
+              ${
+                tribulationsCleared > 0
+                  ? `<span class="offline-trib-badge mono">自动渡劫：+${tribulationsCleared} 重</span>`
+                  : ''
               }
             </div>
             <div class="offline-grid">
@@ -2285,6 +2574,11 @@ export class AppView {
                 <span>法宝收获</span>
                 <span class="mono">${report.itemsKept.length} 件入囊${report.itemsSalvaged > 0 ? ` · ${report.itemsSalvaged} 件炼化` : ''}</span>
               </div>
+              ${
+                overflowDropsSalvaged > 0
+                  ? `<div class="offline-overflow-note mono">含超额掉落 ${formatNum(overflowDropsSalvaged)} 件已自动折算灵石与保底</div>`
+                  : ''
+              }
               <div class="offline-loot-chips">${lootChipsHtml}</div>
             </div>
             <div class="modal-actions">
@@ -2390,6 +2684,10 @@ export class AppView {
       const code = this.engine.exportSave();
       const fmt = this.engine.save.numberFormat;
       const powerSaverOn = Boolean(this.engine.save.powerSaver);
+      const redeemedCount = this.engine.save.redeemedCodes?.length ?? 0;
+      const redeemMsgHtml = this.redeemFeedback
+        ? `<div class="redeem-msg ${this.redeemFeedback.ok ? 'ok' : 'err'}" data-redeem-msg>${this.escapeHtml(this.redeemFeedback.text)}</div>`
+        : `<div class="redeem-msg empty" data-redeem-msg></div>`;
       const fmtOpts: Array<{ id: NumberFormatMode; label: string }> = [
         { id: 'zh', label: '中文单位' },
         { id: 'en', label: '英文单位' },
@@ -2424,6 +2722,28 @@ export class AppView {
               </div>
             </div>
             <div class="setting-preview">${powerSaverOn ? '已开启：画布降至 15fps 并简化粒子特效，适合手机长时间挂机' : '开启后将画布降至 15fps 并简化粒子特效，减少手机发热耗电'}</div>
+
+            <div class="setting-divider"></div>
+
+            <div class="redeem-section">
+              <div class="save-head-row">
+                <span class="setting-label">兑换码礼包</span>
+                ${redeemedCount > 0 ? `<span class="redeem-count mono">本存档已领取 ${redeemedCount} 个兑换码</span>` : ''}
+              </div>
+              <div class="redeem-row">
+                <input
+                  class="redeem-input mono"
+                  type="text"
+                  id="redeem-code-input"
+                  maxlength="32"
+                  autocomplete="off"
+                  spellcheck="false"
+                  placeholder="输入兑换码（不区分大小写）"
+                />
+                <button class="act-btn gold redeem-submit-btn" type="button" data-redeem-submit>兑换</button>
+              </div>
+              ${redeemMsgHtml}
+            </div>
 
             <div class="setting-divider"></div>
 
@@ -2462,6 +2782,33 @@ export class AppView {
             this.engine.togglePowerSaver();
           }
         });
+      });
+      const redeemInput = this.modalHostEl.querySelector<HTMLInputElement>('#redeem-code-input');
+      const redeemBtn = this.modalHostEl.querySelector<HTMLButtonElement>('[data-redeem-submit]');
+      const submitRedeem = (): void => {
+        const raw = redeemInput?.value ?? '';
+        const res = this.engine.redeemCode(raw);
+        const text = res.ok && res.title ? `【${res.title}】${res.message}` : res.message;
+        this.redeemFeedback = { ok: res.ok, text };
+        if (res.ok) {
+          this.renderModals();
+        } else {
+          const msgEl = this.modalHostEl.querySelector<HTMLElement>('[data-redeem-msg]');
+          if (msgEl) {
+            msgEl.textContent = text;
+            msgEl.classList.remove('ok', 'empty');
+            msgEl.classList.add('err');
+          }
+          this.lastModalSig = this.computeModalSignature();
+          redeemInput?.focus();
+        }
+      };
+      redeemBtn?.addEventListener('click', submitRedeem);
+      redeemInput?.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Enter') {
+          ev.preventDefault();
+          submitRedeem();
+        }
       });
       const box = this.modalHostEl.querySelector<HTMLTextAreaElement>('#save-code-box');
       const fileInput = this.modalHostEl.querySelector<HTMLInputElement>('#save-file-input');
@@ -2921,6 +3268,15 @@ export class AppView {
       const nextPopover = this.popoverHostEl.querySelector<HTMLElement>('.salvage-popover');
       if (nextPopover) nextPopover.scrollTop = prevPopoverScroll;
     }
+  }
+
+  private escapeHtml(text: string): string {
+    return text
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
   }
 
   destroy(): void {

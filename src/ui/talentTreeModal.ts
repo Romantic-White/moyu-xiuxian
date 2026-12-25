@@ -7,6 +7,7 @@ import {
   findShortestPathToNode,
   getAllocatedNodeCount,
   getAvailableTalentPoints,
+  getBranchRefundNodes,
   getChaosInfusionCost,
   getPathTalentCost,
   getSpentTalentPoints,
@@ -33,6 +34,7 @@ export class TalentTreeModal {
   private lastMetaSig = '';
   private searchInputEl: HTMLInputElement | null = null;
   private searchCountEl: HTMLElement | null = null;
+  private searchNextBtnEl: HTMLButtonElement | null = null;
   private engine: GameEngine | null = null;
 
   private panX = 0;
@@ -46,8 +48,11 @@ export class TalentTreeModal {
   private panStartY = 0;
 
   private hoveredId: string | null = null;
+  private pendingConfirmNodeId: string | null = null;
   private previewPath: string[] = [];
   private searchMatches: TalentNodeDef[] = [];
+  private searchMatchIndex = -1;
+  private focusAnimId: number | null = null;
   private cachedNodesRef: string[] | null = null;
   private cachedNodesLen = -1;
   private cachedLastNodeId = '';
@@ -65,8 +70,10 @@ export class TalentTreeModal {
     this.unmount();
     this.engine = engine;
     this.hoveredId = null;
+    this.pendingConfirmNodeId = null;
     this.previewPath = [];
     this.searchMatches = [];
+    this.searchMatchIndex = -1;
 
     host.innerHTML = `
       <div class="modal-backdrop talent-backdrop">
@@ -80,10 +87,15 @@ export class TalentTreeModal {
             <div class="talent-search-wrap">
               <input class="talent-search-input" type="text" placeholder="搜索名称、效果 或 #编号（如：出战槽、出战位、会心、#15）" data-t-search />
               <span class="talent-search-count mono hidden" data-t-match-count></span>
+              <button class="talent-mini-btn talent-search-next hidden" type="button" data-tt-search-next title="定位到下一个命中星点">下一个</button>
             </div>
 
             <div class="talent-tools">
               <button class="talent-mini-btn auto-alloc" type="button" data-t-auto-alloc>一键加点</button>
+              <div class="talent-zoom-group" role="group" aria-label="星图缩放">
+                <button class="talent-mini-btn talent-zoom-btn" type="button" data-t-zoom-out title="缩小星图">−</button>
+                <button class="talent-mini-btn talent-zoom-btn" type="button" data-t-zoom-in title="放大星图">+</button>
+              </div>
               <button class="talent-mini-btn" type="button" data-t-overview>总览</button>
               <button class="talent-mini-btn" type="button" data-t-center>起点</button>
               <button class="talent-mini-btn" type="button" data-t-reset>洗点</button>
@@ -104,8 +116,8 @@ export class TalentTreeModal {
             <div class="talent-tooltip hidden" data-t-tip></div>
             <div class="talent-hint-bar" data-t-hint>
               <span class="hint-desktop"><kbd>悬停</kbd> 预览效果与路径</span>
-              <span class="hint-desktop"><kbd>左键</kbd> 加点 / 连点路径</span>
-              <span class="hint-desktop"><kbd>右键</kbd> 退回节点</span>
+              <span class="hint-desktop"><kbd>左键</kbd> 加点（多星路径二次点击确认）</span>
+              <span class="hint-desktop"><kbd>右键</kbd> 退回节点 / 整条星脉</span>
               <span class="hint-desktop"><kbd>拖动 / 滚轮</kbd> 移动缩放</span>
               <span class="hint-mobile"><kbd>单指</kbd> 拖动</span>
               <span class="hint-mobile"><kbd>双指</kbd> 缩放</span>
@@ -128,6 +140,7 @@ export class TalentTreeModal {
     this.statsToggleBtnEl = host.querySelector<HTMLButtonElement>('[data-t-stats-toggle]');
     this.searchInputEl = host.querySelector<HTMLInputElement>('[data-t-search]');
     this.searchCountEl = host.querySelector<HTMLElement>('[data-t-match-count]');
+    this.searchNextBtnEl = host.querySelector<HTMLButtonElement>('[data-tt-search-next]');
     // 手机小屏默认收起左侧属性总览，避免遮挡星图主体（点「展开」随时可看）
     this.statsCollapsed = window.innerWidth <= 960;
     this.statsPanelEl?.classList.toggle('collapsed', this.statsCollapsed);
@@ -154,6 +167,7 @@ export class TalentTreeModal {
     host.querySelector('[data-t-close]')?.addEventListener('click', onClose);
     this.autoAllocBtnEl?.addEventListener('click', () => {
       if (!this.engine) return;
+      this.pendingConfirmNodeId = null;
       const res = this.engine.autoAllocateTalents();
       if (res.count > 0) {
         this.invalidateNodeCache();
@@ -185,8 +199,14 @@ export class TalentTreeModal {
         this.requestDraw();
       }
     });
-    host.querySelector('[data-t-overview]')?.addEventListener('click', () => this.fitOverview());
+    host.querySelector('[data-t-zoom-in]')?.addEventListener('click', () => this.zoomAroundCenter(1.26));
+    host.querySelector('[data-t-zoom-out]')?.addEventListener('click', () => this.zoomAroundCenter(0.79));
+    host.querySelector('[data-t-overview]')?.addEventListener('click', () => {
+      this.cancelFocusAnimation();
+      this.fitOverview();
+    });
     host.querySelector('[data-t-center]')?.addEventListener('click', () => {
+      this.cancelFocusAnimation();
       this.panX = 0;
       this.panY = 0;
       this.zoom = 1.08;
@@ -204,6 +224,7 @@ export class TalentTreeModal {
         danger: true,
       });
       if (!ok || !this.engine) return;
+      this.pendingConfirmNodeId = null;
       this.engine.resetTalentTree();
       this.invalidateNodeCache();
       this.previewPath = [];
@@ -213,44 +234,76 @@ export class TalentTreeModal {
     this.ascBtnEl?.addEventListener('click', async () => {
       if (!this.engine) return;
       const pv = calcAscensionPreview(this.engine.save);
-      if (!pv.canAscend) return;
+      if (!pv.canAscend || pv.pointsGain <= 0) return;
       const nextBest = Math.max(this.engine.save.ascensionBestFloor ?? 0, this.engine.save.maxFloor);
       const startCap = getAscensionStartFloorCap(nextBest);
       const leapCap = getAscensionLeapCap(nextBest);
       const pointsDetail =
         pv.recordPointsGain > 0
-          ? `轮回 +${pv.repeatPointsGain}（深潜 ${pv.depthPct}%） · 破纪录首通 +${pv.recordPointsGain}`
+          ? `破纪录首通 +${pv.recordPointsGain} · 轮回 +${pv.repeatPointsGain}（深潜 ${pv.depthPct}%）`
           : `轮回 +${pv.repeatPointsGain}（当前深潜效率 ${pv.depthPct}%；推至第 ${nextBest} 层享 100% 满额，突破更高层另获丰厚破纪录奖）`;
+      const rewardItems: string[] = [
+        `永久获得 +${pv.pointsGain} 点道果天赋点（${pointsDetail}）`,
+      ];
+      if (pv.recordPointsGain > 0) {
+        rewardItems.push(`★ 破纪录首通 +${pv.recordPointsGain} 点道果！突破历史新高解锁阶梯爆发奖励`);
+      }
+      if (pv.isQuotaExhausted) {
+        rewardItems.push(
+          `本层段圆满轮回已领满 (${pv.bracketUsed}/${pv.bracketQuota}) · 冲至第 ${pv.bracketResetTarget} 层解锁下一阶满额轮回与巨额破纪录道果`
+        );
+      } else if (pv.willRefreshBracket) {
+        rewardItems.push(
+          `已跨入第 ${pv.bracketResetTarget} 层新阶，本次飞升后自动刷新 ${pv.bracketQuota}/${pv.bracketQuota} 次圆满轮回额度`
+        );
+      } else {
+        rewardItems.push(
+          `本层段圆满轮回额度：已用 ${pv.bracketUsed}/${pv.bracketQuota}（剩 ${pv.bracketRemaining} 次，冲至第 ${pv.bracketResetTarget} 层解锁下一阶刷新）`
+        );
+      }
+      rewardItems.push(
+        `轮回独立乘区按历史最高层结算，提升至 ×${pv.nextAscensionMult.toFixed(2)}`,
+        `轮回起步：按飞升后实战战力自动折算安全起步层（最高直达第 ${startCap} 层，历史最高层 25% 取整（同步传承对应道行等级））`,
+        `轮回疾行：重爬旧层直通妖王并按战力动态跃层，单次最高 +${leapCap} 层（历史最高层 10% 取整（已渡之劫极速必成））`
+      );
+      const sections: Array<{ heading: string; tone: 'info' | 'keep' | 'reset'; items: string[] }> = [
+        {
+          heading: '飞升收获',
+          tone: 'info',
+          items: rewardItems,
+        },
+      ];
+      if (!pv.willRefreshBracket && pv.depthPct < 100 && pv.bracketRemaining > 0) {
+        sections.push({
+          heading: '深潜效率提醒',
+          tone: 'reset',
+          items: [
+            `当前深潜效率 ${pv.depthPct}%，本次仍消耗 1 次圆满轮回额度（剩 ${pv.bracketRemaining}/${pv.bracketQuota} 次），建议推至历史最高层享 100% 满额`,
+          ],
+        });
+      }
+      sections.push(
+        {
+          heading: '永久保留',
+          tone: 'keep',
+          items: ['灵根、丹道、淬炼、功法、灵兽、万妖图鉴、四大历练、星图点数'],
+        },
+        {
+          heading: '重置内容',
+          tone: 'reset',
+          items: ['爬塔层数归至安全起步层、道行境界与修为归零、装备与行囊清空'],
+        }
+      );
       const ok = await showConfirmModal({
         title: `第 ${this.engine.save.ascensionCount + 1} 次 · 兵解飞升`,
-        message: '本轮达历史最高层 50%（最低 50 层）即可飞升；推得越深单次收益呈倍跃升，远高于低层速刷。',
-        sections: [
-          {
-            heading: '飞升收获',
-            tone: 'info',
-            items: [
-              `永久获得 +${pv.pointsGain} 点道果天赋点（${pointsDetail}）`,
-              `轮回独立乘区按历史最高层结算，提升至 ×${pv.nextAscensionMult.toFixed(2)}`,
-              `轮回起步：按飞升后实战战力自动折算安全起步层（最高直达第 ${startCap} 层，历史最高层 15% 取整）`,
-              `轮回疾行：重爬旧层直通妖王并按战力动态跃层，单次最高 +${leapCap} 层（历史最高层 5% 取整）`,
-            ],
-          },
-          {
-            heading: '永久保留',
-            tone: 'keep',
-            items: ['灵根、丹道、淬炼、功法、灵兽、万妖图鉴、四大历练、星图点数'],
-          },
-          {
-            heading: '重置内容',
-            tone: 'reset',
-            items: ['爬塔层数归至安全起步层、道行境界与修为归零、装备与行囊清空'],
-          },
-        ],
+        message: '本轮达历史最高层 50%（最低 50 层）即可飞升；推得越深单次收益呈倍跃升，突破新层阶更可刷新满额轮回额度并领破纪录首通奖。',
+        sections,
         confirmText: '确认飞升',
         cancelText: '暂不飞升',
         confirmTone: 'gold',
       });
       if (!ok || !this.engine) return;
+      this.pendingConfirmNodeId = null;
       this.engine.performAscension();
       this.invalidateNodeCache();
       this.syncHeaderMeta();
@@ -260,9 +313,18 @@ export class TalentTreeModal {
     this.searchInputEl?.addEventListener('input', () => {
       this.updateSearch(this.searchInputEl?.value ?? '');
     });
+    this.searchInputEl?.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Enter' && this.searchMatches.length > 0) {
+        ev.preventDefault();
+        this.cycleSearchMatch();
+      }
+    });
+    this.searchNextBtnEl?.addEventListener('click', () => {
+      this.cycleSearchMatch();
+    });
 
-    // 移动端底部节点卡片操作（点亮 / 退回 / 关闭）
-    this.tooltipEl?.addEventListener('click', (ev) => {
+    // 移动端底部节点卡片操作（点亮 / 退回 / 退回整脉 / 关闭）
+    this.tooltipEl?.addEventListener('click', async (ev) => {
       ev.stopPropagation();
       const btn = (ev.target as HTMLElement).closest<HTMLButtonElement>('[data-tip-act]');
       if (!btn || !this.engine) return;
@@ -270,6 +332,7 @@ export class TalentTreeModal {
       const nodeId = btn.dataset.nodeId;
       if (act === 'close') {
         this.hoveredId = null;
+        this.pendingConfirmNodeId = null;
         this.previewPath = [];
         this.hideTooltip();
         this.requestDraw();
@@ -278,15 +341,19 @@ export class TalentTreeModal {
       if (!nodeId) return;
       const node = TALENT_TREE.byId.get(nodeId) ?? null;
       if (act === 'alloc' && this.engine.allocateTalentNode(nodeId)) {
+        this.pendingConfirmNodeId = null;
         this.invalidateNodeCache();
         this.syncHeaderMeta();
         if (node) this.updateHoverPreview(node, this.width * 0.5, this.height * 0.5);
         this.requestDraw();
       } else if (act === 'refund' && this.engine.refundTalentNode(nodeId)) {
+        this.pendingConfirmNodeId = null;
         this.invalidateNodeCache();
         this.syncHeaderMeta();
         if (node) this.updateHoverPreview(node, this.width * 0.5, this.height * 0.5);
         this.requestDraw();
+      } else if (act === 'refund-branch') {
+        await this.promptBranchRefund(nodeId, this.width * 0.5, this.height * 0.5);
       }
     });
 
@@ -300,7 +367,7 @@ export class TalentTreeModal {
     const spent = getSpentTalentPoints(this.engine.save);
     const nodeCnt = getAllocatedNodeCount(this.engine.save);
     const chaosLv = Math.max(0, Math.floor(this.engine.save.chaosInfusion ?? 0));
-    const metaSig = `${avail}:${spent}:${nodeCnt}:${chaosLv}:${this.engine.save.maxFloor}:${this.engine.save.ascensionCount ?? 0}:${this.engine.save.ascensionBestFloor ?? 0}`;
+    const metaSig = `${avail}:${spent}:${nodeCnt}:${chaosLv}:${this.engine.save.maxFloor}:${this.engine.save.ascensionCount ?? 0}:${this.engine.save.ascensionBestFloor ?? 0}:${this.engine.save.ascensionBracketUsed ?? 0}:${this.engine.save.ascensionBracketFloor ?? 0}`;
     if (metaSig === this.lastMetaSig) {
       if (this.needsRedraw || (this.searchMatches.length > 0 && this.rafId === null)) {
         this.requestDraw();
@@ -327,14 +394,29 @@ export class TalentTreeModal {
     }
     if (this.ascBtnEl) {
       const pv = calcAscensionPreview(this.engine.save);
-      this.ascBtnEl.disabled = !pv.canAscend;
-      this.ascBtnEl.classList.toggle('ready', pv.canAscend);
-      this.ascBtnEl.textContent = pv.canAscend
-        ? `兵解飞升 +${pv.pointsGain}点`
-        : `飞升(${this.engine.save.maxFloor}/${pv.minFloorRequired}层)`;
-      this.ascBtnEl.title = pv.canAscend
-        ? `本次飞升获 +${pv.pointsGain} 点道果（轮回 +${pv.repeatPointsGain} · 深潜 ${pv.depthPct}%${pv.recordPointsGain > 0 ? ` · 破纪录 +${pv.recordPointsGain}` : ''}），轮回乘区 ×${pv.nextAscensionMult.toFixed(2)}；推得越深单次收益远高于低层连刷`
-        : `本轮最高层达第 ${pv.minFloorRequired} 层即可兵解飞升（历史最高层的 50%，最低 50 层）`;
+      const noGainBlocked = pv.canAscend && pv.pointsGain <= 0;
+      const actionable = pv.canAscend && pv.pointsGain > 0;
+      this.ascBtnEl.disabled = !actionable;
+      this.ascBtnEl.classList.toggle('ready', actionable);
+      this.ascBtnEl.classList.toggle('quota-exhausted', noGainBlocked);
+      if (!pv.canAscend) {
+        this.ascBtnEl.textContent = `飞升(${this.engine.save.maxFloor}/${pv.minFloorRequired}层)`;
+        this.ascBtnEl.title = `本轮最高层达第 ${pv.minFloorRequired} 层即可兵解飞升（历史最高层的 50%，最低 50 层）`;
+      } else if (noGainBlocked) {
+        this.ascBtnEl.textContent = `轮回已满 · 冲${pv.bracketResetTarget}层`;
+        this.ascBtnEl.title = `本层段圆满轮回已领满 (${pv.bracketUsed}/${pv.bracketQuota}) · 冲至第 ${pv.bracketResetTarget} 层解锁下一阶满额轮回与巨额破纪录道果`;
+      } else {
+        this.ascBtnEl.textContent =
+          pv.recordPointsGain > 0
+            ? `兵解飞升 +${pv.pointsGain}点(首通)`
+            : `兵解飞升 +${pv.pointsGain}点`;
+        const bracketTip = pv.isQuotaExhausted
+          ? `本层段圆满轮回已领满 (${pv.bracketUsed}/${pv.bracketQuota}) · 冲至第 ${pv.bracketResetTarget} 层解锁下一阶满额轮回与巨额破纪录道果`
+          : pv.willRefreshBracket
+            ? `跨入第 ${pv.bracketResetTarget} 层新阶，飞升后刷新 ${pv.bracketQuota}/${pv.bracketQuota} 次圆满轮回额度`
+            : `圆满轮回余 ${pv.bracketRemaining}/${pv.bracketQuota} 次（冲至第 ${pv.bracketResetTarget} 层刷新）`;
+        this.ascBtnEl.title = `本次飞升获 +${pv.pointsGain} 点道果（${pv.recordPointsGain > 0 ? `破纪录首通 +${pv.recordPointsGain} · ` : ''}轮回 +${pv.repeatPointsGain} · 深潜 ${pv.depthPct}%），轮回乘区 ×${pv.nextAscensionMult.toFixed(2)} · ${bracketTip}`;
+      }
     }
     this.renderStatsSummary();
     this.requestDraw();
@@ -502,14 +584,59 @@ export class TalentTreeModal {
     return best;
   }
 
+  private zoomAroundCenter(factor: number): void {
+    this.cancelFocusAnimation();
+    const before = this.screenToWorld(this.width * 0.5, this.height * 0.5);
+    this.zoom = Math.max(0.08, Math.min(1.85, this.zoom * factor));
+    this.panX = -before.x * this.zoom;
+    this.panY = -before.y * this.zoom;
+    this.requestDraw();
+  }
+
+  private cancelFocusAnimation(): void {
+    if (this.focusAnimId !== null) {
+      window.cancelAnimationFrame(this.focusAnimId);
+      this.focusAnimId = null;
+    }
+  }
+
+  private focusNodeSmooth(node: TalentNodeDef): void {
+    this.cancelFocusAnimation();
+    const startPanX = this.panX;
+    const startPanY = this.panY;
+    const startZoom = this.zoom;
+    const targetZoom = Math.max(this.zoom, 0.85);
+    const targetPanX = -node.x * targetZoom;
+    const targetPanY = -node.y * targetZoom;
+    const startTime = performance.now();
+    const duration = 220;
+
+    const step = (now: number): void => {
+      const progress = Math.min(1, (now - startTime) / duration);
+      const ease = 1 - Math.pow(1 - progress, 3);
+      this.zoom = startZoom + (targetZoom - startZoom) * ease;
+      this.panX = startPanX + (targetPanX - startPanX) * ease;
+      this.panY = startPanY + (targetPanY - startPanY) * ease;
+      this.requestDraw();
+      if (progress < 1) {
+        this.focusAnimId = window.requestAnimationFrame(step);
+      } else {
+        this.focusAnimId = null;
+      }
+    };
+    this.focusAnimId = window.requestAnimationFrame(step);
+  }
+
   private updateSearch(raw: string): void {
     const q = raw.trim().toLowerCase();
+    this.searchMatchIndex = -1;
     if (!q) {
       this.searchMatches = [];
       if (this.searchCountEl) {
         this.searchCountEl.textContent = '';
         this.searchCountEl.classList.add('hidden');
       }
+      this.searchNextBtnEl?.classList.add('hidden');
       this.requestDraw();
       return;
     }
@@ -523,13 +650,54 @@ export class TalentTreeModal {
         SECTOR_META[n.sector].name.toLowerCase().includes(q)
       );
     });
-    // 保持当前视角不动，直接以动态框选标注全部命中星点
+    // 保持当前视角不动，直接以动态框选标注全部命中星点；点「下一个」再依次聚焦
     if (this.searchCountEl) {
-      this.searchCountEl.textContent = `命中 ${this.searchMatches.length}`;
+      this.searchCountEl.textContent =
+        this.searchMatches.length > 0 ? `0/${this.searchMatches.length}` : '0/0';
       this.searchCountEl.classList.remove('hidden');
       this.searchCountEl.classList.toggle('empty', this.searchMatches.length === 0);
     }
+    if (this.searchNextBtnEl) {
+      this.searchNextBtnEl.classList.toggle('hidden', this.searchMatches.length === 0);
+    }
     this.requestDraw();
+  }
+
+  private cycleSearchMatch(): void {
+    if (this.searchMatches.length === 0) return;
+    this.searchMatchIndex = (this.searchMatchIndex + 1) % this.searchMatches.length;
+    if (this.searchCountEl) {
+      this.searchCountEl.textContent = `${this.searchMatchIndex + 1}/${this.searchMatches.length}`;
+    }
+    const target = this.searchMatches[this.searchMatchIndex];
+    if (target) {
+      this.focusNodeSmooth(target);
+    }
+  }
+
+  private async promptBranchRefund(nodeId: string, sx: number, sy: number): Promise<void> {
+    if (!this.engine) return;
+    const branchNodes = getBranchRefundNodes(this.engine.save.talentNodes ?? ['origin'], nodeId);
+    if (branchNodes.length <= 1) return;
+    const refundPts = getPathTalentCost(branchNodes);
+    const ok = await showConfirmModal({
+      title: '退回整条星脉',
+      message: `退回整条星脉？将退回 ${branchNodes.length} 颗星点并返还 ${refundPts} 道果`,
+      confirmText: '确认退回',
+      cancelText: '取消',
+      danger: true,
+    });
+    if (!ok || !this.engine) return;
+    this.pendingConfirmNodeId = null;
+    const refunded = this.engine.refundTalentBranch(nodeId);
+    if (refunded > 0) {
+      this.invalidateNodeCache();
+      this.previewPath = [];
+      this.syncHeaderMeta();
+      const node = TALENT_TREE.byId.get(nodeId) ?? null;
+      this.updateHoverPreview(node, sx, sy);
+      this.requestDraw();
+    }
   }
 
   private bindCanvasEvents(): void {
@@ -538,6 +706,7 @@ export class TalentTreeModal {
 
     canvas.addEventListener('mousedown', (ev) => {
       if (ev.button === 0) {
+        this.cancelFocusAnimation();
         this.dragging = true;
         this.dragMoved = false;
         this.dragStartX = ev.clientX;
@@ -557,7 +726,10 @@ export class TalentTreeModal {
       if (this.dragging) {
         const dx = ev.clientX - this.dragStartX;
         const dy = ev.clientY - this.dragStartY;
-        if (Math.hypot(dx, dy) > 4) this.dragMoved = true;
+        if (Math.hypot(dx, dy) > 4) {
+          this.dragMoved = true;
+          this.pendingConfirmNodeId = null;
+        }
         this.panX = this.panStartX + dx;
         this.panY = this.panStartY + dy;
         this.hideTooltip();
@@ -580,9 +752,11 @@ export class TalentTreeModal {
     });
 
     canvas.addEventListener('mouseleave', () => {
-      const hadHover = this.hoveredId !== null || this.previewPath.length > 0;
+      const hadHover = this.hoveredId !== null || (this.previewPath.length > 0 && !this.pendingConfirmNodeId);
       this.hoveredId = null;
-      this.previewPath = [];
+      if (!this.pendingConfirmNodeId) {
+        this.previewPath = [];
+      }
       this.hideTooltip();
       if (hadHover) this.requestDraw();
     });
@@ -591,11 +765,15 @@ export class TalentTreeModal {
       if (Date.now() - this.lastTouchEndAt < 450) return;
       if (this.dragMoved || !this.engine) return;
       const rect = canvas.getBoundingClientRect();
-      const w = this.screenToWorld(ev.clientX - rect.left, ev.clientY - rect.top);
+      const sx = ev.clientX - rect.left;
+      const sy = ev.clientY - rect.top;
+      const w = this.screenToWorld(sx, sy);
       const isCompact = window.innerWidth <= 960;
       const hit = this.hitTestNode(w.x, w.y, isCompact);
       if (!hit) {
-        if (isCompact) {
+        const hadPending = this.pendingConfirmNodeId !== null;
+        this.pendingConfirmNodeId = null;
+        if (isCompact || hadPending) {
           this.hoveredId = null;
           this.previewPath = [];
           this.hideTooltip();
@@ -605,37 +783,78 @@ export class TalentTreeModal {
       }
       if (isCompact && this.hoveredId !== hit.id) {
         this.hoveredId = hit.id;
-        this.updateHoverPreview(hit, ev.clientX - rect.left, ev.clientY - rect.top);
+        this.updateHoverPreview(hit, sx, sy);
         this.requestDraw();
         return;
       }
+      if (!isCompact) {
+        const { allocated } = this.getAllocatedAndReachable();
+        if (allocated.has(hit.id)) {
+          if (this.pendingConfirmNodeId) {
+            this.pendingConfirmNodeId = null;
+            this.updateHoverPreview(hit, sx, sy);
+            this.requestDraw();
+          }
+          return;
+        }
+        const path = findShortestPathToNode(allocated, hit.id);
+        const avail = getAvailableTalentPoints(this.engine.save);
+        const pathCost = path ? getPathTalentCost(path) : 0;
+        if (!path || pathCost > avail) {
+          this.pendingConfirmNodeId = null;
+          this.updateHoverPreview(hit, sx, sy);
+          this.requestDraw();
+          return;
+        }
+        if (path.length > 1) {
+          if (this.pendingConfirmNodeId !== hit.id) {
+            this.pendingConfirmNodeId = hit.id;
+            this.hoveredId = hit.id;
+            this.updateHoverPreview(hit, sx, sy);
+            this.requestDraw();
+            return;
+          }
+        }
+        this.pendingConfirmNodeId = null;
+      }
       if (this.engine.allocateTalentNode(hit.id)) {
+        this.pendingConfirmNodeId = null;
         this.invalidateNodeCache();
         this.syncHeaderMeta();
-        this.updateHoverPreview(hit, ev.clientX - rect.left, ev.clientY - rect.top);
+        this.updateHoverPreview(hit, sx, sy);
         this.requestDraw();
       }
     });
 
-    canvas.addEventListener('contextmenu', (ev) => {
+    canvas.addEventListener('contextmenu', async (ev) => {
       ev.preventDefault();
       if (!this.engine) return;
+      this.pendingConfirmNodeId = null;
       const rect = canvas.getBoundingClientRect();
-      const w = this.screenToWorld(ev.clientX - rect.left, ev.clientY - rect.top);
+      const sx = ev.clientX - rect.left;
+      const sy = ev.clientY - rect.top;
+      const w = this.screenToWorld(sx, sy);
       const hit = this.hitTestNode(w.x, w.y);
-      if (!hit) return;
-      if (this.engine.refundTalentNode(hit.id)) {
-        this.invalidateNodeCache();
-        this.syncHeaderMeta();
-        this.updateHoverPreview(hit, ev.clientX - rect.left, ev.clientY - rect.top);
-        this.requestDraw();
+      if (!hit || hit.id === 'origin') return;
+      const { allocated } = this.getAllocatedAndReachable();
+      if (!allocated.has(hit.id)) return;
+      if (canRefundTalentNode(allocated, hit.id)) {
+        if (this.engine.refundTalentNode(hit.id)) {
+          this.invalidateNodeCache();
+          this.syncHeaderMeta();
+          this.updateHoverPreview(hit, sx, sy);
+          this.requestDraw();
+        }
+        return;
       }
+      await this.promptBranchRefund(hit.id, sx, sy);
     });
 
     canvas.addEventListener(
       'wheel',
       (ev) => {
         ev.preventDefault();
+        this.cancelFocusAnimation();
         const rect = canvas.getBoundingClientRect();
         const sx = ev.clientX - rect.left;
         const sy = ev.clientY - rect.top;
@@ -657,6 +876,7 @@ export class TalentTreeModal {
     canvas.addEventListener(
       'touchstart',
       (ev) => {
+        this.cancelFocusAnimation();
         if (ev.touches.length === 1) {
           const t = ev.touches[0];
           this.dragging = true;
@@ -791,7 +1011,12 @@ export class TalentTreeModal {
 
   private updateHoverPreview(hit: TalentNodeDef | null, sx: number, sy: number): void {
     if (!hit || !this.engine || !this.tooltipEl) {
-      this.previewPath = [];
+      if (this.pendingConfirmNodeId && this.engine) {
+        const { allocated } = this.getAllocatedAndReachable();
+        this.previewPath = findShortestPathToNode(allocated, this.pendingConfirmNodeId) ?? [];
+      } else {
+        this.previewPath = [];
+      }
       this.hideTooltip();
       return;
     }
@@ -831,18 +1056,36 @@ export class TalentTreeModal {
       statusHtml = `<div class="tip-status ok">原点常驻激活</div>`;
     } else if (isAlloc) {
       const canRef = canRefundTalentNode(allocated, hit.id);
-      statusHtml = canRef
-        ? `<div class="tip-status ok">${isMobile ? `已激活 · 可退回 ${hit.cost} 点` : `已激活 · 右键可退回 ${hit.cost} 点`}</div>`
-        : `<div class="tip-status warn">已激活（被外层星点依赖，请先退外层）</div>`;
-      if (isMobile && canRef) {
-        mobileActionsHtml = `<button class="talent-mini-btn close-x" type="button" data-tip-act="refund" data-node-id="${hit.id}">退回此点 (+${hit.cost}点)</button>`;
+      if (canRef) {
+        statusHtml = `<div class="tip-status ok">${isMobile ? `已激活 · 可退回 ${hit.cost} 点` : `已激活 · 右键可退回 ${hit.cost} 点`}</div>`;
+        if (isMobile) {
+          mobileActionsHtml = `<button class="talent-mini-btn close-x" type="button" data-tip-act="refund" data-node-id="${hit.id}">退回此点 (+${hit.cost}点)</button>`;
+        }
+      } else {
+        const branchNodes = getBranchRefundNodes(this.engine.save.talentNodes ?? ['origin'], hit.id);
+        const branchPts = getPathTalentCost(branchNodes);
+        if (branchNodes.length > 1) {
+          statusHtml = `<div class="tip-status warn">${isMobile ? `已激活 · 可退回整条星脉（${branchNodes.length}星 · +${branchPts}点）` : `已激活 · 右键可退回整条星脉（${branchNodes.length}星 · +${branchPts}点）`}</div>`;
+          if (isMobile) {
+            mobileActionsHtml = `<button class="talent-mini-btn close-x" type="button" data-tip-act="refund-branch" data-node-id="${hit.id}">退回整脉 (+${branchPts}点)</button>`;
+          }
+        } else {
+          statusHtml = `<div class="tip-status warn">已激活（被外层星点依赖，请先退外层）</div>`;
+        }
       }
     } else if (path && pathCost <= avail) {
+      const isPendingConfirm = !isMobile && path.length > 1 && this.pendingConfirmNodeId === hit.id;
       const allocLabel =
         path.length > 1
           ? `连点路径（${path.length}星 · ${pathCost}点）`
           : `点亮此星（${hit.cost}点）`;
-      statusHtml = `<div class="tip-status ready">${isMobile ? `可${allocLabel}` : `左键${allocLabel}`}</div>`;
+      if (isPendingConfirm) {
+        statusHtml = `<div class="tip-status confirm-pending">再次点击确认连点 ${path.length} 星（消耗 ${pathCost} 点）</div>`;
+      } else if (!isMobile && path.length > 1) {
+        statusHtml = `<div class="tip-status ready">左键选中路径（${path.length}星 · ${pathCost}点，二次点击确认）</div>`;
+      } else {
+        statusHtml = `<div class="tip-status ready">${isMobile ? `可${allocLabel}` : `左键${allocLabel}`}</div>`;
+      }
       if (isMobile) {
         mobileActionsHtml = `<button class="talent-mini-btn auto-alloc ready" type="button" data-tip-act="alloc" data-node-id="${hit.id}">${allocLabel}</button>`;
       }
@@ -1198,13 +1441,17 @@ export class TalentTreeModal {
       const lw = Math.max(2.2, 2.4 * invZ);
       const showMatchLabels = this.searchMatches.length <= 16;
 
+      const focusedSearchId =
+        this.searchMatchIndex >= 0 ? this.searchMatches[this.searchMatchIndex]?.id ?? null : null;
+
       for (const n of this.searchMatches) {
         if (n.x < minWX || n.x > maxWX || n.y < minWY || n.y > maxWY) continue;
+        const isFocusedMatch = n.id === focusedSearchId;
         const baseHalf = Math.max(
           n.tier === 'keystone' ? 32 : n.tier === 'notable' ? 24 : 18,
           17 * invZ
         );
-        const boxR = baseHalf + breath;
+        const boxR = baseHalf + breath + (isFocusedMatch ? 3 * invZ : 0);
         const arm = boxR * 0.44;
 
         ctx.save();
@@ -1212,17 +1459,19 @@ export class TalentTreeModal {
 
         // 柔和扩散雷达波纹
         const rippleR = baseHalf * (0.9 + ripplePhase * 1.15);
-        ctx.strokeStyle = `rgba(255, 224, 102, ${(1 - ripplePhase) * 0.7})`;
-        ctx.lineWidth = Math.max(1.5, 1.8 * invZ);
+        ctx.strokeStyle = isFocusedMatch
+          ? `rgba(104, 240, 207, ${(1 - ripplePhase) * 0.9})`
+          : `rgba(255, 224, 102, ${(1 - ripplePhase) * 0.7})`;
+        ctx.lineWidth = Math.max(1.5, (isFocusedMatch ? 2.4 : 1.8) * invZ);
         ctx.beginPath();
         ctx.arc(0, 0, rippleR, 0, Math.PI * 2);
         ctx.stroke();
 
         // 框内暖金聚光底
-        ctx.fillStyle = 'rgba(255, 214, 102, 0.15)';
+        ctx.fillStyle = isFocusedMatch ? 'rgba(104, 240, 207, 0.2)' : 'rgba(255, 214, 102, 0.15)';
         ctx.fillRect(-boxR, -boxR, boxR * 2, boxR * 2);
 
-        // 四角动态狙击框选（先深色描边再鎏金亮边）
+        // 四角动态狙击框选（先深色描边再鎏金/碧玉亮边）
         const drawBrackets = (color: string, width: number) => {
           ctx.strokeStyle = color;
           ctx.lineWidth = width;
@@ -1247,7 +1496,7 @@ export class TalentTreeModal {
           ctx.stroke();
         };
         drawBrackets('rgba(6, 10, 16, 0.9)', lw + 2.4 * invZ);
-        drawBrackets('#ffe066', lw);
+        drawBrackets(isFocusedMatch ? '#68f0cf' : '#ffe066', isFocusedMatch ? lw * 1.25 : lw);
 
         // 命中数量较少时，直接在框选下方以屏幕自适应清晰字号标出星名
         if (showMatchLabels && this.zoom < 0.62) {
@@ -1296,11 +1545,14 @@ export class TalentTreeModal {
 
   unmount(): void {
     dismissConfirmModal();
+    this.cancelFocusAnimation();
     if (this.rafId !== null) {
       window.cancelAnimationFrame(this.rafId);
       this.rafId = null;
     }
     this.needsRedraw = false;
+    this.pendingConfirmNodeId = null;
+    this.searchMatchIndex = -1;
     window.removeEventListener('mouseup', this.handleWindowMouseUp);
     this.resizeObs?.disconnect();
     this.resizeObs = null;
@@ -1316,6 +1568,7 @@ export class TalentTreeModal {
     this.statsToggleBtnEl = null;
     this.searchInputEl = null;
     this.searchCountEl = null;
+    this.searchNextBtnEl = null;
     this.engine = null;
     this.invalidateNodeCache();
   }
