@@ -1076,6 +1076,48 @@ button:disabled {
   flex: 1;
 }
 
+.bag-batch-bar {
+  flex: 0 0 auto;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+
+.bag-batch-btn {
+  padding: 5px 8px;
+  border-radius: 7px;
+  border: 1px solid var(--border-subtle);
+  background: rgba(14, 22, 26, 0.78);
+  color: var(--ink-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  transition: border-color 0.15s, background 0.15s, color 0.15s;
+}
+
+.bag-batch-btn:hover:not(:disabled) {
+  border-color: rgba(116, 178, 170, 0.55);
+  background: rgba(78, 184, 157, 0.14);
+  color: var(--ink-primary);
+}
+
+.bag-batch-btn.danger:not(:disabled) {
+  border-color: rgba(235, 115, 101, 0.42);
+  color: #f4a49a;
+  background: rgba(222, 99, 82, 0.1);
+}
+
+.bag-batch-btn.danger:hover:not(:disabled) {
+  border-color: rgba(235, 115, 101, 0.75);
+  background: rgba(222, 99, 82, 0.2);
+  color: #ffd3cd;
+}
+
+.bag-batch-btn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
 .act-btn {
   padding: 7px 11px;
   border-radius: 8px;

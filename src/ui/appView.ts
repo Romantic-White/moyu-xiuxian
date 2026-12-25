@@ -628,11 +628,13 @@ export class AppView {
         if (act === 'equip') this.engine.equipItem(id);
         else if (act === 'unequip') this.engine.unequipSlot(id as keyof GameEngine['save']['equipped']);
         else if (act === 'lock') this.engine.toggleItemLock(id);
+        else if (act === 'lock-all') this.engine.lockAllBagItems();
         else if (act === 'unlock-all') this.engine.unlockAllBagItems();
         else if (act === 'expand-bag') this.engine.expandBag();
         else if (act === 'salvage') this.engine.salvageItem(id);
         else if (act === 'equip-best') this.engine.equipBestAll();
         else if (act === 'salvage-weaker') this.engine.salvageWeakerAll();
+        else if (act === 'salvage-all-unlocked') this.engine.salvageAllUnlocked();
         else if (act === 'forge') this.engine.forgeEquipment();
         else if (act === 'toggle-wish-popover') {
           if (this.wishPopoverOpen) {
@@ -1379,6 +1381,7 @@ export class AppView {
           ? 'border-color:rgba(242,182,92,0.65);color:#ffd98a;background:rgba(242,156,76,0.14)'
           : '';
 
+    const unlockedCount = save.bag.length - lockedCount;
     this.sideBodyEl.innerHTML = `
       <div class="equip-grid">${equippedHtml}</div>
       <div class="bag-sets-box">${setsHtml}</div>
@@ -1388,11 +1391,6 @@ export class AppView {
           一键换装${upgradesCount > 0 ? `(${upgradesCount})` : ''}
         </button>
         <button class="act-btn" type="button" data-act="salvage-weaker">炼化低战</button>
-        ${
-          lockedCount > 0
-            ? `<button class="act-btn" type="button" data-act="unlock-all">全解锁(${lockedCount})</button>`
-            : ''
-        }
         <button class="act-btn gold" type="button" data-act="forge" ${save.stones < forgeCost ? 'disabled' : ''}>
           炼宝·${formatNum(forgeCost)}
         </button>
@@ -1401,6 +1399,18 @@ export class AppView {
                 title="点击展开炼宝定轨套装列表（出套装时 40% 概率定向出该套装）">
           <span>${save.forgeWishSet ? `定轨:${GEAR_SETS[save.forgeWishSet].tag}` : '定轨:随机'}</span>
           <span class="wish-caret">${this.wishPopoverOpen ? '▴' : '▾'}</span>
+        </button>
+      </div>
+
+      <div class="bag-batch-bar">
+        <button class="bag-batch-btn" type="button" data-act="lock-all" ${unlockedCount === 0 ? 'disabled' : ''} title="锁定行囊内全部未锁定装备">
+          全锁定${unlockedCount > 0 ? `(${unlockedCount})` : ''}
+        </button>
+        <button class="bag-batch-btn" type="button" data-act="unlock-all" ${lockedCount === 0 ? 'disabled' : ''} title="解锁行囊内全部已锁定装备">
+          全解锁${lockedCount > 0 ? `(${lockedCount})` : ''}
+        </button>
+        <button class="bag-batch-btn danger" type="button" data-act="salvage-all-unlocked" ${unlockedCount === 0 ? 'disabled' : ''} title="炼化行囊内全部未锁定装备（已锁定装备保留）">
+          全炼化${unlockedCount > 0 ? `(${unlockedCount})` : ''}
         </button>
       </div>
 
@@ -2716,10 +2726,7 @@ export class AppView {
     if (maxRarity < 0) return '不按品质（仅按下方战力规则）';
     if (maxRarity === 0) return '仅凡品';
     const r = RARITIES[maxRarity as RarityId];
-    const included = RARITY_ORDER.slice(0, maxRarity + 1)
-      .map((id) => RARITIES[id].short)
-      .join('/');
-    return `≤${r.name}（含${included}）`;
+    return `≤${r.name}`;
   }
 
   private syncSalvagePopoverCount(): void {

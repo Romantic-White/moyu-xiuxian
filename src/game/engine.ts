@@ -855,6 +855,22 @@ export class GameEngine {
     this.emitState();
   }
 
+  lockAllBagItems(): number {
+    let locked = 0;
+    for (const item of this.save.bag) {
+      if (!item.locked) {
+        item.locked = true;
+        locked += 1;
+      }
+    }
+    if (locked > 0) {
+      this.pushLog(`已锁定行囊内 ${locked} 件装备`, 'normal');
+      this.scheduleSave();
+      this.emitState();
+    }
+    return locked;
+  }
+
   unlockAllBagItems(): number {
     let unlocked = 0;
     for (const item of this.save.bag) {
@@ -864,6 +880,7 @@ export class GameEngine {
       }
     }
     if (unlocked > 0) {
+      this.pushLog(`已解锁行囊内 ${unlocked} 件装备`, 'normal');
       this.scheduleSave();
       this.emitState();
     }
@@ -918,6 +935,31 @@ export class GameEngine {
       this.save.stones = safeAdd(this.save.stones, stones, SAFE_RESOURCE_CAP);
       this.save.totalSalvaged = (this.save.totalSalvaged ?? 0) + count;
       this.pushLog(`炼化 ${count} 件 +${formatNum(stones)}灵石`, 'normal');
+      this.checkAchievements(false);
+      this.scheduleSave();
+      this.emitState();
+    }
+    return { count, stones };
+  }
+
+  /** 炼化行囊内全部未锁定装备（严格保留所有已锁定装备） */
+  salvageAllUnlocked(): { count: number; stones: number } {
+    let count = 0;
+    let stones = 0;
+    const kept: EquipmentItem[] = [];
+    for (const item of this.save.bag) {
+      if (item.locked) {
+        kept.push(item);
+      } else {
+        count += 1;
+        stones = safeAdd(stones, getSalvageValue(item), SAFE_RESOURCE_CAP);
+      }
+    }
+    if (count > 0) {
+      this.save.bag = kept;
+      this.save.stones = safeAdd(this.save.stones, stones, SAFE_RESOURCE_CAP);
+      this.save.totalSalvaged = (this.save.totalSalvaged ?? 0) + count;
+      this.pushLog(`全炼化 ${count} 件（保留锁定） +${formatNum(stones)}灵石`, 'normal');
       this.checkAchievements(false);
       this.scheduleSave();
       this.emitState();
