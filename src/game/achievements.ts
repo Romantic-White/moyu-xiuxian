@@ -1,3 +1,4 @@
+import { computeBestiarySummary } from './bestiary';
 import { getAllocatedNodeCount } from './talents';
 import type { PlayerSkinId, SaveData } from './types';
 
@@ -129,11 +130,11 @@ export interface AchievementDef {
 }
 
 function countUnlockedBestiary(save: SaveData): number {
-  let c = 0;
-  for (const v of Object.values(save.bestiary ?? {})) {
-    if (v >= 1) c += 1;
-  }
-  return c;
+  return computeBestiarySummary(save).unlockedCount;
+}
+
+function bestEverFloor(save: SaveData): number {
+  return Math.max(save.maxFloor, save.ascensionBestFloor ?? 0);
 }
 
 export const ACHIEVEMENTS: AchievementDef[] = [
@@ -141,13 +142,13 @@ export const ACHIEVEMENTS: AchievementDef[] = [
   { id: 'ach_lv_50', name: '初窥大道', category: 'realm', desc: '道行等级达到 Lv.50', target: 50, getCurrent: (s) => s.playerLevel },
   { id: 'ach_lv_200', name: '道行二百', category: 'realm', desc: '道行等级达到 Lv.200', target: 200, getCurrent: (s) => s.playerLevel, rewardSkinId: 'jindan_dao' },
   { id: 'ach_lv_900', name: '筑基大成', category: 'realm', desc: '道行等级达到 Lv.900（踏入筑基境）', target: 900, getCurrent: (s) => s.playerLevel },
-  { id: 'ach_lv_3600', name: '元婴证道', category: 'realm', desc: '道行等级达到 Lv.3600', target: 3600, getCurrent: (s) => s.playerLevel },
+  { id: 'ach_lv_3600', name: '化神证道', category: 'realm', desc: '道行等级达到 Lv.3600（踏入化神境）', target: 3600, getCurrent: (s) => s.playerLevel },
 
-  // 推层探索
-  { id: 'ach_floor_50', name: '踏破五十重', category: 'floor', desc: '秘境最高抵达第 50 层', target: 50, getCurrent: (s) => s.maxFloor },
-  { id: 'ach_floor_280', name: '巡游二十八境', category: 'floor', desc: '秘境最高抵达第 280 层（遍览全秘境）', target: 280, getCurrent: (s) => s.maxFloor },
-  { id: 'ach_floor_1000', name: '千层问道', category: 'floor', desc: '秘境最高抵达第 1000 层', target: 1000, getCurrent: (s) => s.maxFloor },
-  { id: 'ach_floor_5000', name: '五千层绝巅', category: 'floor', desc: '秘境最高抵达第 5000 层', target: 5000, getCurrent: (s) => s.maxFloor },
+  // 推层探索（取当前最高层与飞升历史最高层较大值，避免兵解重置进度条与旧档漏发）
+  { id: 'ach_floor_50', name: '踏破五十重', category: 'floor', desc: '秘境最高抵达第 50 层', target: 50, getCurrent: bestEverFloor },
+  { id: 'ach_floor_280', name: '巡游二十八境', category: 'floor', desc: '秘境最高抵达第 280 层（遍览全秘境）', target: 280, getCurrent: bestEverFloor },
+  { id: 'ach_floor_1000', name: '千层问道', category: 'floor', desc: '秘境最高抵达第 1000 层', target: 1000, getCurrent: bestEverFloor },
+  { id: 'ach_floor_5000', name: '五千层绝巅', category: 'floor', desc: '秘境最高抵达第 5000 层', target: 5000, getCurrent: bestEverFloor },
 
   // 四大历练
   { id: 'ach_tower_1', name: '初登镇妖塔', category: 'trial', desc: '通关镇妖塔第 1 重', target: 1, getCurrent: (s) => s.towerCleared ?? 0 },
@@ -172,7 +173,7 @@ export const ACHIEVEMENTS: AchievementDef[] = [
     category: 'talent',
     desc: '完成 3 次兵解飞升 或 最高层达 1500 层',
     target: 3,
-    getCurrent: (s) => (s.maxFloor >= 1500 ? 3 : Math.min(3, s.ascensionCount ?? 0)),
+    getCurrent: (s) => (bestEverFloor(s) >= 1500 ? 3 : Math.min(3, s.ascensionCount ?? 0)),
     rewardSkinId: 'primordial_lord',
   },
 

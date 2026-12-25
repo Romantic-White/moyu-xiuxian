@@ -123,7 +123,17 @@ export class GameEngine {
   private hiddenMonoAt: number | null = null;
   private intervalId: number | null = null;
   private disguised = false;
-  private avgPreviewCache = new Map<string, { sig: string; val: number }>();
+  private stoneAvgCache = new Map<
+    string,
+    { stateSig: string; val: number; minBudget: number; nextBudget: number }
+  >();
+  private pillAvgCache: {
+    stateSig: string;
+    val: number;
+    minHerbs: number;
+    minStones: number;
+    nextReqs: Array<[number, number]>;
+  } | null = null;
 
   constructor() {
     this.save = loadSave();
@@ -1315,10 +1325,10 @@ export class GameEngine {
     getLv: (id: T) => number,
     getMax: (id: T) => number,
     getCost: (id: T, lv: number) => number
-  ): { totalSteps: number; totalCost: number; nextLevels: Map<T, number> } {
+  ): { totalSteps: number; totalCost: number; nextBudget: number; nextLevels: Map<T, number> } {
     const n = targets.length;
     const nextLevels = new Map<T, number>();
-    if (n === 0) return { totalSteps: 0, totalCost: 0, nextLevels };
+    if (n === 0) return { totalSteps: 0, totalCost: 0, nextBudget: Infinity, nextLevels };
 
     const budget = safeNum(this.save.stones, 0, SAFE_RESOURCE_CAP);
     const lvs = new Array<number>(n);
@@ -1389,30 +1399,52 @@ export class GameEngine {
       costs[bestIdx] = nl < maxLvs[bestIdx] ? getCost(targets[bestIdx], nl) : Infinity;
     }
 
+    let nextBudget = Infinity;
+    if (rounds < MAX_ROUNDS) {
+      for (let i = 0; i < n; i += 1) {
+        if (lvs[i] < maxLvs[i] && Number.isFinite(costs[i])) {
+          const req = totalCost + costs[i];
+          if (req < nextBudget) nextBudget = req;
+        }
+      }
+    }
+
     for (let i = 0; i < n; i += 1) {
       nextLevels.set(targets[i], lvs[i]);
     }
-    return { totalSteps, totalCost: Math.min(budget, totalCost), nextLevels };
+    return { totalSteps, totalCost: Math.min(budget, totalCost), nextBudget, nextLevels };
   }
 
-  private getCachedAvgPreview(key: string, sig: string, compute: () => number): number {
-    const hit = this.avgPreviewCache.get(key);
-    if (hit && hit.sig === sig) return hit.val;
-    const val = compute();
-    this.avgPreviewCache.set(key, { sig, val });
-    return val;
+  private getCachedStoneAvgPreview(
+    key: string,
+    stateSig: string,
+    compute: () => { totalSteps: number; totalCost: number; nextBudget: number }
+  ): number {
+    const budget = safeNum(this.save.stones, 0, SAFE_RESOURCE_CAP);
+    const hit = this.stoneAvgCache.get(key);
+    if (hit && hit.stateSig === stateSig && budget >= hit.minBudget && budget < hit.nextBudget) {
+      return hit.val;
+    }
+    const sim = compute();
+    this.stoneAvgCache.set(key, {
+      stateSig,
+      val: sim.totalSteps,
+      minBudget: sim.totalCost,
+      nextBudget: sim.nextBudget,
+    });
+    return sim.totalSteps;
   }
 
   previewAverageEquippedSkills(): number {
     const targets = this.save.equippedSkills.filter((id) => isSkillUnlocked(this.save, id));
-    const sig = `${Math.floor(this.save.stones)}|${targets.map((id) => `${id}:${this.save.skills[id] ?? 0}`).join(',')}`;
-    return this.getCachedAvgPreview('eqSk', sig, () =>
+    const stateSig = targets.map((id) => `${id}:${this.save.skills[id] ?? 0}`).join(',');
+    return this.getCachedStoneAvgPreview('eqSk', stateSig, () =>
       this.simulateStoneAverage(
         targets,
         (id) => this.save.skills[id] ?? 0,
         (id) => SKILLS[id].maxLevel,
         (id, lv) => getSkillUpgradeCost(id, lv)
-      ).totalSteps
+      )
     );
   }
 
@@ -1438,14 +1470,14 @@ export class GameEngine {
 
   previewAveragePassives(): number {
     const targets = PASSIVE_SKILL_ORDER.filter((id) => isSkillUnlocked(this.save, id));
-    const sig = `${Math.floor(this.save.stones)}|${targets.length}|${targets.reduce((a, id) => a + (this.save.skills[id] ?? 0), 0)}`;
-    return this.getCachedAvgPreview('pass', sig, () =>
+    const stateSig = `${targets.length}|${targets.reduce((a, id) => a + (this.save.skills[id] ?? 0), 0)}`;
+    return this.getCachedStoneAvgPreview('pass', stateSig, () =>
       this.simulateStoneAverage(
         targets,
         (id) => this.save.skills[id] ?? 0,
         (id) => SKILLS[id].maxLevel,
         (id, lv) => getSkillUpgradeCost(id, lv)
-      ).totalSteps
+      )
     );
   }
 
@@ -1471,14 +1503,14 @@ export class GameEngine {
 
   previewAverageActivePets(): number {
     const targets = this.save.activePets.filter((id) => (this.save.pets[id] ?? 0) > 0);
-    const sig = `${Math.floor(this.save.stones)}|${targets.map((id) => `${id}:${this.save.pets[id] ?? 0}`).join(',')}`;
-    return this.getCachedAvgPreview('pet', sig, () =>
+    const stateSig = targets.map((id) => `${id}:${this.save.pets[id] ?? 0}`).join(',');
+    return this.getCachedStoneAvgPreview('pet', stateSig, () =>
       this.simulateStoneAverage(
         targets,
         (id) => this.save.pets[id] ?? 0,
         () => INFINITE_UPGRADE_CAP,
         (id, lv) => getPetUpgradeCost(id, lv)
-      ).totalSteps
+      )
     );
   }
 
@@ -1503,14 +1535,14 @@ export class GameEngine {
   }
 
   previewAverageRoots(): number {
-    const sig = `${Math.floor(this.save.stones)}|${ELEMENT_ROOT_ORDER.map((id) => this.save.roots[id] ?? 0).join(',')}`;
-    return this.getCachedAvgPreview('root', sig, () =>
+    const stateSig = ELEMENT_ROOT_ORDER.map((id) => this.save.roots[id] ?? 0).join(',');
+    return this.getCachedStoneAvgPreview('root', stateSig, () =>
       this.simulateStoneAverage(
         ELEMENT_ROOT_ORDER,
         (id) => this.save.roots[id] ?? 0,
         () => INFINITE_UPGRADE_CAP,
         (_id, lv) => getRootUpgradeCost(lv)
-      ).totalSteps
+      )
     );
   }
 
@@ -1537,13 +1569,14 @@ export class GameEngine {
     totalSteps: number;
     totalHerbs: number;
     totalStones: number;
+    nextReqs: Array<[number, number]>;
     nextCounts: Map<PillId, number>;
   } {
     const unlocked = PILL_ORDER.filter((id) => isPillUnlocked(this.save, id));
     const n = unlocked.length;
     const nextCounts = new Map<PillId, number>();
     for (const id of PILL_ORDER) nextCounts.set(id, this.save.pills[id] ?? 0);
-    if (n === 0) return { totalSteps: 0, totalHerbs: 0, totalStones: 0, nextCounts };
+    if (n === 0) return { totalSteps: 0, totalHerbs: 0, totalStones: 0, nextReqs: [], nextCounts };
 
     const budgetH = safeNum(this.save.herbs, 0, SAFE_RESOURCE_CAP);
     const budgetS = safeNum(this.save.stones, 0, SAFE_RESOURCE_CAP);
@@ -1658,6 +1691,15 @@ export class GameEngine {
       }
     }
 
+    const nextReqs: Array<[number, number]> = [];
+    if (rounds < MAX_ROUNDS) {
+      for (let i = 0; i < n; i += 1) {
+        if (cnts[i] < maxCnts[i] && Number.isFinite(herbCosts[i]) && Number.isFinite(stoneCosts[i])) {
+          nextReqs.push([totalHerbs + herbCosts[i], totalStones + stoneCosts[i]]);
+        }
+      }
+    }
+
     for (let i = 0; i < n; i += 1) {
       nextCounts.set(unlocked[i], cnts[i]);
     }
@@ -1665,13 +1707,34 @@ export class GameEngine {
       totalSteps,
       totalHerbs: Math.min(budgetH, totalHerbs),
       totalStones: Math.min(budgetS, totalStones),
+      nextReqs,
       nextCounts,
     };
   }
 
   previewAveragePills(): number {
-    const sig = `${Math.floor(this.save.herbs)}|${Math.floor(this.save.stones)}|${this.save.herbCleared}|${this.save.playerLevel}|${PILL_ORDER.reduce((a, id) => a + (this.save.pills[id] ?? 0), 0)}`;
-    return this.getCachedAvgPreview('pill', sig, () => this.simulatePillAverage().totalSteps);
+    const herbs = safeNum(this.save.herbs, 0, SAFE_RESOURCE_CAP);
+    const stones = safeNum(this.save.stones, 0, SAFE_RESOURCE_CAP);
+    const stateSig = `${this.save.herbCleared}|${this.save.playerLevel}|${PILL_ORDER.reduce((a, id) => a + (this.save.pills[id] ?? 0), 0)}`;
+    const hit = this.pillAvgCache;
+    if (
+      hit &&
+      hit.stateSig === stateSig &&
+      herbs >= hit.minHerbs &&
+      stones >= hit.minStones &&
+      hit.nextReqs.every(([rh, rs]) => herbs < rh || stones < rs)
+    ) {
+      return hit.val;
+    }
+    const sim = this.simulatePillAverage();
+    this.pillAvgCache = {
+      stateSig,
+      val: sim.totalSteps,
+      minHerbs: sim.totalHerbs,
+      minStones: sim.totalStones,
+      nextReqs: sim.nextReqs,
+    };
+    return sim.totalSteps;
   }
 
   brewPillsAverage(): number {
@@ -1690,14 +1753,14 @@ export class GameEngine {
   }
 
   previewAverageEnhance(): number {
-    const sig = `${Math.floor(this.save.stones)}|${SLOT_ORDER.map((s) => this.save.slotEnhance[s] ?? 0).join(',')}`;
-    return this.getCachedAvgPreview('enh', sig, () =>
+    const stateSig = SLOT_ORDER.map((s) => this.save.slotEnhance[s] ?? 0).join(',');
+    return this.getCachedStoneAvgPreview('enh', stateSig, () =>
       this.simulateStoneAverage(
         SLOT_ORDER,
         (slot) => this.save.slotEnhance[slot] ?? 0,
         () => INFINITE_UPGRADE_CAP,
         (_slot, lv) => getSlotEnhanceCost(lv)
-      ).totalSteps
+      )
     );
   }
 
@@ -1950,6 +2013,7 @@ export class GameEngine {
     this.runtime.activeChallenge = null;
     this.save.floor = target;
     this.save.wave = 1;
+    this.recomputeStatsPreserveHp();
     this.resetRuntimeCombatState();
     this.runtime.enemies = spawnWave(target, false);
     this.runtime.bossTimer = BOSS_TIME_LIMIT;
@@ -1972,6 +2036,7 @@ export class GameEngine {
     this.runtime.activeChallenge = null;
     this.save.floor = target;
     this.save.wave = 1;
+    this.recomputeStatsPreserveHp();
     this.resetRuntimeCombatState();
     this.runtime.enemies = spawnWave(target, false);
     this.runtime.bossTimer = BOSS_TIME_LIMIT;

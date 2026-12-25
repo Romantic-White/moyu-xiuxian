@@ -723,7 +723,7 @@ function computeSmartRetreatDelta(save: SaveData, stats: ComputedStats): number 
 }
 
 /** 判断指定层是否处于兵解飞升后「轮回疾行」碾压重爬区间（仅限已征服旧层且开启自动推进） */
-function isAscensionFastClimbFloor(save: SaveData, stats: ComputedStats, targetFloor: number): boolean {
+export function isAscensionFastClimbFloor(save: SaveData, stats: ComputedStats, targetFloor: number): boolean {
   if (!save.autoAdvance) return false;
   const best = Math.max(0, Math.floor(save.ascensionBestFloor ?? 0));
   if (targetFloor >= best) return false;
@@ -1177,6 +1177,7 @@ function handleWaveCleared(
       }
       save.floor = nextFloor;
       save.maxFloor = Math.max(save.maxFloor, nextFloor);
+      cb.onStatsDirty?.();
       const fastClimb = isAscensionFastClimbFloor(save, stats, nextFloor);
       save.wave = fastClimb ? 5 : 1;
       runtime.playerHp = Math.min(stats.maxHp, runtime.playerHp + Math.round(stats.maxHp * 0.4));

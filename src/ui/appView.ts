@@ -1,4 +1,5 @@
-import { getAliveEnemies, getPrimaryEnemy } from '../game/combat';
+import { getSkinCollectionBonus } from '../game/achievements';
+import { getAliveEnemies, getPrimaryEnemy, isAscensionFastClimbFloor } from '../game/combat';
 import {
   ACTIVE_SKILL_ORDER,
   AUTO_BREAKTHROUGH_UNLOCK_LEVEL,
@@ -69,13 +70,13 @@ import type {
   SkillId,
 } from '../game/types';
 import { BattleCanvas } from '../render/battleCanvas';
-import type { AchievementModal } from './achievementModal';
-import type { BestiaryModal } from './bestiaryModal';
+import { AchievementModal } from './achievementModal';
+import { BestiaryModal } from './bestiaryModal';
 import { showConfirmModal } from './confirmModal';
-import type { FloorJumpModal } from './floorJumpModal';
+import { FloorJumpModal } from './floorJumpModal';
 import { formatDuration, formatModifier, formatNum, formatPct } from './format';
-import type { TalentTreeModal } from './talentTreeModal';
-import type { TowerModal } from './towerModal';
+import { TalentTreeModal } from './talentTreeModal';
+import { TowerModal } from './towerModal';
 
 type SideTab = 'bag' | 'skills' | 'cultivate' | 'refine';
 type MobilePane = 'battle' | SideTab;
@@ -102,12 +103,11 @@ export class AppView {
   private achievementModalOpen = false;
   private salvagePopoverOpen = false;
   private salvagePopoverAnchor: { top: number; right: number } | null = null;
-  private bestiaryModal: BestiaryModal | null = null;
-  private talentModal: TalentTreeModal | null = null;
-  private towerModal: TowerModal | null = null;
-  private floorJumpModal: FloorJumpModal | null = null;
-  private achievementModal: AchievementModal | null = null;
-  private modalLoadSeq = 0;
+  private bestiaryModal = new BestiaryModal();
+  private talentModal = new TalentTreeModal();
+  private towerModal = new TowerModal();
+  private floorJumpModal = new FloorJumpModal();
+  private achievementModal = new AchievementModal();
   private saveToast = '';
   private lastPanelSig = '';
   private lastLogSig = '';
@@ -115,6 +115,14 @@ export class AppView {
   private lastSkillBarLayoutSig = '';
   private lastPopoverBagSig = '';
   private lastSubScrollKey = '';
+  private bagFitLastAvailH = 0;
+  private bagFitLastPage = -1;
+  private bagFitShrankForState = false;
+  private bagFitPassCount = 0;
+  private cachedLoadoutSig = '';
+  private cachedLoadoutUpgrades = 0;
+  private disguised = false;
+  private wasModalOpen = false;
   private sidePointerDown = false;
   private sideRenderDeferred = false;
   private inSideClickAction = false;
@@ -251,7 +259,7 @@ export class AppView {
                   <span class="realm-name serif" data-ref="realm-title"></span>
                   <div class="floor-stepper">
                     <button class="step-btn" type="button" data-action="floor-prev">◀</button>
-                    <button class="floor-num floor-jump-btn mono" type="button" data-ref="floor-text" data-action="open-floor-jump" title="点击快速跳层或直达24大秘境"></button>
+                    <button class="floor-num floor-jump-btn mono" type="button" data-ref="floor-text" data-action="open-floor-jump" title="点击快速跳层或直达28大秘境"></button>
                     <button class="step-btn" type="button" data-action="floor-next">▶</button>
                   </div>
                   <span class="wave-badge mono" data-ref="wave-badge"></span>
@@ -428,6 +436,7 @@ export class AppView {
       this.floorJumpModalOpen = false;
       this.achievementModalOpen = true;
       this.engine.markAchievementsSeen();
+      this.lastModalSig = '';
       this.renderModals();
     });
     this.root.querySelector('[data-action="open-save"]')?.addEventListener('click', () => {
@@ -694,32 +703,45 @@ export class AppView {
       const availH = listEl.clientHeight;
       if (availH < 100) return;
 
+      // 仅当容器高度明显变化或翻页时重置自适应轮次，彻底杜绝变高卡片导致的 60fps 增减震荡死循环
+      if (Math.abs(availH - this.bagFitLastAvailH) > 4 || this.bagPage !== this.bagFitLastPage) {
+        this.bagFitLastAvailH = availH;
+        this.bagFitLastPage = this.bagPage;
+        this.bagFitShrankForState = false;
+        this.bagFitPassCount = 0;
+      }
+      if (this.bagFitPassCount >= 4) return;
+
       const cards = listEl.querySelectorAll<HTMLElement>('.item-card');
       const gap = 6;
       if (cards.length > 0) {
         if (listEl.scrollHeight > availH + 2 && this.bagPageSize > 2) {
+          this.bagFitShrankForState = true;
+          this.bagFitPassCount += 1;
           this.bagPageSize -= 1;
           this.lastPanelSig = '';
           this.renderSidePanel();
           this.scheduleBagFitCheck();
           return;
         }
+        if (this.bagFitShrankForState) return;
         let totalCardH = 0;
         cards.forEach((c) => {
           totalCardH += c.offsetHeight;
         });
         const usedH = totalCardH + (cards.length - 1) * gap;
         const avgUnit = totalCardH / cards.length + gap;
-        const maxFit = Math.max(2, Math.min(24, Math.floor((availH + gap) / Math.max(48, avgUnit))));
+        const maxFit = Math.max(2, Math.min(24, Math.floor((availH + gap) / Math.max(52, avgUnit))));
         const remainingH = availH - usedH;
-        if (maxFit > this.bagPageSize && remainingH >= avgUnit - 2) {
-          this.bagPageSize = maxFit;
+        if (maxFit > this.bagPageSize && remainingH >= avgUnit + 14) {
+          this.bagFitPassCount += 1;
+          this.bagPageSize = Math.min(this.bagPageSize + 1, maxFit);
           this.lastPanelSig = '';
           this.renderSidePanel();
           this.scheduleBagFitCheck();
         }
       } else {
-        const est = Math.max(3, Math.min(24, Math.floor((availH + gap) / 60)));
+        const est = Math.max(3, Math.min(24, Math.floor((availH + gap) / 62)));
         if (est !== this.bagPageSize) {
           this.bagPageSize = est;
         }
@@ -737,7 +759,11 @@ export class AppView {
     const availPts = getAvailableTalentPoints(save);
     this.talentPtsDotEl.textContent = availPts > 0 ? `+${availPts}` : '';
     this.talentPtsDotEl.classList.toggle('has-pts', availPts > 0);
-    const unseenAch = this.engine.getUnseenAchievementCount();
+    const unseenAchRaw = this.engine.getUnseenAchievementCount();
+    if (this.achievementModalOpen && unseenAchRaw > 0) {
+      this.engine.markAchievementsSeen();
+    }
+    const unseenAch = this.achievementModalOpen ? 0 : unseenAchRaw;
     this.achDotEl.textContent = unseenAch > 0 ? `+${unseenAch}` : '';
     this.achDotEl.classList.toggle('has-pts', unseenAch > 0);
     const towerCleared = save.towerCleared ?? 0;
@@ -855,6 +881,8 @@ export class AppView {
       const theme = getSecretRealmTheme(save.floor);
       const isTransition = (runtime.floorTransitionTimer ?? 0) > 0;
       const transMode = runtime.floorTransitionMode;
+      const fastClimbActive = isAscensionFastClimbFloor(save, stats, save.floor);
+      const fastTag = fastClimbActive ? '疾行 · ' : '';
       this.realmTitleEl.textContent = theme.name;
       this.floorTextEl.textContent = `第 ${save.floor} 层`;
       this.waveBadgeEl.textContent = isTransition
@@ -862,12 +890,12 @@ export class AppView {
           ? `重整妖潮 · ${(runtime.floorTransitionTimer ?? 0).toFixed(1)}s`
           : transMode === 'wave'
             ? save.wave === 5
-              ? '妖王现身中'
-              : `波次 ${save.wave}/4`
-            : `踏入新层 · ${(runtime.floorTransitionTimer ?? 0).toFixed(1)}s`
+              ? `${fastTag}妖王现身中`
+              : `${fastTag}波次 ${save.wave}/4`
+            : `${fastTag}踏入新层 · ${(runtime.floorTransitionTimer ?? 0).toFixed(1)}s`
         : hasBoss
-          ? `妖王 · ${Math.ceil(runtime.bossTimer)}s`
-          : `波次 ${save.wave}/4`;
+          ? `${fastTag}妖王 · ${Math.ceil(runtime.bossTimer)}s`
+          : `${fastTag}波次 ${save.wave}/4`;
       this.waveBadgeEl.classList.toggle('is-boss', (hasBoss && !isTransition) || (isTransition && transMode === 'wave' && save.wave === 5));
       this.floorPrevBtn.disabled = save.floor <= 1;
       this.floorNextBtn.disabled = save.floor >= save.maxFloor;
@@ -983,34 +1011,52 @@ export class AppView {
     }
     this.dpsTextEl.textContent = `秒伤 ${formatNum(runtime.dpsSample)}`;
 
-    this.renderSkillBar();
-    this.renderLogs(force);
+    const anyModalOpen = this.isAnyModalOpen();
+    const isPhone = window.innerWidth <= 640;
+    const stageHidden = anyModalOpen || this.disguised || (isPhone && this.mobilePane !== 'battle');
+    const sideHidden = anyModalOpen || this.disguised || (isPhone && this.mobilePane === 'battle');
+
+    if (!stageHidden || force) {
+      this.renderSkillBar();
+      this.renderLogs(force);
+    }
 
     const immediate = force || this.inSideClickAction;
-    if (this.sidePointerDown && !immediate) {
-      this.sideRenderDeferred = true;
-    } else {
-      const now = performance.now();
-      const throttleMs = window.innerWidth <= 960 ? 650 : 320;
-      const backgroundThrottled = !immediate && now - this.lastSideAutoRenderAt < throttleMs;
-      if (!backgroundThrottled) {
-        const sig = this.computePanelSignature();
-        if (immediate || sig !== this.lastPanelSig) {
-          this.lastPanelSig = sig;
-          this.lastSideAutoRenderAt = now;
-          this.renderSidePanel();
-          if (this.activeTab === 'bag') {
-            this.scheduleBagFitCheck();
+    if (!sideHidden || immediate) {
+      if (this.sidePointerDown && !immediate) {
+        this.sideRenderDeferred = true;
+      } else {
+        const now = performance.now();
+        const throttleMs = window.innerWidth <= 960 ? 650 : 320;
+        const backgroundThrottled = !immediate && now - this.lastSideAutoRenderAt < throttleMs;
+        if (!backgroundThrottled) {
+          const sig = this.computePanelSignature();
+          if (immediate || sig !== this.lastPanelSig) {
+            this.lastPanelSig = sig;
+            this.lastSideAutoRenderAt = now;
+            this.renderSidePanel();
+            if (this.activeTab === 'bag') {
+              this.scheduleBagFitCheck();
+            }
+          } else if (this.activeTab === 'bag') {
+            const forgeBtn = this.sideBodyEl.querySelector<HTMLButtonElement>('[data-act="forge"]');
+            if (forgeBtn) {
+              const forgeCost = getForgeCost(save.floor);
+              const nextForgeTxt = `炼宝·${formatNum(forgeCost)}`;
+              if (forgeBtn.textContent !== nextForgeTxt) forgeBtn.textContent = nextForgeTxt;
+              const disabled = save.stones < forgeCost;
+              if (forgeBtn.disabled !== disabled) forgeBtn.disabled = disabled;
+            }
           }
         }
       }
-    }
 
-    if (this.activeTab === 'cultivate' && this.cultivateSubTab === 'pills') {
-      const herbEl = this.sideBodyEl.querySelector<HTMLElement>('.accent-herb');
-      if (herbEl) {
-        const nextHerbTxt = `灵草 ${formatNum(save.herbs)}`;
-        if (herbEl.textContent !== nextHerbTxt) herbEl.textContent = nextHerbTxt;
+      if (this.activeTab === 'cultivate' && this.cultivateSubTab === 'pills') {
+        const herbEl = this.sideBodyEl.querySelector<HTMLElement>('.accent-herb');
+        if (herbEl) {
+          const nextHerbTxt = `灵草 ${formatNum(save.herbs)}`;
+          if (herbEl.textContent !== nextHerbTxt) herbEl.textContent = nextHerbTxt;
+        }
       }
     }
 
@@ -1112,7 +1158,7 @@ export class AppView {
       const bagSig = save.bag.map((it) => `${it.id}:${it.locked ? 1 : 0}`).join(',');
       const sal = save.autoSalvage;
       const salSig = `${sal.enabled ? 1 : 0}:${sal.maxRarity}:${sal.salvageLowerPower ? 1 : 0}:${sal.keepSets ? 1 : 0}:${sal.keepHigherPower ? 1 : 0}:${sal.salvageReplacedOnEquip !== false ? 1 : 0}`;
-      return `bag#${fmt}#${this.bagPage}#${this.bagPageSize}#${save.playerLevel}#${save.bagCapacity}#${canExpand}#${save.floor}#${save.forgeWishSet ?? 'none'}#${salSig}#${canForge}#${eqSig}#${bagSig}`;
+      return `bag#${fmt}#${this.bagPage}#${this.bagPageSize}#${save.playerLevel}#${save.bagCapacity}#${canExpand}#${save.forgeWishSet ?? 'none'}#${salSig}#${canForge}#${eqSig}#${bagSig}`;
     }
     if (this.activeTab === 'skills') {
       let listSig = '';
@@ -1220,8 +1266,13 @@ export class AppView {
     const canExpand = save.bagCapacity < MAX_BAG_CAPACITY && save.stones >= expandCost;
     const lockedCount = save.bag.filter((it) => it.locked).length;
 
-    const bestSolved = findBestLoadout(save);
-    const upgradesCount = bestSolved.powerDelta > 0 ? bestSolved.changedSlots.length : 0;
+    const loadoutSig = `${save.playerLevel}#${SLOT_ORDER.map((s) => save.equipped[s]?.id ?? '').join(',')}#${save.bag.length}#${save.bag[0]?.id ?? ''}#${save.bag[save.bag.length - 1]?.id ?? ''}`;
+    if (loadoutSig !== this.cachedLoadoutSig) {
+      this.cachedLoadoutSig = loadoutSig;
+      const bestSolved = findBestLoadout(save);
+      this.cachedLoadoutUpgrades = bestSolved.powerDelta > 0 ? bestSolved.changedSlots.length : 0;
+    }
+    const upgradesCount = this.cachedLoadoutUpgrades;
 
     const baseUrl = import.meta.env.BASE_URL || './';
     const equippedHtml = SLOT_ORDER.map((slot) => {
@@ -1844,12 +1895,14 @@ export class AppView {
     if (stats.setPetMult > 1.001) activeSetParts.push(`兽×${stats.setPetMult.toFixed(2)}`);
     const activeSetMultText = activeSetParts.length > 0 ? activeSetParts.join(' ') : '×1.00';
 
+    const skinBonus = getSkinCollectionBonus(save);
     const multPairs: Array<[string, string]> = [
       ['大境乘区', `×${stats.realmBreakMult.toFixed(2)}`],
       ['灵根共鸣', `×${stats.rootMult.toFixed(2)}`],
       ['丹道增幅', `×${stats.pillMult.toFixed(2)}`],
       ['灵兽共鸣', `×${stats.petAuraMult.toFixed(2)}`],
       ['万妖图鉴', `×${stats.bestiaryDmgMult.toFixed(2)}`],
+      ['法相收藏', `×${skinBonus.dmgHpMult.toFixed(2)}`],
       ['道果星图', `×${stats.talentDmgMult.toFixed(2)}`],
       ['套装独立', activeSetMultText],
       ['历练制霸', `×${stats.trialDominationMult.toFixed(2)}`],
@@ -1899,17 +1952,31 @@ export class AppView {
     `;
   }
 
-  private updateBattleCanvasPause(): void {
-    const anyModalOpen =
+  setDisguised(active: boolean): void {
+    this.disguised = active;
+    this.updateBattleCanvasPause();
+    if (!active) {
+      this.lastPanelSig = '';
+      this.syncAll(true);
+    }
+  }
+
+  private isAnyModalOpen(): boolean {
+    return (
       this.talentModalOpen ||
       this.towerModalOpen ||
       this.bestiaryModalOpen ||
       this.saveModalOpen ||
       this.floorJumpModalOpen ||
       this.achievementModalOpen ||
-      Boolean(this.engine.runtime.pendingOfflineReport);
+      Boolean(this.engine.runtime.pendingOfflineReport)
+    );
+  }
+
+  private updateBattleCanvasPause(): void {
+    const anyModalOpen = this.isAnyModalOpen();
     const stageHiddenOnPhone = window.innerWidth <= 640 && this.mobilePane !== 'battle';
-    this.battleCanvas?.setPaused(anyModalOpen || stageHiddenOnPhone);
+    this.battleCanvas?.setPaused(this.disguised || anyModalOpen || stageHiddenOnPhone);
   }
 
   private computeModalSignature(): string {
@@ -1942,24 +2009,23 @@ export class AppView {
 
   private renderModals(): void {
     this.lastModalSig = this.computeModalSignature();
-    const seq = ++this.modalLoadSeq;
     const report = this.engine.runtime.pendingOfflineReport;
-    const anyModalOpen =
-      this.talentModalOpen ||
-      this.towerModalOpen ||
-      this.bestiaryModalOpen ||
-      this.saveModalOpen ||
-      this.floorJumpModalOpen ||
-      this.achievementModalOpen ||
-      Boolean(report);
+    const anyModalOpen = this.isAnyModalOpen();
+    const justClosedModal = this.wasModalOpen && !anyModalOpen;
+    this.wasModalOpen = anyModalOpen;
     document.body.classList.toggle('modal-open', anyModalOpen);
     if (anyModalOpen) this.closeSalvagePopover();
     this.updateBattleCanvasPause();
+    if (justClosedModal) {
+      this.lastPanelSig = '';
+      this.renderSidePanel();
+      if (this.activeTab === 'bag') this.scheduleBagFitCheck();
+    }
     if (!this.floorJumpModalOpen || report) {
-      this.floorJumpModal?.unmount();
+      this.floorJumpModal.unmount();
     }
     if (report) {
-      this.talentModal?.unmount();
+      this.talentModal.unmount();
       const realmName = getSecretRealmTheme(report.floor).name;
       const leveledUp = report.levelAfter > report.levelBefore;
       const atCap =
@@ -2036,137 +2102,82 @@ export class AppView {
     }
 
     if (this.talentModalOpen) {
-      const mountTalent = (modal: TalentTreeModal): void => {
-        if (seq !== this.modalLoadSeq || !this.talentModalOpen) return;
-        modal.mount(this.modalHostEl, this.engine, () => {
-          this.talentModalOpen = false;
-          modal.unmount();
-          this.renderModals();
-        });
-      };
-      if (this.talentModal) {
-        mountTalent(this.talentModal);
-      } else {
-        import('./talentTreeModal').then(({ TalentTreeModal: Cls }) => {
-          this.talentModal ??= new Cls();
-          mountTalent(this.talentModal);
-        });
-      }
+      this.talentModal.mount(this.modalHostEl, this.engine, () => {
+        this.talentModalOpen = false;
+        this.talentModal.unmount();
+        this.renderModals();
+      });
       return;
     }
 
-    this.talentModal?.unmount();
+    this.talentModal.unmount();
 
     if (this.towerModalOpen) {
-      const mountTower = (modal: TowerModal): void => {
-        if (seq !== this.modalLoadSeq || !this.towerModalOpen) return;
-        modal.render(
-          this.modalHostEl,
-          this.engine,
-          () => {
+      this.towerModal.render(
+        this.modalHostEl,
+        this.engine,
+        () => {
+          this.towerModalOpen = false;
+          this.renderModals();
+        },
+        (mode, stage) => {
+          if (this.engine.challengeTrial(mode, stage)) {
             this.towerModalOpen = false;
-            this.renderModals();
-          },
-          (mode, stage) => {
-            if (this.engine.challengeTrial(mode, stage)) {
-              this.towerModalOpen = false;
-              if (this.mobilePane !== 'battle') {
-                this.mobilePane = 'battle';
-                this.shellEl.dataset.mobilePane = 'battle';
-                this.mobileNavEl.querySelectorAll<HTMLElement>('[data-mpane]').forEach((b) => {
-                  b.classList.toggle('active', b.dataset.mpane === 'battle');
-                });
-              }
-              this.renderModals();
-              this.updateBattleCanvasPause();
+            if (this.mobilePane !== 'battle') {
+              this.mobilePane = 'battle';
+              this.shellEl.dataset.mobilePane = 'battle';
+              this.mobileNavEl.querySelectorAll<HTMLElement>('[data-mpane]').forEach((b) => {
+                b.classList.toggle('active', b.dataset.mpane === 'battle');
+              });
             }
+            this.renderModals();
+            this.updateBattleCanvasPause();
           }
-        );
-      };
-      if (this.towerModal) {
-        mountTower(this.towerModal);
-      } else {
-        import('./towerModal').then(({ TowerModal: Cls }) => {
-          this.towerModal ??= new Cls();
-          mountTower(this.towerModal);
-        });
-      }
+        }
+      );
       return;
     }
 
     if (this.bestiaryModalOpen) {
-      const mountBestiary = (modal: BestiaryModal): void => {
-        if (seq !== this.modalLoadSeq || !this.bestiaryModalOpen) return;
-        modal.render(this.modalHostEl, this.engine, () => {
-          this.bestiaryModalOpen = false;
-          this.renderModals();
-        });
-      };
-      if (this.bestiaryModal) {
-        mountBestiary(this.bestiaryModal);
-      } else {
-        import('./bestiaryModal').then(({ BestiaryModal: Cls }) => {
-          this.bestiaryModal ??= new Cls();
-          mountBestiary(this.bestiaryModal);
-        });
-      }
+      this.bestiaryModal.render(this.modalHostEl, this.engine, () => {
+        this.bestiaryModalOpen = false;
+        this.renderModals();
+      });
       return;
     }
 
     if (this.achievementModalOpen) {
-      const mountAch = (modal: AchievementModal): void => {
-        if (seq !== this.modalLoadSeq || !this.achievementModalOpen) return;
-        modal.render(
-          this.modalHostEl,
-          this.engine,
-          () => {
-            this.achievementModalOpen = false;
-            this.renderModals();
-          },
-          (skinId) => {
-            this.engine.equipSkin(skinId);
-          }
-        );
-      };
-      if (this.achievementModal) {
-        mountAch(this.achievementModal);
-      } else {
-        import('./achievementModal').then(({ AchievementModal: Cls }) => {
-          this.achievementModal ??= new Cls();
-          mountAch(this.achievementModal);
-        });
-      }
+      this.achievementModal.render(
+        this.modalHostEl,
+        this.engine,
+        () => {
+          this.achievementModalOpen = false;
+          this.renderModals();
+        },
+        (skinId) => {
+          this.engine.equipSkin(skinId);
+        }
+      );
       return;
     }
 
     if (this.floorJumpModalOpen) {
-      const mountJump = (modal: FloorJumpModal): void => {
-        if (seq !== this.modalLoadSeq || !this.floorJumpModalOpen) return;
-        modal.render(
-          this.modalHostEl,
-          this.engine.save.floor,
-          this.engine.save.maxFloor,
-          (targetFloor) => {
-            this.floorJumpModalOpen = false;
-            modal.unmount();
-            this.engine.jumpToFloor(targetFloor);
-            this.renderModals();
-          },
-          () => {
-            this.floorJumpModalOpen = false;
-            modal.unmount();
-            this.renderModals();
-          }
-        );
-      };
-      if (this.floorJumpModal) {
-        mountJump(this.floorJumpModal);
-      } else {
-        import('./floorJumpModal').then(({ FloorJumpModal: Cls }) => {
-          this.floorJumpModal ??= new Cls();
-          mountJump(this.floorJumpModal);
-        });
-      }
+      this.floorJumpModal.render(
+        this.modalHostEl,
+        this.engine.save.floor,
+        this.engine.save.maxFloor,
+        (targetFloor) => {
+          this.floorJumpModalOpen = false;
+          this.floorJumpModal.unmount();
+          this.engine.jumpToFloor(targetFloor);
+          this.renderModals();
+        },
+        () => {
+          this.floorJumpModalOpen = false;
+          this.floorJumpModal.unmount();
+          this.renderModals();
+        }
+      );
       return;
     }
 
@@ -2182,7 +2193,7 @@ export class AppView {
         { id: 'sci', label: '科学计数' },
       ];
       this.modalHostEl.innerHTML = `
-        <div class="modal-backdrop">
+        <div class="modal-backdrop" data-save-backdrop>
           <div class="modal-card" data-save-modal>
             <div class="modal-head-row">
               <h2 class="serif">设置</h2>
@@ -2330,6 +2341,13 @@ export class AppView {
         });
         if (confirmed) {
           this.engine.resetSave();
+          this.saveModalOpen = false;
+          this.renderModals();
+        }
+      });
+      const saveBackdrop = this.modalHostEl.querySelector<HTMLElement>('[data-save-backdrop]');
+      saveBackdrop?.addEventListener('click', (ev) => {
+        if (ev.target === saveBackdrop) {
           this.saveModalOpen = false;
           this.renderModals();
         }
@@ -2512,6 +2530,10 @@ export class AppView {
             </div>
             <span class="sal-cond-pill">${cfg.keepSets ? '✓ 保留' : '不保留'}</span>
           </button>
+        </div>
+
+        <div class="sal-pop-section">
+          <div class="sal-pop-label">一键换装附带（独立生效，不受上方总开关影响）</div>
           <button class="sal-cond-row ${cfg.salvageReplacedOnEquip !== false ? 'on' : ''}" type="button" data-pop-act="toggle-salvage-replaced">
             <div class="sal-cond-copy">
               <strong>换装自动清低战</strong>

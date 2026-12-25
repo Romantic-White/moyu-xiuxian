@@ -22,7 +22,24 @@
 }
 
 /* ===== 全局暗色仙侠滚动条 ===== */
-* {
+html,
+body,
+.tower-grid,
+.bestiary-grid,
+.bestiary-realm-tabs,
+.ach-list,
+.skin-grid,
+.subpanel-scroll,
+.bag-list,
+.side-body,
+.floor-realm-grid,
+.talent-stats-body,
+.talent-tooltip,
+.salvage-popover,
+.modal-card,
+.boss-table-wrap,
+.boss-screen,
+.save-textarea {
   scrollbar-width: thin;
   scrollbar-color: rgba(114, 174, 166, 0.34) rgba(9, 15, 19, 0.35);
 }
@@ -409,7 +426,7 @@ button:disabled {
   transition: background 0.14s, color 0.14s;
 }
 
-.floor-jump-btn:hover {
+.floor-jump-btn:hover:not(:disabled) {
   background: rgba(78, 184, 157, 0.16);
   color: var(--accent-jade-bright);
 }
@@ -1809,6 +1826,8 @@ button:disabled {
 .modal-card {
   width: 100%;
   max-width: 460px;
+  max-height: calc(100vh - 32px);
+  overflow-y: auto;
   background: var(--bg-panel);
   border: 1px solid var(--border-strong);
   border-radius: 14px;
@@ -2125,14 +2144,88 @@ button:disabled {
   font-size: 11px;
 }
 
-/* ===== 万妖图鉴弹窗（24 秘境 + 镇妖塔专属 · 约 125% 高清可读规格） ===== */
+/* ===== 万妖图鉴弹窗（28 秘境 + 四大历练 · 约 125% 高清可读规格） ===== */
 .bestiary-modal {
   width: min(94vw, 1460px);
   max-width: 1460px;
+  height: min(90vh, 880px);
   max-height: 92vh;
   display: flex;
   flex-direction: column;
   padding: 18px 22px;
+  overflow: hidden;
+}
+
+.bestiary-modal .modal-head-row,
+.bestiary-milestone-strip,
+.bestiary-filter-row,
+.bestiary-realm-tabs,
+.bestiary-realm-bar {
+  flex: 0 0 auto;
+}
+
+.bestiary-milestone-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 6px 10px;
+  margin-bottom: 8px;
+  border-radius: 9px;
+  background: rgba(14, 22, 25, 0.58);
+  border: 1px solid var(--border-subtle);
+  font-size: 12px;
+}
+
+.bm-pills-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.bm-title {
+  color: var(--accent-gold);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.bm-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 8px;
+  border-radius: 99px;
+  font-size: 11.5px;
+  white-space: nowrap;
+  border: 1px solid var(--border-subtle);
+  background: rgba(14, 22, 25, 0.55);
+  color: var(--ink-muted);
+}
+
+.bm-pill.done {
+  border-color: rgba(78, 184, 157, 0.58);
+  background: rgba(78, 184, 157, 0.16);
+  color: var(--accent-jade-bright);
+  font-weight: 600;
+}
+
+.bm-pill.next {
+  border-color: rgba(222, 176, 90, 0.48);
+  background: rgba(222, 176, 90, 0.08);
+  color: var(--ink-primary);
+}
+
+.bm-summary {
+  color: var(--ink-muted);
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+
+.bm-summary.active {
+  color: var(--accent-jade-bright);
 }
 
 .bestiary-modal h2,
@@ -2209,22 +2302,32 @@ button:disabled {
 
 .bestiary-realm-tabs {
   display: grid;
-  grid-template-columns: repeat(5, 1fr);
-  gap: 6px;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  gap: 5px;
   margin-bottom: 10px;
+  max-height: 156px;
+  overflow-y: auto;
+  padding-right: 4px;
 }
 
 .bestiary-realm-tab {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  padding: 6px 10px;
+  gap: 4px;
+  padding: 5px 8px;
   border-radius: 7px;
   border: 1px solid var(--border-subtle);
   background: rgba(14, 22, 25, 0.6);
   color: var(--ink-secondary);
-  font-size: 13.5px;
+  font-size: 12.5px;
   white-space: nowrap;
+  min-width: 0;
+}
+
+.bestiary-realm-tab > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .bestiary-realm-tab.tower-tab {
@@ -2281,15 +2384,15 @@ button:disabled {
 }
 
 .bestiary-grid {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 10px;
-}
-
-.bestiary-grid.scrollable {
-  max-height: 56vh;
+  flex: 1 1 auto;
+  min-height: 0;
   overflow-y: auto;
-  padding-right: 4px;
+  overflow-x: hidden;
+  align-content: start;
+  padding-right: 6px;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
 }
 
 .bestiary-empty {
@@ -2357,10 +2460,19 @@ button:disabled {
 .tower-modal {
   width: min(94vw, 1460px);
   max-width: 1460px;
+  height: min(88vh, 840px);
   max-height: 92vh;
   display: flex;
   flex-direction: column;
   padding: 18px 22px;
+  overflow: hidden;
+}
+
+.tower-modal .modal-head-row,
+.trial-mode-tabs,
+.trial-rule-banner,
+.tower-endless-bar {
+  flex: 0 0 auto;
 }
 
 .tower-head-actions {
@@ -2389,11 +2501,15 @@ button:disabled {
 }
 
 .tower-grid {
+  flex: 1 1 auto;
+  min-height: 0;
+  align-content: start;
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 10px;
   overflow-y: auto;
-  padding-right: 3px;
+  overflow-x: hidden;
+  padding-right: 6px;
 }
 
 .tower-grid.cols-2 {
@@ -2517,6 +2633,8 @@ button:disabled {
   position: fixed;
   pointer-events: auto;
   width: 344px;
+  max-height: calc(100vh - 20px);
+  overflow-y: auto;
   padding: 13px 15px;
   border-radius: 12px;
   background: rgba(15, 24, 29, 0.98);
@@ -3141,7 +3259,7 @@ button:disabled {
   font-weight: 600;
 }
 
-.talent-mini-btn:hover {
+.talent-mini-btn:hover:not(:disabled) {
   border-color: var(--accent-jade);
   color: var(--ink-primary);
 }
@@ -3986,12 +4104,17 @@ button:disabled {
 .ach-modal {
   width: min(94vw, 1140px);
   max-width: 1140px;
+  height: min(86vh, 780px);
   max-height: 90vh;
   display: flex;
   flex-direction: column;
   gap: 10px;
   padding: 16px 20px;
   overflow: hidden;
+}
+
+.ach-modal .modal-head-row {
+  flex: 0 0 auto;
 }
 
 .ach-title-wrap {
@@ -4009,6 +4132,10 @@ button:disabled {
 }
 
 .ach-tab {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
   padding: 9px 12px;
   border-radius: 9px;
   border: 1px solid var(--border-subtle);
@@ -4016,7 +4143,18 @@ button:disabled {
   color: var(--ink-secondary);
   font-size: 14px;
   font-weight: 700;
+  cursor: pointer;
   transition: border-color 0.14s, background 0.14s, color 0.14s;
+}
+
+.ach-tab:hover {
+  border-color: var(--border-strong);
+  color: var(--ink-primary);
+}
+
+.ach-tab small {
+  font-size: 12px;
+  color: var(--ink-muted);
 }
 
 .ach-tab.active {
@@ -4025,14 +4163,17 @@ button:disabled {
   color: #ffe49c;
 }
 
+.ach-tab.active small {
+  color: #f4d38d;
+}
+
 .ach-body {
   flex: 1 1 auto;
   min-height: 0;
-  overflow-y: auto;
+  overflow: hidden;
   display: flex;
   flex-direction: column;
   gap: 10px;
-  padding-right: 3px;
 }
 
 .ach-bonus-pill {
@@ -4046,6 +4187,12 @@ button:disabled {
 }
 
 .skin-grid {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  align-content: start;
+  padding-right: 6px;
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 10px;
@@ -4156,15 +4303,43 @@ button:disabled {
 
 .skin-act-btn {
   width: 100%;
-  padding: 5px 8px;
+  padding: 6px 10px;
+  border-radius: 7px;
+  border: 1px solid var(--border-subtle);
+  background: rgba(16, 26, 31, 0.9);
+  color: var(--ink-secondary);
   font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.14s, background 0.14s, color 0.14s;
+}
+
+.skin-act-btn.equip {
+  border-color: rgba(242, 193, 90, 0.58);
+  background: rgba(242, 193, 90, 0.14);
+  color: #ffe49c;
+}
+
+.skin-act-btn.equip:hover {
+  border-color: rgba(242, 193, 90, 0.88);
+  background: rgba(242, 193, 90, 0.25);
+  color: #fff2c6;
 }
 
 .skin-act-btn.equipped {
   border-color: rgba(78, 184, 157, 0.55);
   background: rgba(78, 184, 157, 0.16);
   color: var(--accent-jade-bright);
+  cursor: default;
   opacity: 1;
+}
+
+.skin-act-btn.locked {
+  border-color: rgba(154, 184, 186, 0.14);
+  background: rgba(10, 16, 20, 0.62);
+  color: var(--ink-muted);
+  cursor: not-allowed;
+  opacity: 0.78;
 }
 
 .ach-filter-row {
@@ -4175,6 +4350,9 @@ button:disabled {
 }
 
 .ach-filter-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   padding: 5px 11px;
   border-radius: 99px;
   border: 1px solid var(--border-subtle);
@@ -4182,6 +4360,18 @@ button:disabled {
   color: var(--ink-secondary);
   font-size: 12.5px;
   font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.14s, background 0.14s, color 0.14s;
+}
+
+.ach-filter-pill:hover {
+  border-color: var(--border-strong);
+  color: var(--ink-primary);
+}
+
+.ach-filter-pill small {
+  font-size: 11px;
+  color: var(--ink-muted);
 }
 
 .ach-filter-pill.active {
@@ -4190,13 +4380,24 @@ button:disabled {
   color: var(--accent-jade-bright);
 }
 
+.ach-filter-pill.active small {
+  color: var(--accent-jade-bright);
+}
+
 .ach-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  align-content: start;
+  padding-right: 6px;
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
 }
 
 .ach-card {
+  min-width: 0;
   padding: 10px 12px;
   border-radius: 10px;
   border: 1px solid var(--border-subtle);
@@ -4459,11 +4660,14 @@ button:disabled {
   .ach-modal {
     width: 100%;
     max-width: 100%;
+    height: 92dvh;
     max-height: 94dvh;
     padding: 12px 12px;
     border-radius: 12px;
+    overflow: hidden;
   }
-  .ach-body {
+  .ach-list,
+  .skin-grid {
     overscroll-behavior: contain;
     -webkit-overflow-scrolling: touch;
   }
@@ -4727,15 +4931,37 @@ button:disabled {
   .top-controls {
     width: 100%;
     display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(12, minmax(0, 1fr));
     gap: 5px;
+  }
+  .top-controls .feature-btn {
+    grid-column: span 3;
+  }
+  .top-controls .icon-btn:not(.feature-btn),
+  .top-controls .boss-trigger-btn {
+    grid-column: span 4;
   }
   .top-controls .icon-btn,
   .top-controls .boss-trigger-btn {
     justify-content: center;
-    padding: 7px 6px;
-    font-size: 12.5px;
+    padding: 7px 5px;
+    font-size: 12px;
     min-height: 34px;
+  }
+  .bestiary-milestone-strip {
+    padding: 5px 8px;
+    margin-bottom: 6px;
+    gap: 4px;
+  }
+  .bm-pills-row {
+    width: 100%;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    padding-bottom: 2px;
+  }
+  .bm-summary {
+    font-size: 11px;
   }
   .boss-trigger-btn .kbd {
     display: none;

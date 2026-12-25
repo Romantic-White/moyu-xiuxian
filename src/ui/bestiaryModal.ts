@@ -95,7 +95,7 @@ export class BestiaryModal {
             <button class="act-btn" type="button" data-bestiary-close>关闭</button>
           </div>
 
-          <div class="bestiary-milestone-strip" data-b-milestones style="flex:0 0 auto;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:6px 10px;margin-bottom:8px;border-radius:9px;background:rgba(14,22,25,0.58);border:1px solid var(--border-subtle);font-size:12px"></div>
+          <div class="bestiary-milestone-strip" data-b-milestones></div>
 
           <div class="bestiary-filter-row">
             <div class="b-filter-pills" data-b-pills></div>
@@ -106,10 +106,17 @@ export class BestiaryModal {
 
           <div class="bestiary-realm-bar" data-b-bar></div>
 
-          <div class="bestiary-grid" data-b-grid style="flex:1 1 auto;min-height:0"></div>
+          <div class="bestiary-grid" data-b-grid></div>
         </div>
       </div>
     `;
+
+    const backdrop = host.querySelector<HTMLElement>('[data-bestiary-shell]');
+    backdrop?.addEventListener('click', (ev) => {
+      if (ev.target === backdrop) {
+        this.onClose?.();
+      }
+    });
 
     host.querySelector('[data-bestiary-close]')?.addEventListener('click', () => {
       this.onClose?.();
@@ -197,13 +204,9 @@ export class BestiaryModal {
           const done = summary.unlockedCount >= m.target;
           const isNext = !done && !nextMarked;
           if (isNext) nextMarked = true;
-          const pillStyle = done
-            ? 'border:1px solid rgba(78,184,157,0.58);background:rgba(78,184,157,0.16);color:var(--accent-jade-bright);font-weight:600'
-            : isNext
-              ? 'border:1px solid rgba(222,176,90,0.48);background:rgba(222,176,90,0.08);color:var(--ink-primary)'
-              : 'border:1px solid var(--border-subtle);background:rgba(14,22,25,0.55);color:var(--ink-muted)';
+          const stateCls = done ? 'done' : isNext ? 'next' : '';
           const tip = `${m.name}（${m.target}种）：独立攻血+${Math.round(m.dmgBonus * 100)}% · 收益+${Math.round(m.resBonus * 100)}%`;
-          return `<span class="mono" title="${tip}" style="display:inline-flex;align-items:center;gap:3px;padding:2px 8px;border-radius:99px;font-size:11.5px;${pillStyle}">${done ? '✓' : '○'} ${m.target}种</span>`;
+          return `<span class="bm-pill mono ${stateCls}" title="${tip}">${done ? '✓' : '○'} ${m.target}种</span>`;
         })
         .join('');
       const bonusSummary =
@@ -211,11 +214,11 @@ export class BestiaryModal {
           ? `攻血 ×${summary.milestoneDmgMult.toFixed(2)} · 收益 ×${summary.milestoneResMult.toFixed(2)}`
           : '未达成';
       milestonesEl.innerHTML = `
-        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
-          <strong style="color:var(--accent-gold);font-size:12px;white-space:nowrap">图鉴收集里程碑</strong>
+        <div class="bm-pills-row">
+          <strong class="bm-title">里程碑</strong>
           ${pillsHtml}
         </div>
-        <span class="mono" style="color:${summary.unlockedMilestones.length > 0 ? 'var(--accent-jade-bright)' : 'var(--ink-muted)'};font-size:11.5px;white-space:nowrap">里程碑加成(${summary.unlockedMilestones.length}/${summary.milestones.length})：${bonusSummary}</span>
+        <span class="bm-summary mono ${summary.unlockedMilestones.length > 0 ? 'active' : ''}">加成(${summary.unlockedMilestones.length}/${summary.milestones.length})：${bonusSummary}</span>
       `;
     }
 
@@ -332,7 +335,7 @@ export class BestiaryModal {
     }
 
     if (gridEl) {
-      gridEl.className = `bestiary-grid ${isFiltering || activeGroup.isTowerGroup ? 'scrollable' : ''}`;
+      gridEl.className = 'bestiary-grid';
       gridEl.innerHTML = cardsHtml;
       gridEl.scrollTop = prevGridScroll;
     }

@@ -406,7 +406,7 @@ export class TowerModal {
         : '退出试炼';
 
     host.innerHTML = `
-      <div class="modal-backdrop">
+      <div class="modal-backdrop" data-tower-backdrop>
         <div class="modal-card tower-modal">
           <div class="modal-head-row">
             <div class="bestiary-title-wrap">
@@ -443,6 +443,10 @@ export class TowerModal {
       if (nextModal) nextModal.scrollTop = prevModalScroll;
     }
 
+    const backdrop = host.querySelector<HTMLElement>('[data-tower-backdrop]');
+    backdrop?.addEventListener('click', (ev) => {
+      if (ev.target === backdrop) onClose();
+    });
     host.querySelector('[data-tower-close]')?.addEventListener('click', onClose);
     host.querySelector('[data-trial-mode-cycle]')?.addEventListener('click', () => {
       engine.cycleTrialMode();

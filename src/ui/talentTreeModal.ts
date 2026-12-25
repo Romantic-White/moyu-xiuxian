@@ -417,10 +417,14 @@ export class TalentTreeModal {
         `<div class="tstat-sec"><div class="tstat-sec-title">已激活基石机制</div><div class="tstat-mech-list">${renderPairs(mechRows, 'violet')}</div></div>`
       );
     }
+    const prevStatsScroll = this.statsBodyEl.scrollTop;
     this.statsBodyEl.innerHTML =
       sections.length > 0
         ? sections.join('')
         : '<div class="tstat-empty">暂未点亮外围星点</div>';
+    if (prevStatsScroll > 0) {
+      this.statsBodyEl.scrollTop = prevStatsScroll;
+    }
   }
 
   private resizeCanvas(stage: HTMLElement): void {
@@ -832,17 +836,23 @@ export class TalentTreeModal {
     this.tooltipEl?.classList.add('hidden');
   }
 
+  private lastSearchPulseDrawAt = 0;
+
   private requestDraw(): void {
     if (this.rafId !== null || !this.ctx || !this.engine) return;
-    const tick = (now: number): void => {
+    const tick = (now: number, isPulseLoop: boolean): void => {
       this.rafId = null;
       if (!this.ctx || !this.engine) return;
-      this.draw(now * 0.001);
+      const pulseInterval = this.engine.save.powerSaver ? 100 : 42;
+      if (!isPulseLoop || now - this.lastSearchPulseDrawAt >= pulseInterval) {
+        this.lastSearchPulseDrawAt = now;
+        this.draw(now * 0.001);
+      }
       if (this.searchMatches.length > 0) {
-        this.rafId = window.requestAnimationFrame(tick);
+        this.rafId = window.requestAnimationFrame((nextNow) => tick(nextNow, true));
       }
     };
-    this.rafId = window.requestAnimationFrame(tick);
+    this.rafId = window.requestAnimationFrame((now) => tick(now, false));
   }
 
   private draw(t: number): void {

@@ -17,6 +17,7 @@ const bossKeyView = new BossKeyView(() => {
 function setBossKey(active: boolean): void {
   bossKeyView.setActive(active);
   engine.setDisguised(active);
+  appView.setDisguised(active);
 }
 
 const appView = new AppView(appRoot, engine, () => {
