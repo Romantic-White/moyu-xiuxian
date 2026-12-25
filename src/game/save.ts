@@ -1,4 +1,9 @@
 import {
+  ACHIEVEMENT_ORDER,
+  evaluateAchievementsAndSkins,
+  PLAYER_SKINS,
+} from './achievements';
+import {
   ACTIVE_SKILL_ORDER,
   BASE_BAG_CAPACITY,
   CLASSIC_REALM_LEVEL_CAP,
@@ -21,7 +26,14 @@ import {
   pruneDisconnectedTalents,
   SKILL_SLOT_KEYSTONE_IDS,
 } from './talents';
-import type { ActiveSkillId, AutoSalvageConfig, PetId, RarityId, SaveData } from './types';
+import type {
+  ActiveSkillId,
+  AutoSalvageConfig,
+  PetId,
+  PlayerSkinId,
+  RarityId,
+  SaveData,
+} from './types';
 
 const STORAGE_KEY = 'moyu_xiuxian_save_v1';
 
@@ -163,6 +175,9 @@ export function createInitialSave(): SaveData {
     pityHigh: 0,
     soundEnabled: false,
     powerSaver: false,
+    activeSkin: 'default',
+    unlockedSkins: ['default'],
+    achievements: [],
     numberFormat: 'zh',
     lastSavedAt: now,
     createdAt: now,
@@ -462,6 +477,33 @@ function sanitizeSave(raw: unknown): SaveData {
     cleanPills[k] = safeInt(cleanPills[k], 0, 0, INFINITE_UPGRADE_CAP);
   }
 
+  const rawActiveSkin = obj.activeSkin;
+  const activeSkin: PlayerSkinId =
+    typeof rawActiveSkin === 'string' && rawActiveSkin in PLAYER_SKINS
+      ? (rawActiveSkin as PlayerSkinId)
+      : 'default';
+
+  const unlockedSkinSet = new Set<PlayerSkinId>(['default']);
+  if (Array.isArray(obj.unlockedSkins)) {
+    for (const s of obj.unlockedSkins) {
+      if (typeof s === 'string' && s in PLAYER_SKINS) {
+        unlockedSkinSet.add(s as PlayerSkinId);
+      }
+    }
+  }
+  const unlockedSkins = Array.from(unlockedSkinSet);
+
+  const validAchSet = new Set<string>(ACHIEVEMENT_ORDER);
+  const achSet = new Set<string>();
+  if (Array.isArray(obj.achievements)) {
+    for (const a of obj.achievements) {
+      if (typeof a === 'string' && validAchSet.has(a)) {
+        achSet.add(a);
+      }
+    }
+  }
+  const achievements = Array.from(achSet);
+
   const merged: SaveData = {
     ...fresh,
     ...(obj as Partial<SaveData>),
@@ -499,6 +541,9 @@ function sanitizeSave(raw: unknown): SaveData {
     pityMid: Math.max(0, Math.floor(Number(obj.pityMid ?? obj.pityEpic ?? 0) || 0)),
     pityHigh: Math.max(0, Math.floor(Number(obj.pityHigh ?? obj.pityLegend ?? 0) || 0)),
     powerSaver: Boolean(obj.powerSaver),
+    activeSkin,
+    unlockedSkins,
+    achievements,
   };
 
   merged.floor = safeInt(merged.floor, 1, 1, 1e9);
@@ -544,6 +589,8 @@ function sanitizeSave(raw: unknown): SaveData {
   // 防系统时钟倒拨导致 lastSavedAt 晚于当前时间而长期无法结算离线
   merged.lastSavedAt =
     Number.isFinite(rawLastSaved) && rawLastSaved > 0 ? Math.min(rawLastSaved, now) : now;
+  // 载入时自动补全已满足条件的成就与法相皮肤（并校验 activeSkin 归属）
+  evaluateAchievementsAndSkins(merged);
   return merged;
 }
 

@@ -1,4 +1,5 @@
 import { formatDuration, formatNum, setNumberFormatMode } from '../ui/format';
+import { evaluateAchievementsAndSkins, getPlayerSkin } from './achievements';
 import { SoundSynth } from './audio';
 import {
   addItemToBagOrSalvage,
@@ -88,6 +89,7 @@ import type {
   NumberFormatMode,
   PetId,
   PillId,
+  PlayerSkinId,
   RuntimeState,
   SaveData,
   SkillId,
@@ -113,6 +115,8 @@ export class GameEngine {
   private dpsTimer = 0;
   private uiNotifyTimer = 0;
   private autoBreakTimer = 0;
+  private achievementCheckTimer = 0;
+  private unseenAchievements = 0;
   private lastTickAt = 0;
   private lastWallClockAt = Date.now();
   private hiddenAt: number | null = null;
@@ -153,6 +157,7 @@ export class GameEngine {
 
     this.unlockEligibleSkills();
     this.processAutoLevelUps(false);
+    this.checkAchievements(true);
     this.stats = computePlayerStats(this.save);
     this.runtime.playerHp = this.stats.maxHp;
 
@@ -290,6 +295,7 @@ export class GameEngine {
     const report = computeAndApplyOfflineProgress(this.save, awaySec);
     if (!report) return;
     this.processAutoLevelUps(false);
+    this.checkAchievements(false);
     report.levelAfter = this.save.playerLevel;
     this.stats = computePlayerStats(this.save);
     this.runtime.playerHp = Math.min(this.stats.maxHp, Math.max(this.runtime.playerHp, Math.round(this.stats.maxHp * 0.85)));
@@ -482,9 +488,17 @@ export class GameEngine {
     });
     if (statsDirty) {
       this.recomputeStatsPreserveHp();
+      this.achievementCheckTimer = 0;
+      this.checkAchievements(false);
     }
 
     this.processAutoLevelUps(true);
+
+    this.achievementCheckTimer += dt;
+    if (this.achievementCheckTimer >= 2.0) {
+      this.achievementCheckTimer = 0;
+      this.checkAchievements(false);
+    }
 
     // 炼气二重（Lv.100）或已完成兵解飞升起支持自动渡劫，沿用相同成功率与连败保底机制
     if (
@@ -528,6 +542,45 @@ export class GameEngine {
   private recomputeStatsPreserveHp(): void {
     this.stats = computePlayerStats(this.save);
     this.runtime.playerHp = Math.min(this.runtime.playerHp, this.stats.maxHp);
+  }
+
+  private checkAchievements(silent = false): void {
+    const { newlyUnlockedAchievements, newlyUnlockedSkins } = evaluateAchievementsAndSkins(this.save);
+    if (newlyUnlockedAchievements.length === 0 && newlyUnlockedSkins.length === 0) {
+      return;
+    }
+    if (!silent) {
+      this.unseenAchievements += newlyUnlockedAchievements.length + newlyUnlockedSkins.length;
+      for (const a of newlyUnlockedAchievements) {
+        this.pushLog(`达成成就【${a.name}】`, 'realm');
+      }
+      for (const sk of newlyUnlockedSkins) {
+        this.pushLog(`解锁道尊法相【${sk.name}】！可前往「仙途」换装`, 'realm');
+      }
+    }
+    this.recomputeStatsPreserveHp();
+    this.scheduleSave();
+  }
+
+  getUnseenAchievementCount(): number {
+    return this.unseenAchievements;
+  }
+
+  markAchievementsSeen(): void {
+    if (this.unseenAchievements === 0) return;
+    this.unseenAchievements = 0;
+    this.emitState();
+  }
+
+  equipSkin(skinId: PlayerSkinId): boolean {
+    if (skinId !== 'default' && !(this.save.unlockedSkins ?? []).includes(skinId)) {
+      return false;
+    }
+    this.save.activeSkin = skinId;
+    this.pushLog(`已切换法相【${getPlayerSkin(skinId).name}】`, 'realm');
+    this.scheduleSave(true);
+    this.emitState();
+    return true;
   }
 
   // ===== 玩家操作 =====
@@ -589,6 +642,8 @@ export class GameEngine {
 
     const realmDisplay = getRealmDisplay(this.save.playerLevel);
     this.pushLog(`渡劫 → ${realmDisplay}`, 'realm');
+    this.checkAchievements(false);
+    this.runtime.playerHp = this.stats.maxHp;
     this.emitVisual({ type: 'breakthrough', label: `渡劫 · ${realmDisplay}` });
     this.scheduleSave();
     this.emitState();
@@ -614,6 +669,8 @@ export class GameEngine {
     });
     if (statsDirty) {
       this.recomputeStatsPreserveHp();
+      this.achievementCheckTimer = 0;
+      this.checkAchievements(false);
     }
     this.processAutoLevelUps(true);
     if (ok) this.emitState();
@@ -1044,6 +1101,7 @@ export class GameEngine {
     }
     this.save.talentNodes = Array.from(allocated);
     this.recomputeStatsPreserveHp();
+    this.checkAchievements(false);
     this.scheduleSave();
     this.emitState();
     return true;
@@ -1122,6 +1180,7 @@ export class GameEngine {
       `星图一键加点：从内到外点亮 ${plan.added.length} 颗星辰（消耗 ${plan.cost} 道果）`,
       'realm'
     );
+    this.checkAchievements(false);
     this.scheduleSave();
     this.emitState();
     return { count: plan.added.length, cost: plan.cost };
@@ -1225,6 +1284,8 @@ export class GameEngine {
       `第 ${this.save.ascensionCount} 次兵解飞升！获 +${preview.pointsGain} 道果，轮回乘区 ×${preview.nextAscensionMult.toFixed(2)}`,
       'realm'
     );
+    this.checkAchievements(false);
+    this.runtime.playerHp = this.stats.maxHp;
     this.emitVisual({ type: 'breakthrough', label: `兵解飞升 +${preview.pointsGain}道果` });
     this.scheduleSave(true);
     this.emitState();
@@ -1932,8 +1993,11 @@ export class GameEngine {
     const parsed = importSaveCode(code);
     if (!parsed) return false;
     this.save = parsed;
+    this.unseenAchievements = 0;
+    this.achievementCheckTimer = 0;
     setNumberFormatMode(this.save.numberFormat);
     this.sound.setEnabled(this.save.soundEnabled);
+    this.checkAchievements(true);
     this.stats = computePlayerStats(this.save);
     this.runtime.activeTowerStage = null;
     this.runtime.activeChallenge = null;
@@ -1950,6 +2014,8 @@ export class GameEngine {
   resetSave(): void {
     clearSave();
     this.save = createInitialSave();
+    this.unseenAchievements = 0;
+    this.achievementCheckTimer = 0;
     setNumberFormatMode(this.save.numberFormat);
     this.sound.setEnabled(false);
     this.stats = computePlayerStats(this.save);

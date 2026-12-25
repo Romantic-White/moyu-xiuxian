@@ -1,6 +1,6 @@
 import type { MonsterSpriteId, PetId } from '../game/types';
 
-export type SpriteKey = 'player' | `pet_${PetId}` | MonsterSpriteId;
+export type SpriteKey = 'player' | `player_${string}` | `pet_${PetId}` | MonsterSpriteId;
 
 /** 启动必载核心精灵（仅预载主角与基础灵兽，其余妖兽与背景图按需懒加载，大幅降低手机首屏内存与解码卡顿） */
 const ESSENTIAL_SPRITE_KEYS: string[] = [
@@ -128,10 +128,14 @@ class SpriteBank {
     return entry;
   }
 
-  get(key: string): HTMLImageElement | null {
+  get(key: SpriteKey): HTMLImageElement | null {
     const entry = this.ensureLoaded(key);
     if (!entry.ready) return null;
     return entry.img;
+  }
+
+  getSprite(key: SpriteKey): HTMLImageElement | null {
+    return this.get(key);
   }
 
   /** 获取原图或保描边像素级配色变体（每物种最多 2~3 套配色，零模糊、零额外包体） */
@@ -182,7 +186,7 @@ class SpriteBank {
   }
 
   /** 缓存受击纯白像素剪影 */
-  getFlashSilhouette(key: string): HTMLCanvasElement | null {
+  getFlashSilhouette(key: SpriteKey): HTMLCanvasElement | null {
     const entry = this.ensureLoaded(key);
     if (!entry.ready) return null;
     if (entry.flashCanvas) return entry.flashCanvas;

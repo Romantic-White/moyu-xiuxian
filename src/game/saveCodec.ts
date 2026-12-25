@@ -1,3 +1,4 @@
+import { ACHIEVEMENT_ORDER, PLAYER_SKIN_ORDER } from './achievements';
 import { UNIQUE_BESTIARY_ENTRIES } from './bestiary';
 import {
   ACTIVE_SKILL_ORDER,
@@ -18,6 +19,7 @@ import type {
   GearSetId,
   NumberFormatMode,
   PetId,
+  PlayerSkinId,
   RarityId,
   SaveData,
   StatKey,
@@ -462,6 +464,24 @@ export function encodeCompactSaveV6(save: SaveData): string {
   const equipped = SLOT_ORDER.map((s) => encodeItem(save.equipped[s]));
   const bag = save.bag.map((it) => encodeItem(it));
 
+  const activeSkinIdx = Math.max(0, PLAYER_SKIN_ORDER.indexOf(save.activeSkin ?? 'default'));
+  const unlockedSkinSet = new Set<PlayerSkinId>(save.unlockedSkins ?? ['default']);
+  unlockedSkinSet.add('default');
+  let unlockedSkinMask = 0;
+  PLAYER_SKIN_ORDER.forEach((id, i) => {
+    if (unlockedSkinSet.has(id)) unlockedSkinMask += 2 ** i;
+  });
+  const achSet = new Set<string>(save.achievements ?? []);
+  let achievementMask = 0;
+  ACHIEVEMENT_ORDER.forEach((id, i) => {
+    if (achSet.has(id)) achievementMask += 2 ** i;
+  });
+  const skinAchTuple: [number, number, number] = [
+    activeSkinIdx,
+    unlockedSkinMask,
+    achievementMask,
+  ];
+
   const payload = [
     6,
     core,
@@ -476,6 +496,7 @@ export function encodeCompactSaveV6(save: SaveData): string {
     talentBits,
     equipped,
     bag,
+    skinAchTuple,
   ];
   const rawJson = JSON.stringify(payload);
   return `MOYU6:${lzCompressBase64Url(rawJson)}`;
@@ -568,6 +589,37 @@ export function decodeCompactSaveV6(codeBody: string): Record<string, unknown> |
       if (it) bag.push(it);
     }
 
+    let activeSkin: PlayerSkinId = 'default';
+    let unlockedSkins: PlayerSkinId[] = ['default'];
+    let achievements: string[] = [];
+    if (arr.length >= 14 && Array.isArray(arr[13])) {
+      const skinAchTuple = arr[13] as number[];
+      const skinIdx = Math.floor(Number(skinAchTuple[0]) || 0);
+      if (skinIdx >= 0 && skinIdx < PLAYER_SKIN_ORDER.length) {
+        activeSkin = PLAYER_SKIN_ORDER[skinIdx];
+      }
+      const skinMask = Number(skinAchTuple[1]) || 0;
+      if (Number.isFinite(skinMask) && skinMask > 0) {
+        const skins: PlayerSkinId[] = ['default'];
+        PLAYER_SKIN_ORDER.forEach((id, i) => {
+          if (id !== 'default' && Math.floor(skinMask / 2 ** i) % 2 === 1) {
+            skins.push(id);
+          }
+        });
+        unlockedSkins = skins;
+      }
+      const achMask = Number(skinAchTuple[2]) || 0;
+      if (Number.isFinite(achMask) && achMask > 0) {
+        const achs: string[] = [];
+        ACHIEVEMENT_ORDER.forEach((id, i) => {
+          if (Math.floor(achMask / 2 ** i) % 2 === 1) {
+            achs.push(id);
+          }
+        });
+        achievements = achs;
+      }
+    }
+
     const lastSavedSec = Number(core[30]) || Math.floor(Date.now() / 1000);
     const createdSec = Number(core[31]) || lastSavedSec;
 
@@ -627,6 +679,9 @@ export function decodeCompactSaveV6(codeBody: string): Record<string, unknown> |
       talentNodes: decodeTalentBitset(talentBits),
       equipped,
       bag,
+      activeSkin,
+      unlockedSkins,
+      achievements,
     };
   } catch {
     return null;

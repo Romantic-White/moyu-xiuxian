@@ -2,11 +2,13 @@ import { formatNum } from '../ui/format';
 import {
   calcArmorMitigation,
   ELEMENT_SYNERGY_MAP,
+  ENDLESS_SOVEREIGNS,
   enemyPowerMult,
   floorEconScale,
   getEarlyHpRamp,
   getEnemyHpGapMult,
   getFieldMobHerb,
+  getFloorPowerAnchor,
   getFloorQiDecay,
   getHerbTrialConfig,
   getHuntTrialConfig,
@@ -55,7 +57,11 @@ export const BOSS_TIME_LIMIT = 50;
 export const TOWER_TIME_LIMIT = 60;
 const RECOVER_DURATION = 2.8;
 const FLOOR_ADVANCE_DELAY = 0.5;
+const FAST_CLIMB_TRANSITION_DELAY = 0.14;
 const WAVE_TRANSITION_DELAY = 0.18;
+const ASCENSION_LEAP_MAX = 50;
+const ASCENSION_LEAP_RATIO = 1.65;
+const ASCENSION_FAST_CLIMB_RATIO = 1.4;
 const MUTANT_SPAWN_CHANCE = 0.08;
 let enemyUid = 1;
 
@@ -199,23 +205,27 @@ function createSingleEnemy(
   };
 }
 
-/** 镇妖塔专属试炼波次：1 尊镇妖至尊 Boss + 2 名该秘境护法 */
+/** 镇妖塔专属试炼波次：1 尊镇妖至尊 Boss（无尽阶段轮换 6 尊无尽天尊）+ 2 名该秘境护法 */
 export function spawnTowerWave(stage: number): EnemyState[] {
   const cfg = getTowerStageConfig(stage);
+  const isEndless = cfg.stage > TOWER_STAGES.length;
+  const sov = isEndless
+    ? ENDLESS_SOVEREIGNS[(cfg.stage - TOWER_STAGES.length - 1) % ENDLESS_SOVEREIGNS.length]
+    : null;
   const floor = cfg.powerScaleFloor;
   const hpRamp = getEarlyHpRamp(floor);
   const hpGap = getEnemyHpGapMult(floor);
   const scale = levelScale(floor);
   const powerMult = enemyPowerMult(floor);
-  const theme = getSecretRealmByIndex(cfg.realmIndex);
+  const theme = getSecretRealmByIndex(sov ? sov.realmIndex : cfg.realmIndex);
   const statBase = safeMul(scale, powerMult, SAFE_STAT_CAP);
   const maxHp = Math.min(SAFE_STAT_CAP, Math.round(safeMul(21000 * hpRamp * hpGap, statBase, SAFE_STAT_CAP)));
 
   const boss: EnemyState = {
     id: enemyUid++,
     slotIndex: 0,
-    bestiaryId: cfg.id,
-    name: cfg.name,
+    bestiaryId: sov ? sov.id : cfg.id,
+    name: sov ? sov.name : cfg.name,
     title: cfg.title,
     isBoss: true,
     monsterRarity: 'sovereign',
@@ -230,11 +240,11 @@ export function spawnTowerWave(stage: number): EnemyState[] {
     qiReward: getTrialQiReward('tower', cfg.stage),
     stoneReward: getTrialStoneReward('tower', cfg.stage),
     herbReward: Math.min(SAFE_RESOURCE_CAP, Math.max(6, Math.round(safeMul(getFieldMobHerb(floor), 10, SAFE_RESOURCE_CAP)))),
-    color: cfg.color,
-    shape: cfg.shape,
-    spriteId: cfg.spriteId,
-    paletteHue: cfg.hue,
-    paletteSat: cfg.sat,
+    color: sov ? sov.color : cfg.color,
+    shape: sov ? sov.shape : cfg.shape,
+    spriteId: sov ? sov.spriteId : cfg.spriteId,
+    paletteHue: sov ? sov.hue : cfg.hue,
+    paletteSat: sov ? sov.sat : cfg.sat,
     debuffVulnTimer: 0,
     freezeTimer: 0,
   };
@@ -276,9 +286,13 @@ export function spawnHerbTrialWave(stage: number, wave: number): EnemyState[] {
   return pack;
 }
 
-/** 古剑试炼 · 剑碑争锋：20 秒极速斩碑（纯输出爆发竞速，剑碑几乎不反伤但护体厚重） */
+/** 古剑试炼 · 剑碑争锋：20 秒极速斩碑（1~6 碑收录古剑六碑，7+ 无尽剑碑轮换 6 尊无尽天尊） */
 export function spawnSwordTrialWave(stage: number): EnemyState[] {
   const cfg = getSwordTrialConfig(stage);
+  const isEndless = cfg.stage > SWORD_TRIALS.length;
+  const sov = isEndless
+    ? ENDLESS_SOVEREIGNS[(cfg.stage - SWORD_TRIALS.length - 1) % ENDLESS_SOVEREIGNS.length]
+    : null;
   const floor = cfg.powerScaleFloor;
   const hpRamp = getEarlyHpRamp(floor);
   const hpGap = getEnemyHpGapMult(floor);
@@ -290,11 +304,11 @@ export function spawnSwordTrialWave(stage: number): EnemyState[] {
     {
       id: enemyUid++,
       slotIndex: 0,
-      bestiaryId: `sword_trial_${cfg.stage}`,
-      name: cfg.name,
+      bestiaryId: sov ? sov.id : `sword_trial_${cfg.stage}`,
+      name: sov ? sov.name : cfg.name,
       title: cfg.title,
       isBoss: true,
-      monsterRarity: 'ancient',
+      monsterRarity: sov ? 'sovereign' : 'ancient',
       challengeMode: 'sword',
       challengeStage: cfg.stage,
       level: floor + 3,
@@ -307,20 +321,25 @@ export function spawnSwordTrialWave(stage: number): EnemyState[] {
       qiReward: getTrialQiReward('sword', cfg.stage),
       stoneReward: getTrialStoneReward('sword', cfg.stage),
       herbReward: Math.min(SAFE_RESOURCE_CAP, Math.max(4, Math.round(safeMul(getFieldMobHerb(floor), 5, SAFE_RESOURCE_CAP)))),
-      color: cfg.color,
-      shape: 'swordspirit',
-      spriteId: cfg.spriteId,
-      paletteHue: cfg.hue,
-      paletteSat: cfg.sat,
+      color: sov ? sov.color : cfg.color,
+      shape: sov ? sov.shape : 'swordspirit',
+      spriteId: sov ? sov.spriteId : cfg.spriteId,
+      paletteHue: sov ? sov.hue : cfg.hue,
+      paletteSat: sov ? sov.sat : cfg.sat,
       debuffVulnTimer: 0,
       freezeTimer: 0,
     },
   ];
 }
 
-/** 洪荒猎场 · 双王绝境：双古神同屏夹击（1v2 双线输出与扛伤大考） */
+/** 洪荒猎场 · 双王绝境：双古神同屏夹击（1~6 阶收录洪荒双王，7+ 无尽猎场轮换 6 尊无尽天尊） */
 export function spawnHuntTrialWave(stage: number): EnemyState[] {
   const cfg = getHuntTrialConfig(stage);
+  const isEndless = cfg.stage > HUNT_TRIALS.length;
+  const idxA = isEndless ? (cfg.stage - HUNT_TRIALS.length - 1) % ENDLESS_SOVEREIGNS.length : -1;
+  const idxB = isEndless ? (idxA + 3) % ENDLESS_SOVEREIGNS.length : -1;
+  const sovA = isEndless ? ENDLESS_SOVEREIGNS[idxA] : null;
+  const sovB = isEndless ? ENDLESS_SOVEREIGNS[idxB] : null;
   const floor = cfg.powerScaleFloor;
   const hpRamp = getEarlyHpRamp(floor);
   const hpGap = getEnemyHpGapMult(floor);
@@ -332,6 +351,8 @@ export function spawnHuntTrialWave(stage: number): EnemyState[] {
   const twinHerbs = Math.min(SAFE_RESOURCE_CAP, Math.max(4, Math.round(safeMul(getFieldMobHerb(floor), 6, SAFE_RESOURCE_CAP))));
   const makeTwin = (
     tpl: HuntTrialTwin,
+    bestiaryId: string,
+    rarity: 'ancient' | 'sovereign',
     slotIndex: number,
     suffix: string
   ): EnemyState => {
@@ -339,11 +360,11 @@ export function spawnHuntTrialWave(stage: number): EnemyState[] {
     return {
       id: enemyUid++,
       slotIndex,
-      bestiaryId: tpl.spriteId,
+      bestiaryId,
       name: tpl.name,
       title: `${cfg.title} · ${suffix}`,
       isBoss: true,
-      monsterRarity: 'ancient',
+      monsterRarity: rarity,
       challengeMode: 'hunt',
       challengeStage: cfg.stage,
       level: floor + 4,
@@ -365,7 +386,14 @@ export function spawnHuntTrialWave(stage: number): EnemyState[] {
       freezeTimer: 0,
     };
   };
-  return [makeTwin(cfg.bossA, 0, '左王'), makeTwin(cfg.bossB, 2, '右王')];
+  const bossAId = sovA ? sovA.id : `hunt_${cfg.stage}a`;
+  const bossBId = sovB ? sovB.id : `hunt_${cfg.stage}b`;
+  const bossARarity = sovA ? 'sovereign' : 'ancient';
+  const bossBRarity = sovB ? 'sovereign' : 'ancient';
+  return [
+    makeTwin(cfg.bossA, bossAId, bossARarity, 0, '左王'),
+    makeTwin(cfg.bossB, bossBId, bossBRarity, 2, '右王'),
+  ];
 }
 
 type HuntTrialTwin = (typeof HUNT_TRIALS)[number]['bossA'];
@@ -547,10 +575,8 @@ function handleSingleEnemyKill(
   save.stones = safeAdd(save.stones, stoneGain, SAFE_RESOURCE_CAP);
   save.herbs = safeAdd(save.herbs, herbGain, SAFE_RESOURCE_CAP);
   save.totalKills += 1;
-  if (enemy.challengeMode !== 'sword') {
-    save.bestiary[enemy.bestiaryId] =
-      (save.bestiary[enemy.bestiaryId] ?? 0) + (enemy.isMutant ? 3 : 1);
-  }
+  save.bestiary[enemy.bestiaryId] =
+    (save.bestiary[enemy.bestiaryId] ?? 0) + (enemy.isMutant ? 3 : 1);
 
   cb.onVisual({
     type: 'enemy_death',
@@ -694,6 +720,39 @@ function computeSmartRetreatDelta(save: SaveData, stats: ComputedStats): number 
   }
   // 差距不足 10 层，逐关退 1 层
   return 1;
+}
+
+/** 判断指定层是否处于兵解飞升后「轮回疾行」碾压重爬区间（仅限已征服旧层且开启自动推进） */
+function isAscensionFastClimbFloor(save: SaveData, stats: ComputedStats, targetFloor: number): boolean {
+  if (!save.autoAdvance) return false;
+  const best = Math.max(0, Math.floor(save.ascensionBestFloor ?? 0));
+  if (targetFloor >= best) return false;
+  const power = safeNum(stats.combatPower, 0, SAFE_STAT_CAP);
+  return power >= getFloorPowerAnchor(targetFloor) * ASCENSION_FAST_CLIMB_RATIO;
+}
+
+/**
+ * 轮回疾行 · 碾压跃层步幅计算：
+ * 仅在自动推进且当前层低于历史飞升最高层（ascensionBestFloor）时生效；
+ * 按玩家战力相对目标层锚点战力 >= 1.65× 的碾压上限计算单次跃升层数（1..50，严格不越过 ascensionBestFloor）。
+ */
+function calcAscensionLeap(save: SaveData, stats: ComputedStats): number {
+  if (!save.autoAdvance) return 1;
+  const best = Math.max(0, Math.floor(save.ascensionBestFloor ?? 0));
+  if (save.floor >= best) return 1;
+  const maxStep = Math.min(ASCENSION_LEAP_MAX, best - save.floor);
+  if (maxStep <= 1) return 1;
+
+  const power = safeNum(stats.combatPower, 0, SAFE_STAT_CAP);
+  let leap = 1;
+  for (let step = 2; step <= maxStep; step += 1) {
+    if (power >= getFloorPowerAnchor(save.floor + step) * ASCENSION_LEAP_RATIO) {
+      leap = step;
+    } else {
+      break;
+    }
+  }
+  return leap;
 }
 
 function handleWaveCleared(
@@ -1067,19 +1126,68 @@ function handleWaveCleared(
 
   const wasBossWave = runtime.enemies.some((e) => e.isBoss);
   if (wasBossWave) {
-    if (save.floor >= save.maxFloor) {
-      save.maxFloor = save.floor + 1;
-    }
     if (save.autoAdvance) {
-      save.floor += 1;
-      save.wave = 1;
-      cb.onLog(`踏入第 ${save.floor} 层`, 'realm');
+      const prevFloor = save.floor;
+      const leap = calcAscensionLeap(save, stats);
+      const nextFloor = prevFloor + leap;
+      if (leap > 1) {
+        const skippedFloors = leap - 1;
+        const midFloor = Math.floor((prevFloor + nextFloor) * 0.5);
+        const skipBonusMult = skippedFloors * 0.65;
+        const econScale = floorEconScale(midFloor);
+        const qiDecay = getFloorQiDecay(save.playerLevel, midFloor);
+        const skipQi = Math.max(
+          1,
+          Math.round(
+            safeMul(
+              safeMul(36, econScale, SAFE_RESOURCE_CAP),
+              safeMul(skipBonusMult, stats.qiGainMult * qiDecay, SAFE_RESOURCE_CAP),
+              SAFE_RESOURCE_CAP
+            )
+          )
+        );
+        const skipStones = Math.max(
+          1,
+          Math.round(
+            safeMul(
+              safeMul(30, econScale, SAFE_RESOURCE_CAP),
+              safeMul(skipBonusMult, stats.stoneGainMult, SAFE_RESOURCE_CAP),
+              SAFE_RESOURCE_CAP
+            )
+          )
+        );
+        const skipHerbs = Math.max(
+          1,
+          Math.round(
+            safeMul(
+              safeMul(getFieldMobHerb(midFloor), 6, SAFE_RESOURCE_CAP),
+              safeMul(skipBonusMult, 1 + stats.dropLuck * 0.12, SAFE_RESOURCE_CAP),
+              SAFE_RESOURCE_CAP
+            )
+          )
+        );
+        save.qi = safeAdd(save.qi, skipQi, SAFE_RESOURCE_CAP);
+        save.stones = safeAdd(save.stones, skipStones, SAFE_RESOURCE_CAP);
+        save.herbs = safeAdd(save.herbs, skipHerbs, SAFE_RESOURCE_CAP);
+        save.totalKills += skippedFloors * 4;
+        save.totalBossKills += skippedFloors;
+        cb.onLog(`轮回疾行：碾压跃升 +${leap} 层（直达第 ${nextFloor} 层）`, 'realm');
+      } else {
+        cb.onLog(`踏入第 ${nextFloor} 层`, 'realm');
+      }
+      save.floor = nextFloor;
+      save.maxFloor = Math.max(save.maxFloor, nextFloor);
+      const fastClimb = isAscensionFastClimbFloor(save, stats, nextFloor);
+      save.wave = fastClimb ? 5 : 1;
       runtime.playerHp = Math.min(stats.maxHp, runtime.playerHp + Math.round(stats.maxHp * 0.4));
       runtime.enemies = [];
-      runtime.floorTransitionTimer = FLOOR_ADVANCE_DELAY;
+      runtime.floorTransitionTimer = fastClimb ? FAST_CLIMB_TRANSITION_DELAY : FLOOR_ADVANCE_DELAY;
       runtime.floorTransitionMode = 'advance';
       runtime.bossTimer = BOSS_TIME_LIMIT;
       return;
+    }
+    if (save.floor >= save.maxFloor) {
+      save.maxFloor = save.floor + 1;
     }
     // 稳健挂机重复同层：妖王击杀后同样计 0.5s 过渡节拍，杜绝高秒伤一秒刷十几层
     save.wave = 1;
@@ -1091,11 +1199,13 @@ function handleWaveCleared(
     return;
   }
 
-  // 普通波次 1→2→3→4→5（妖王）：无论自动冲层还是稳健挂机皆完整产出本层妖王，并保留 0.18s 波次衔接节拍
+  // 普通波次 1→2→3→4→5（妖王）：无论自动冲层还是稳健挂机皆完整产出本层妖王，并保留 0.18s 波次衔接节拍；
+  // 兵解飞升后重爬旧层处于「轮回疾行」碾压区间时，清完首波直接切入妖王战
   runtime.playerHp = Math.min(stats.maxHp, runtime.playerHp + Math.round(stats.maxHp * 0.12));
-  save.wave = save.wave < 4 ? save.wave + 1 : 5;
+  const fastClimbWave = save.wave < 5 && isAscensionFastClimbFloor(save, stats, save.floor);
+  save.wave = fastClimbWave ? 5 : save.wave < 4 ? save.wave + 1 : 5;
   runtime.enemies = [];
-  runtime.floorTransitionTimer = WAVE_TRANSITION_DELAY;
+  runtime.floorTransitionTimer = fastClimbWave ? FAST_CLIMB_TRANSITION_DELAY : WAVE_TRANSITION_DELAY;
   runtime.floorTransitionMode = 'wave';
   runtime.bossTimer = BOSS_TIME_LIMIT;
 }

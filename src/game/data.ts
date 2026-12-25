@@ -2542,7 +2542,7 @@ export const SECRET_REALMS: SecretRealmTheme[] = [
       { id: 'origin_astral_dragon', name: '大道祖龙', title: '创世神龙', shape: 'dragon', spriteId: 'monster_astral_dragon', color: '#8cfff4', rarity: 'ancient', hue: 135, sat: 1.25 },
     ],
   },
-  // ===== 新增 4 大太古绝地秘境（201~240 层，总计 24 秘境 / 156 种妖兽） =====
+  // ===== 新增 4 大太古绝地秘境（201~280 层，总计 28 秘境 / 168 种野外妖兽） =====
   {
     realmIndex: 20,
     name: '昆仑瑶池',
@@ -2630,6 +2630,172 @@ export const SECRET_REALMS: SecretRealmTheme[] = [
       { id: 'zixiao_thunder', name: '紫霄玉清帝', title: '仙宫主宰', shape: 'demon', spriteId: 'monster_thunder_lord', color: '#e8a8ff', rarity: 'ancient', hue: 56, sat: 1.3 },
       { id: 'zixiao_sword_lord', name: '诛仙紫霄剑尊', title: '护道剑祖', shape: 'swordspirit', spriteId: 'monster_sword_lord', color: '#f0b2ff', rarity: 'ancient', hue: 24, sat: 1.3 },
     ],
+  },
+  // ===== 新增 4 大鸿蒙秘境（241~280 层，28 秘境 280 层完整大循环） =====
+  {
+    realmIndex: 24,
+    name: '太虚剑域',
+    skyTop: '#0d0a1f',
+    skyBottom: '#1e1640',
+    mist: 'rgba(148, 108, 240, 0.16)',
+    mountainFar: '#181134',
+    mountainNear: '#100b24',
+    accent: '#a984ff',
+    bgTint: 'rgba(130, 86, 220, 0.24)',
+    weather: 'void',
+    mobs: [
+      { id: 'taixu_sword_wraith', name: '太虚剑煞', shape: 'swordspirit', spriteId: 'monster_swordspirit', color: '#b494ff', rarity: 'elite', hue: -26, sat: 1.25 },
+      { id: 'taixu_sword_golem', name: '虚域剑傀', shape: 'golem', spriteId: 'monster_sword_golem', color: '#9c86f5', rarity: 'elite', hue: 28, sat: 1.25 },
+      { id: 'taixu_sword_bat', name: '裂界剑蝠', shape: 'bat', spriteId: 'monster_thunder_bat', color: '#c498ff', rarity: 'common', hue: 54, sat: 1.25 },
+      { id: 'taixu_sword_star', name: '星陨断刃', shape: 'swordspirit', spriteId: 'monster_star_sword', color: '#b89eff', rarity: 'elite', hue: 72, sat: 1.25 },
+    ],
+    bosses: [
+      { id: 'taixu_sword_lord', name: '无极剑尊魂', title: '太虚剑卫', shape: 'swordspirit', spriteId: 'monster_sword_lord', color: '#c29eff', rarity: 'boss', hue: -40, sat: 1.25 },
+      { id: 'monster_void_emperor', name: '虚空剑帝', title: '剑域主宰', shape: 'swordspirit', spriteId: 'monster_void_emperor', color: '#c89eff', rarity: 'ancient' },
+    ],
+  },
+  {
+    realmIndex: 25,
+    name: '轮回冥海',
+    skyTop: '#16070c',
+    skyBottom: '#301018',
+    mist: 'rgba(210, 56, 78, 0.16)',
+    mountainFar: '#260b12',
+    mountainNear: '#19070c',
+    accent: '#f05670',
+    bgTint: 'rgba(190, 42, 64, 0.25)',
+    weather: 'blood',
+    mobs: [
+      { id: 'samsara_bone', name: '轮回冥卒', shape: 'golem', spriteId: 'monster_bone_knight', color: '#f07484', rarity: 'common', hue: -150, sat: 1.3 },
+      { id: 'samsara_lantern', name: '忘川魂灯', shape: 'wisp', spriteId: 'monster_soul_lantern', color: '#ff6e88', rarity: 'elite', hue: 170, sat: 1.3 },
+      { id: 'samsara_serpent', name: '冥海血蛟', shape: 'serpent', spriteId: 'monster_void_serpent', color: '#f55c78', rarity: 'elite', hue: 165, sat: 1.3 },
+      { id: 'samsara_demon', name: '业海修罗影', shape: 'demon', spriteId: 'monster_demon', color: '#ff6682', rarity: 'elite', hue: 105, sat: 1.3 },
+    ],
+    bosses: [
+      { id: 'monster_abyss_leviathan', name: '归墟沧海玄鲲', title: '冥海巨兽', shape: 'dragon', spriteId: 'monster_abyss_leviathan', color: '#6ec8ff', rarity: 'ancient' },
+      { id: 'monster_blood_asura', name: '血海修罗王', title: '轮回魔主', shape: 'demon', spriteId: 'monster_blood_asura', color: '#ff4f6e', rarity: 'ancient' },
+    ],
+  },
+  {
+    realmIndex: 26,
+    name: '万佛古刹',
+    skyTop: '#19140b',
+    skyBottom: '#322916',
+    mist: 'rgba(218, 178, 92, 0.16)',
+    mountainFar: '#272011',
+    mountainNear: '#1a150b',
+    accent: '#e8c46a',
+    bgTint: 'rgba(186, 146, 62, 0.24)',
+    weather: 'motes',
+    mobs: [
+      { id: 'temple_bronze', name: '古刹金刚傀', shape: 'golem', spriteId: 'monster_bronze_guard', color: '#e8c974', rarity: 'common', hue: -96, sat: 1.2 },
+      { id: 'temple_ape', name: '禅林护法猿', shape: 'ape', spriteId: 'monster_ape', color: '#e5be68', rarity: 'elite', hue: -38, sat: 1.2 },
+      { id: 'temple_wisp', name: '琉璃禅灯', shape: 'wisp', spriteId: 'monster_star_wisp', color: '#f2d982', rarity: 'common', hue: 18, sat: 1.15 },
+      { id: 'temple_treant', name: '菩提古树灵', shape: 'golem', spriteId: 'monster_treant', color: '#9ee09e', rarity: 'elite', hue: -28, sat: 1.15 },
+    ],
+    bosses: [
+      { id: 'temple_golden_roc', name: '迦楼罗金鹏', title: '古刹护法', shape: 'bird', spriteId: 'monster_golden_roc', color: '#ffd96e', rarity: 'boss', hue: -12, sat: 1.2 },
+      { id: 'monster_jade_buddha', name: '古刹镇魔佛傀', title: '镇刹古尊', shape: 'golem', spriteId: 'monster_jade_buddha', color: '#7cf2c8', rarity: 'ancient' },
+    ],
+  },
+  {
+    realmIndex: 27,
+    name: '鸿蒙天界',
+    skyTop: '#08181c',
+    skyBottom: '#15363a',
+    mist: 'rgba(92, 224, 212, 0.16)',
+    mountainFar: '#102b2e',
+    mountainNear: '#0a1c1f',
+    accent: '#68e8dc',
+    bgTint: 'rgba(64, 180, 170, 0.22)',
+    weather: 'lightning',
+    mobs: [
+      { id: 'celestial_qilin_cub', name: '天界瑞兽卫', shape: 'dragon', spriteId: 'monster_qilin', color: '#74f5e4', rarity: 'elite', hue: -18, sat: 1.2 },
+      { id: 'celestial_tiger', name: '玄霄镇门虎', shape: 'fox', spriteId: 'monster_white_tiger', color: '#98f5ff', rarity: 'elite', hue: -32, sat: 1.2 },
+      { id: 'celestial_sword', name: '天宫执法剑', shape: 'swordspirit', spriteId: 'monster_star_sword', color: '#ffe68a', rarity: 'elite', hue: 145, sat: 1.2 },
+      { id: 'celestial_dragon_guard', name: '鸿蒙天龙卫', shape: 'dragon', spriteId: 'monster_astral_dragon', color: '#70f2e6', rarity: 'elite', hue: 118, sat: 1.2 },
+    ],
+    bosses: [
+      { id: 'monster_celestial_general', name: '天界玄甲神将', title: '天门统帅', shape: 'golem', spriteId: 'monster_celestial_general', color: '#70f2e8', rarity: 'boss' },
+      { id: 'monster_chaos_phoenix', name: '混沌幽冥凰', title: '天界古祖', shape: 'bird', spriteId: 'monster_chaos_phoenix', color: '#ff8ad4', rarity: 'ancient' },
+    ],
+  },
+];
+
+export interface EndlessSovereignConfig {
+  index: number;
+  id: string;
+  name: string;
+  title: string;
+  shape: MonsterShape;
+  spriteId: MonsterSpriteId;
+  color: string;
+  realmIndex: number;
+  hue?: number;
+  sat?: number;
+}
+
+/** 无尽历练 6 尊专属天尊（无尽镇妖塔 / 无尽剑碑 / 无尽猎场共通现身并收录入万妖图鉴） */
+export const ENDLESS_SOVEREIGNS: EndlessSovereignConfig[] = [
+  {
+    index: 1,
+    id: 'endless_sov_1',
+    name: '无尽虚空剑帝',
+    title: '无尽天尊 · 剑域主宰',
+    shape: 'swordspirit',
+    spriteId: 'monster_void_emperor',
+    color: '#c89eff',
+    realmIndex: 24,
+  },
+  {
+    index: 2,
+    id: 'endless_sov_2',
+    name: '无尽血海修罗',
+    title: '无尽天尊 · 轮回魔帝',
+    shape: 'demon',
+    spriteId: 'monster_blood_asura',
+    color: '#ff5274',
+    realmIndex: 25,
+  },
+  {
+    index: 3,
+    id: 'endless_sov_3',
+    name: '无尽古刹金佛',
+    title: '无尽天尊 · 镇魔古佛',
+    shape: 'golem',
+    spriteId: 'monster_jade_buddha',
+    color: '#f5d26e',
+    realmIndex: 26,
+  },
+  {
+    index: 4,
+    id: 'endless_sov_4',
+    name: '无尽天界神将',
+    title: '无尽天尊 · 天门玄甲',
+    shape: 'golem',
+    spriteId: 'monster_celestial_general',
+    color: '#6ef2e6',
+    realmIndex: 27,
+  },
+  {
+    index: 5,
+    id: 'endless_sov_5',
+    name: '无尽沧海玄鲲',
+    title: '无尽天尊 · 归墟巨祖',
+    shape: 'dragon',
+    spriteId: 'monster_abyss_leviathan',
+    color: '#6cc8ff',
+    realmIndex: 25,
+  },
+  {
+    index: 6,
+    id: 'endless_sov_6',
+    name: '无尽混沌冥凰',
+    title: '无尽天尊 · 幽冥祖凰',
+    shape: 'bird',
+    spriteId: 'monster_chaos_phoenix',
+    color: '#ff8ad4',
+    realmIndex: 27,
   },
 ];
 
@@ -2935,21 +3101,27 @@ export const SWORD_TRIALS: SwordTrialConfig[] = [
   },
 ];
 
-/** 获取古剑试炼第 stage 碑配置（1~6 为固定 6 碑，7+ 自动进入无尽剑碑） */
+/** 获取古剑试炼第 stage 碑配置（1~6 为固定 6 碑，7+ 自动进入无尽剑碑并轮换 6 尊无尽天尊） */
 export function getSwordTrialConfig(stage: number): SwordTrialConfig {
   const s = Math.max(1, Math.floor(stage));
   if (s <= SWORD_TRIALS.length) {
     return SWORD_TRIALS[s - 1];
   }
-  const base = SWORD_TRIALS[(s - 1) % SWORD_TRIALS.length];
   const extra = s - SWORD_TRIALS.length;
+  const sov = ENDLESS_SOVEREIGNS[(extra - 1) % ENDLESS_SOVEREIGNS.length];
   const recFloor = 5400 + extra * 2400 + extra * (extra - 1) * 300;
   return {
-    ...base,
     stage: s,
+    name: sov.name,
     title: `无尽剑碑 · 第${s}碑`,
     recommendedFloor: recFloor,
+    realmIndex: sov.realmIndex,
+    timeLimitSec: 20,
     powerScaleFloor: recFloor,
+    spriteId: sov.spriteId,
+    color: sov.color,
+    hue: sov.hue,
+    sat: sov.sat,
     unlockSkillId: undefined,
     unlockRewardText: undefined,
   };
@@ -3050,22 +3222,42 @@ export const HUNT_TRIALS: HuntTrialConfig[] = [
   },
 ];
 
-/** 获取洪荒猎场第 stage 阶配置（1~6 为固定 6 阶，7+ 自动进入无尽猎场） */
+/** 获取洪荒猎场第 stage 阶配置（1~6 为固定 6 阶，7+ 自动进入无尽猎场并轮换无尽天尊双王） */
 export function getHuntTrialConfig(stage: number): HuntTrialConfig {
   const s = Math.max(1, Math.floor(stage));
   if (s <= HUNT_TRIALS.length) {
     return HUNT_TRIALS[s - 1];
   }
-  const base = HUNT_TRIALS[(s - 1) % HUNT_TRIALS.length];
   const extra = s - HUNT_TRIALS.length;
+  const idxA = (extra - 1) % ENDLESS_SOVEREIGNS.length;
+  const idxB = (idxA + 3) % ENDLESS_SOVEREIGNS.length;
+  const sovA = ENDLESS_SOVEREIGNS[idxA];
+  const sovB = ENDLESS_SOVEREIGNS[idxB];
   const recFloor = 7200 + extra * 3000 + extra * (extra - 1) * 350;
   return {
-    ...base,
     stage: s,
+    name: `${sovA.name} · ${sovB.name}`,
     title: `无尽猎场 · 第${s}阶`,
     recommendedFloor: recFloor,
-    powerScaleFloor: recFloor,
+    realmIndex: sovA.realmIndex,
     minDropRarity: 11 as RarityId,
+    powerScaleFloor: recFloor,
+    bossA: {
+      name: sovA.name,
+      spriteId: sovA.spriteId,
+      shape: sovA.shape,
+      color: sovA.color,
+      hue: sovA.hue,
+      sat: sovA.sat,
+    },
+    bossB: {
+      name: sovB.name,
+      spriteId: sovB.spriteId,
+      shape: sovB.shape,
+      color: sovB.color,
+      hue: sovB.hue,
+      sat: sovB.sat,
+    },
     unlockPassiveId: undefined,
     unlockPetId: undefined,
     unlockRewardText: undefined,
@@ -3285,21 +3477,28 @@ export const TOWER_STAGES: TowerStageConfig[] = [
   },
 ];
 
-/** 获取镇妖塔第 stage 关配置（1~12 为固定 12 尊试炼 Boss，13+ 自动进入无尽镇妖轮回） */
+/** 获取镇妖塔第 stage 关配置（1~12 为固定 12 尊试炼 Boss，13+ 自动进入无尽镇妖轮回并轮换 6 尊无尽天尊） */
 export function getTowerStageConfig(stage: number): TowerStageConfig {
   const s = Math.max(1, Math.floor(stage));
   if (s <= TOWER_STAGES.length) {
     return TOWER_STAGES[s - 1];
   }
-  const base = TOWER_STAGES[(s - 1) % TOWER_STAGES.length];
   const extra = s - TOWER_STAGES.length;
+  const sov = ENDLESS_SOVEREIGNS[(extra - 1) % ENDLESS_SOVEREIGNS.length];
   const recFloor = 15500 + extra * 4000 + extra * (extra - 1) * 400;
   return {
-    ...base,
     stage: s,
+    id: sov.id,
+    name: sov.name,
     title: `无尽镇妖 · 第${s}重`,
     recommendedFloor: recFloor,
+    realmIndex: sov.realmIndex,
     minDropRarity: 11 as RarityId,
+    shape: sov.shape,
+    spriteId: sov.spriteId,
+    color: sov.color,
+    hue: sov.hue,
+    sat: sov.sat,
     powerScaleFloor: recFloor,
     unlockRewardText: '',
   };

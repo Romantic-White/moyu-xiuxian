@@ -122,7 +122,7 @@ export class FloorJumpModal {
 
           <div class="floor-realm-section">
             <div class="floor-realm-section-head">
-              <strong>二十四大秘境直达</strong>
+              <strong>二十八大秘境直达</strong>
               <span class="mono">${safeMax > cycleSpan ? '已自动定位各秘境最高已解锁轮回层' : '每 10 层切换一处秘境'}</span>
             </div>
             <div class="floor-realm-grid">

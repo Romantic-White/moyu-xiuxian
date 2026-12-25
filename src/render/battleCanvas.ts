@@ -1,3 +1,4 @@
+import { getPlayerSkin } from '../game/achievements';
 import { getPrimaryEnemy } from '../game/combat';
 import {
   getHerbTrialConfig,
@@ -444,8 +445,11 @@ export class BattleCanvas {
     const p = this.getPlayerAnchor();
     const slot = Math.max(0, Math.min(3, ev.targetSlot ?? 0));
     const e = this.getEnemyAnchor(slot);
-    const weaponRarity = this.engine.save.equipped.weapon?.rarity ?? 0;
-    const swordColor = ev.color ?? (weaponRarity >= 2 ? RARITIES[weaponRarity].color : '#63d6b8');
+    const skin = getPlayerSkin(this.engine.save.activeSkin);
+    const isDefaultSwordColor = !ev.color || ev.color === '#68f0cf' || ev.color === '#58e0ba';
+    const swordColor = isDefaultSwordColor ? skin.swordColor : ev.color!;
+    const slashColor =
+      ev.isCrit && skin.id === 'default' && isDefaultSwordColor ? '#f2c15a' : swordColor;
 
     switch (ev.type) {
       case 'damage_pop': {
@@ -477,12 +481,12 @@ export class BattleCanvas {
           y: e.y - 20,
           radius: ev.isCrit ? 40 : 30,
           angle: -0.6 + (Math.random() - 0.5) * 0.8,
-          color: ev.isCrit ? '#f2c15a' : swordColor,
+          color: slashColor,
           life: 0,
           maxLife: 0.22,
           width: ev.isCrit ? 4 : 2.8,
         });
-        this.spawnBurst(e.x, e.y - 20, ev.isCrit ? '#f2c15a' : swordColor, ev.isCrit ? 10 : 5, 110);
+        this.spawnBurst(e.x, e.y - 20, slashColor, ev.isCrit ? 10 : 5, 110);
         if (ev.label) {
           this.addText(e.x, e.y - 54, ev.label, ev.color ?? '#ffd26b', 16);
         } else if (ev.value !== undefined) {
@@ -501,13 +505,15 @@ export class BattleCanvas {
         this.playerLunge = 1.25;
         this.enemyFlash[slot] = 1;
         this.enemyRecoil[slot] = 1.1;
+        const comboPrimary = swordColor;
+        const comboSecondary = skin.id !== 'default' ? skin.swordGlow : '#f2c15a';
         if (powerSaver) {
           this.slashes.push({
             x: e.x,
             y: e.y - 22,
             radius: 34,
             angle: 0.45,
-            color: '#68f0cf',
+            color: comboPrimary,
             life: 0,
             maxLife: 0.22,
             width: 3,
@@ -515,12 +521,12 @@ export class BattleCanvas {
         } else {
           this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.18);
           this.slashes.push(
-            { x: e.x, y: e.y - 26, radius: 34, angle: 0.45, color: '#68f0cf', life: 0, maxLife: 0.22, width: 3.2 },
-            { x: e.x, y: e.y - 16, radius: 32, angle: -0.55, color: '#f2c15a', life: 0, maxLife: 0.22, width: 2.8 }
+            { x: e.x, y: e.y - 26, radius: 34, angle: 0.45, color: comboPrimary, life: 0, maxLife: 0.22, width: 3.2 },
+            { x: e.x, y: e.y - 16, radius: 32, angle: -0.55, color: comboSecondary, life: 0, maxLife: 0.22, width: 2.8 }
           );
-          this.spawnBurst(e.x, e.y - 20, '#68f0cf', 8, 120);
+          this.spawnBurst(e.x, e.y - 20, comboPrimary, 8, 120);
         }
-        this.addText(e.x + 10, e.y - 60, ev.label ?? `连击 ${ev.value ?? ''}`, '#79f5d7', 15);
+        this.addText(e.x + 10, e.y - 60, ev.label ?? `连击 ${ev.value ?? ''}`, comboPrimary, 15);
         break;
       }
       case 'pet_attack': {
@@ -543,24 +549,26 @@ export class BattleCanvas {
         break;
       }
       case 'skill_sword': {
-        // 1. 青莲剑诀：双道高速青莲月牙剑气波从修士斩向敌阵
+        // 1. 青莲剑诀：双道高速月牙剑气波从修士斩向敌阵（随当前道尊法相剑气配色）
         this.playerLunge = 1.4;
         const targets = ev.targetSlots && ev.targetSlots.length > 0 ? ev.targetSlots : [0];
         const lead = this.getEnemyAnchor(targets[0]);
+        const wavePrimary = skin.swordColor;
+        const waveSecondary = skin.id !== 'default' ? skin.swordGlow : '#f2c15a';
         if (powerSaver) {
-          this.slashes.push({ x: lead.x, y: lead.y - 20, radius: 36, angle: -0.4, color: '#58e8bf', life: 0, maxLife: 0.22, width: 3.2 });
+          this.slashes.push({ x: lead.x, y: lead.y - 20, radius: 36, angle: -0.4, color: wavePrimary, life: 0, maxLife: 0.22, width: 3.2 });
           break;
         }
         this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.34);
         const dx = lead.x - p.x;
         const dy = lead.y - p.y;
         this.crescentWaves.push(
-          { x: p.x + 26, y: p.y - 28, vx: dx * 2.9, vy: dy * 2.9 - 18, size: 42, color: '#58e8bf', life: 0, maxLife: 0.34 },
-          { x: p.x + 12, y: p.y - 16, vx: dx * 2.5, vy: dy * 2.5 + 14, size: 34, color: '#f2c15a', life: 0, maxLife: 0.38 }
+          { x: p.x + 26, y: p.y - 28, vx: dx * 2.9, vy: dy * 2.9 - 18, size: 42, color: wavePrimary, life: 0, maxLife: 0.34 },
+          { x: p.x + 12, y: p.y - 16, vx: dx * 2.5, vy: dy * 2.5 + 14, size: 34, color: waveSecondary, life: 0, maxLife: 0.38 }
         );
         targets.forEach((s) => {
           const anchor = this.getEnemyAnchor(s);
-          this.spawnBurst(anchor.x, anchor.y - 22, '#6df2cb', 10, 140);
+          this.spawnBurst(anchor.x, anchor.y - 22, wavePrimary, 10, 140);
         });
         break;
       }
@@ -631,7 +639,7 @@ export class BattleCanvas {
               y: 12 - i * 16,
               vx: 195,
               vy: 440,
-              color: i % 2 === 0 ? '#f2c15a' : '#58e0ba',
+              color: i % 2 === 0 ? '#f2c15a' : skin.swordColor,
               life: 0,
               maxLife: 0.46,
             });
@@ -1203,7 +1211,9 @@ export class BattleCanvas {
 
     const major = getRealmMajorIndexByLevel(this.engine.save.playerLevel);
     const weaponRarity = this.engine.save.equipped.weapon?.rarity ?? 0;
-    const auraColor = weaponRarity >= 2 ? RARITIES[weaponRarity].color : '#4eb89d';
+    const skin = getPlayerSkin(this.engine.save.activeSkin);
+    const auraColor = skin.swordColor;
+    const glowColor = skin.swordGlow;
 
     ctx.save();
 
@@ -1218,7 +1228,7 @@ export class BattleCanvas {
       (32 + major * 1.5) * s,
       10 * s,
       u,
-      recovering ? '#5ec28f' : auraColor,
+      recovering ? '#5ec28f' : glowColor,
       this.elapsed * 0.7,
       false
     );
@@ -1259,7 +1269,9 @@ export class BattleCanvas {
     }
     ctx.restore();
 
-    const heroImg = spriteBank.get('player');
+    const skinImg = spriteBank.getSprite(skin.spriteKey);
+    const heroImg = skinImg ?? spriteBank.getSprite('player');
+    const heroFlashKey = skinImg ? skin.spriteKey : 'player';
     if (heroImg) {
       const heroSize = Math.round(88 * s);
       const hx = this.px(x - heroSize / 2);
@@ -1268,7 +1280,7 @@ export class BattleCanvas {
       ctx.imageSmoothingEnabled = false;
       ctx.drawImage(heroImg, hx, hy, heroSize, heroSize);
       if (this.playerFlash > 0.2) {
-        const flash = spriteBank.getFlashSilhouette('player');
+        const flash = spriteBank.getFlashSilhouette(heroFlashKey);
         if (flash) {
           ctx.globalAlpha = Math.min(0.82, this.playerFlash);
           ctx.drawImage(flash, hx, hy, heroSize, heroSize);

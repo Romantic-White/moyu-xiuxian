@@ -1,5 +1,14 @@
-import { MONSTER_RARITIES, SECRET_REALMS, TOWER_STAGES } from './data';
+import {
+  ENDLESS_SOVEREIGNS,
+  HUNT_TRIALS,
+  MONSTER_RARITIES,
+  SECRET_REALMS,
+  SWORD_TRIALS,
+  TOWER_STAGES,
+} from './data';
 import type { MonsterRarity, MonsterSpriteId, SaveData } from './types';
+
+export type BestiaryExclusiveSource = 'tower' | 'sword' | 'hunt' | 'endless';
 
 export interface BestiaryEntry {
   id: string;
@@ -8,6 +17,7 @@ export interface BestiaryEntry {
   title?: string;
   isBoss: boolean;
   isTowerExclusive: boolean;
+  exclusiveSource?: BestiaryExclusiveSource;
   monsterRarity: MonsterRarity;
   realmIndex: number;
   realmName: string;
@@ -27,8 +37,26 @@ export interface RealmBestiaryGroup {
   entries: BestiaryEntry[];
 }
 
+export interface BestiaryMilestone {
+  target: number;
+  name: string;
+  dmgBonus: number;
+  hpBonus: number;
+  resBonus: number;
+}
+
 export const STAR_THRESHOLDS = [1, 20, 100, 400, 1500] as const;
 export const TOWER_STAR_THRESHOLDS = [1, 3, 10, 25, 60] as const;
+
+/** 万妖图鉴 6 阶收集里程碑（每达成一阶叠加永久独立攻血与收益倍率） */
+export const BESTIARY_MILESTONES: readonly BestiaryMilestone[] = [
+  { target: 30, name: '山海初览', dmgBonus: 0.06, hpBonus: 0.06, resBonus: 0.05 },
+  { target: 60, name: '群妖入册', dmgBonus: 0.08, hpBonus: 0.08, resBonus: 0.06 },
+  { target: 100, name: '百妖图录', dmgBonus: 0.1, hpBonus: 0.1, resBonus: 0.08 },
+  { target: 140, name: '洪荒通鉴', dmgBonus: 0.12, hpBonus: 0.12, resBonus: 0.1 },
+  { target: 175, name: '万妖谱主', dmgBonus: 0.15, hpBonus: 0.15, resBonus: 0.12 },
+  { target: 204, name: '大道全谱', dmgBonus: 0.2, hpBonus: 0.2, resBonus: 0.15 },
+] as const;
 
 export function getBestiaryStar(kills: number, isTowerExclusive = false): number {
   const thresholds = isTowerExclusive ? TOWER_STAR_THRESHOLDS : STAR_THRESHOLDS;
@@ -47,7 +75,7 @@ export function getNextStarKills(kills: number, isTowerExclusive = false): numbe
   return null;
 }
 
-/** 按 24 大秘境（144 种）+ 1 镇妖塔专属试炼组（12 尊至尊 Boss）= 156 种可收录妖兽 */
+/** 按 28 大秘境（168 种）+ 4 大专属试炼组（镇妖12 + 古剑6 + 洪荒12 + 无尽6 = 36 种）= 204 种可收录妖兽 */
 export const REALM_BESTIARY_GROUPS: RealmBestiaryGroup[] = [
   ...SECRET_REALMS.map((realm, idx) => {
     const startFloor = idx * 10 + 1;
@@ -104,6 +132,7 @@ export const REALM_BESTIARY_GROUPS: RealmBestiaryGroup[] = [
       title: t.title,
       isBoss: true,
       isTowerExclusive: true,
+      exclusiveSource: 'tower' as const,
       monsterRarity: 'sovereign' as const,
       realmIndex: t.realmIndex,
       realmName: '镇妖塔',
@@ -113,9 +142,99 @@ export const REALM_BESTIARY_GROUPS: RealmBestiaryGroup[] = [
       towerStage: t.stage,
     })),
   },
+  {
+    groupKey: 'sword_exclusive',
+    realmOrderIndex: SECRET_REALMS.length + 1,
+    realmIndex: 100,
+    realmName: '古剑六碑',
+    floorRange: '古剑试炼 1-6碑',
+    isTowerGroup: true,
+    entries: SWORD_TRIALS.map((s) => ({
+      id: `sword_trial_${s.stage}`,
+      spriteId: s.spriteId,
+      name: s.name,
+      title: s.title,
+      isBoss: true,
+      isTowerExclusive: true,
+      exclusiveSource: 'sword' as const,
+      monsterRarity: 'ancient' as const,
+      realmIndex: s.realmIndex,
+      realmName: '古剑试炼',
+      color: s.color,
+      hue: s.hue,
+      sat: s.sat,
+      towerStage: s.stage,
+    })),
+  },
+  {
+    groupKey: 'hunt_exclusive',
+    realmOrderIndex: SECRET_REALMS.length + 2,
+    realmIndex: 101,
+    realmName: '洪荒双王',
+    floorRange: '洪荒猎场 1-6阶',
+    isTowerGroup: true,
+    entries: HUNT_TRIALS.flatMap((h) => [
+      {
+        id: `hunt_${h.stage}a`,
+        spriteId: h.bossA.spriteId,
+        name: h.bossA.name,
+        title: `${h.title} · 左王`,
+        isBoss: true,
+        isTowerExclusive: true,
+        exclusiveSource: 'hunt' as const,
+        monsterRarity: 'ancient' as const,
+        realmIndex: h.realmIndex,
+        realmName: '洪荒猎场',
+        color: h.bossA.color,
+        hue: h.bossA.hue,
+        sat: h.bossA.sat,
+        towerStage: h.stage,
+      },
+      {
+        id: `hunt_${h.stage}b`,
+        spriteId: h.bossB.spriteId,
+        name: h.bossB.name,
+        title: `${h.title} · 右王`,
+        isBoss: true,
+        isTowerExclusive: true,
+        exclusiveSource: 'hunt' as const,
+        monsterRarity: 'ancient' as const,
+        realmIndex: h.realmIndex,
+        realmName: '洪荒猎场',
+        color: h.bossB.color,
+        hue: h.bossB.hue,
+        sat: h.bossB.sat,
+        towerStage: h.stage,
+      },
+    ]),
+  },
+  {
+    groupKey: 'endless_exclusive',
+    realmOrderIndex: SECRET_REALMS.length + 3,
+    realmIndex: 102,
+    realmName: '无尽天尊',
+    floorRange: '无尽历练专属',
+    isTowerGroup: true,
+    entries: ENDLESS_SOVEREIGNS.map((sov) => ({
+      id: sov.id,
+      spriteId: sov.spriteId,
+      name: sov.name,
+      title: sov.title,
+      isBoss: true,
+      isTowerExclusive: true,
+      exclusiveSource: 'endless' as const,
+      monsterRarity: 'sovereign' as const,
+      realmIndex: sov.realmIndex,
+      realmName: '无尽历练',
+      color: sov.color,
+      hue: sov.hue,
+      sat: sov.sat,
+      towerStage: sov.index,
+    })),
+  },
 ];
 
-/** 全局去重后的 156 种独立妖兽与镇妖至尊清单 */
+/** 全局去重后的 204 种独立妖兽与历练至尊清单 */
 export const UNIQUE_BESTIARY_ENTRIES: BestiaryEntry[] = (() => {
   const seen = new Map<string, BestiaryEntry>();
   for (const group of REALM_BESTIARY_GROUPS) {
@@ -127,6 +246,8 @@ export const UNIQUE_BESTIARY_ENTRIES: BestiaryEntry[] = (() => {
   }
   return Array.from(seen.values());
 })();
+
+const EXCLUSIVE_TOTAL = UNIQUE_BESTIARY_ENTRIES.filter((e) => e.isTowerExclusive).length;
 
 export interface BestiarySummary {
   unlockedCount: number;
@@ -141,11 +262,18 @@ export interface BestiarySummary {
   hpMult: number;
   resMult: number;
   dropLuckBonus: number;
+  milestones: readonly BestiaryMilestone[];
+  unlockedMilestones: BestiaryMilestone[];
+  milestoneDmgMult: number;
+  milestoneHpMult: number;
+  milestoneResMult: number;
 }
 
 interface BestiaryCacheEntry {
   totalKills: number;
   towerCleared: number;
+  swordCleared: number;
+  huntCleared: number;
   value: BestiarySummary;
 }
 
@@ -155,9 +283,17 @@ export function computeBestiarySummary(save: SaveData): BestiarySummary {
   const bestiaryRef = save.bestiary;
   const totalKills = save.totalKills ?? 0;
   const towerCleared = save.towerCleared ?? 0;
+  const swordCleared = save.swordCleared ?? 0;
+  const huntCleared = save.huntCleared ?? 0;
   if (bestiaryRef) {
     const cached = bestiarySummaryCache.get(bestiaryRef);
-    if (cached && cached.totalKills === totalKills && cached.towerCleared === towerCleared) {
+    if (
+      cached &&
+      cached.totalKills === totalKills &&
+      cached.towerCleared === towerCleared &&
+      cached.swordCleared === swordCleared &&
+      cached.huntCleared === huntCleared
+    ) {
       return cached.value;
     }
   }
@@ -186,8 +322,8 @@ export function computeBestiarySummary(save: SaveData): BestiarySummary {
 
   let completedRealms = 0;
   let masteredRealms = 0;
-  let towerCompleted = false;
-  let towerMastered = false;
+  let completedExclusiveGroups = 0;
+  let masteredExclusiveGroups = 0;
 
   for (const group of REALM_BESTIARY_GROUPS) {
     const allUnlocked = group.entries.every((e) => (record[e.id] ?? 0) >= 1);
@@ -195,8 +331,8 @@ export function computeBestiarySummary(save: SaveData): BestiarySummary {
       (e) => getBestiaryStar(record[e.id] ?? 0, e.isTowerExclusive) >= 3
     );
     if (group.isTowerGroup) {
-      towerCompleted = allUnlocked;
-      towerMastered = allMastered;
+      if (allUnlocked) completedExclusiveGroups += 1;
+      if (allMastered) masteredExclusiveGroups += 1;
     } else {
       if (allUnlocked) completedRealms += 1;
       if (allMastered) masteredRealms += 1;
@@ -204,25 +340,39 @@ export function computeBestiarySummary(save: SaveData): BestiarySummary {
   }
 
   const realmDmgMult = 1 + completedRealms * 0.08 + masteredRealms * 0.1;
-  const towerBonus = (towerCompleted ? 0.25 : 0) + (towerMastered ? 0.35 : 0);
-  const rawDmg = dmgBonus + (realmDmgMult - 1) + towerBonus;
-  const rawHp = hpBonus + completedRealms * 0.05 + (towerCompleted ? 0.15 : 0);
-  const rawRes = resBonus + completedRealms * 0.04 + (towerCompleted ? 0.12 : 0);
+  const exclusiveBonus = completedExclusiveGroups * 0.2 + masteredExclusiveGroups * 0.25;
+  const rawDmg = dmgBonus + (realmDmgMult - 1) + exclusiveBonus;
+  const rawHp = hpBonus + completedRealms * 0.05 + completedExclusiveGroups * 0.12;
+  const rawRes = resBonus + completedRealms * 0.04 + completedExclusiveGroups * 0.1;
 
-  const dmgMult = 1 + Math.min(3.5, Math.pow(Math.max(0, rawDmg), 0.62) * 0.85);
-  const hpMult = 1 + Math.min(3.5, Math.pow(Math.max(0, rawHp), 0.62) * 0.85);
-  const resMult = 1 + Math.min(2.5, Math.pow(Math.max(0, rawRes), 0.6) * 0.7);
+  const baseDmgMult = 1 + Math.min(3.5, Math.pow(Math.max(0, rawDmg), 0.62) * 0.85);
+  const baseHpMult = 1 + Math.min(3.5, Math.pow(Math.max(0, rawHp), 0.62) * 0.85);
+  const baseResMult = 1 + Math.min(2.5, Math.pow(Math.max(0, rawRes), 0.6) * 0.7);
+
+  const unlockedMilestones = BESTIARY_MILESTONES.filter((m) => unlockedCount >= m.target);
+  let milestoneDmgMult = 1;
+  let milestoneHpMult = 1;
+  let milestoneResMult = 1;
+  for (const m of unlockedMilestones) {
+    milestoneDmgMult *= 1 + m.dmgBonus;
+    milestoneHpMult *= 1 + m.hpBonus;
+    milestoneResMult *= 1 + m.resBonus;
+  }
+
+  const dmgMult = baseDmgMult * milestoneDmgMult;
+  const hpMult = baseHpMult * milestoneHpMult;
+  const resMult = baseResMult * milestoneResMult;
   const dropLuckBonus =
     completedRealms * 0.05 +
     masteredRealms * 0.06 +
-    (towerCompleted ? 0.15 : 0) +
-    (towerMastered ? 0.2 : 0);
+    completedExclusiveGroups * 0.12 +
+    masteredExclusiveGroups * 0.15;
 
   const summary: BestiarySummary = {
     unlockedCount,
     totalUnique: UNIQUE_BESTIARY_ENTRIES.length,
     towerUnlockedCount,
-    towerTotal: TOWER_STAGES.length,
+    towerTotal: EXCLUSIVE_TOTAL,
     totalStars,
     maxStars: UNIQUE_BESTIARY_ENTRIES.length * STAR_THRESHOLDS.length,
     completedRealms,
@@ -231,10 +381,21 @@ export function computeBestiarySummary(save: SaveData): BestiarySummary {
     hpMult,
     resMult,
     dropLuckBonus,
+    milestones: BESTIARY_MILESTONES,
+    unlockedMilestones,
+    milestoneDmgMult,
+    milestoneHpMult,
+    milestoneResMult,
   };
 
   if (bestiaryRef) {
-    bestiarySummaryCache.set(bestiaryRef, { totalKills, towerCleared, value: summary });
+    bestiarySummaryCache.set(bestiaryRef, {
+      totalKills,
+      towerCleared,
+      swordCleared,
+      huntCleared,
+      value: summary,
+    });
   }
   return summary;
 }

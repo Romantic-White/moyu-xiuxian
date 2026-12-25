@@ -21,6 +21,87 @@
   box-sizing: border-box;
 }
 
+/* ===== 全局暗色仙侠滚动条 ===== */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(114, 174, 166, 0.34) rgba(9, 15, 19, 0.35);
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: rgba(9, 15, 19, 0.35);
+  border-radius: 99px;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(114, 174, 166, 0.34);
+  border-radius: 99px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(104, 217, 187, 0.58);
+}
+
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+.bestiary-realm-tabs,
+.talent-tools {
+  scrollbar-color: rgba(114, 174, 166, 0.28) transparent;
+}
+
+.bestiary-realm-tabs::-webkit-scrollbar,
+.talent-tools::-webkit-scrollbar {
+  width: 4px;
+  height: 4px;
+}
+
+.bestiary-realm-tabs::-webkit-scrollbar-track,
+.talent-tools::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.bestiary-realm-tabs::-webkit-scrollbar-thumb,
+.talent-tools::-webkit-scrollbar-thumb {
+  background: rgba(114, 174, 166, 0.28);
+  border-radius: 99px;
+}
+
+.bestiary-realm-tabs::-webkit-scrollbar-thumb:hover,
+.talent-tools::-webkit-scrollbar-thumb:hover {
+  background: rgba(104, 217, 187, 0.5);
+}
+
+.boss-screen,
+.boss-screen * {
+  scrollbar-color: #c1c9d2 #f1f4f7;
+}
+
+.boss-screen::-webkit-scrollbar-track,
+.boss-screen *::-webkit-scrollbar-track {
+  background: #f1f4f7;
+}
+
+.boss-screen::-webkit-scrollbar-thumb,
+.boss-screen *::-webkit-scrollbar-thumb {
+  background: #c1c9d2;
+}
+
+.boss-screen::-webkit-scrollbar-thumb:hover,
+.boss-screen *::-webkit-scrollbar-thumb:hover {
+  background: #9aa6b2;
+}
+
+.boss-screen::-webkit-scrollbar-corner,
+.boss-screen *::-webkit-scrollbar-corner {
+  background: #f1f4f7;
+}
+
 html,
 body {
   margin: 0;
@@ -808,6 +889,65 @@ button:disabled {
 
 .mini-link:hover {
   color: var(--ink-primary);
+}
+
+.equip-slot-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.equip-slot-row.empty-row {
+  opacity: 0.55;
+}
+
+.equip-icon-box {
+  width: 28px;
+  height: 28px;
+  flex: 0 0 28px;
+  border-radius: 6px;
+  border: 1px solid var(--border-subtle);
+  background: rgba(10, 16, 20, 0.72);
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+}
+
+.equip-icon-box.empty {
+  filter: grayscale(1);
+  opacity: 0.45;
+}
+
+.equip-icon-img {
+  width: 24px;
+  height: 24px;
+  image-rendering: pixelated;
+  object-fit: contain;
+}
+
+.equip-slot-copy {
+  flex: 1;
+  min-width: 0;
+}
+
+.bag-icon-box {
+  width: 22px;
+  height: 22px;
+  flex: 0 0 22px;
+  border-radius: 5px;
+  border: 1px solid var(--border-subtle);
+  background: rgba(10, 16, 20, 0.72);
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+}
+
+.bag-icon-img {
+  width: 19px;
+  height: 19px;
+  image-rendering: pixelated;
+  object-fit: contain;
 }
 
 .slot-item-name {
@@ -1908,6 +2048,26 @@ button:disabled {
 .talent-btn {
   border-color: rgba(182, 132, 232, 0.48);
   background: rgba(182, 132, 232, 0.12);
+}
+
+.ach-btn {
+  border-color: rgba(242, 193, 90, 0.48);
+  background: rgba(242, 193, 90, 0.11);
+}
+
+.ach-dot {
+  display: none;
+  font-size: 10px;
+  font-weight: 700;
+  padding: 0 5px;
+  border-radius: 99px;
+  background: rgba(242, 193, 90, 0.22);
+  border: 1px solid rgba(242, 193, 90, 0.6);
+  color: #ffe299;
+}
+
+.ach-dot.has-pts {
+  display: inline-block;
 }
 
 .tower-btn {
@@ -3822,6 +3982,320 @@ button:disabled {
   color: var(--ink-muted);
 }
 
+/* ===== 仙途录 · 法相皮肤与成就弹窗 ===== */
+.ach-modal {
+  width: min(94vw, 1140px);
+  max-width: 1140px;
+  max-height: 90vh;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px 20px;
+  overflow: hidden;
+}
+
+.ach-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.ach-tabs {
+  flex: 0 0 auto;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.ach-tab {
+  padding: 9px 12px;
+  border-radius: 9px;
+  border: 1px solid var(--border-subtle);
+  background: rgba(14, 22, 26, 0.72);
+  color: var(--ink-secondary);
+  font-size: 14px;
+  font-weight: 700;
+  transition: border-color 0.14s, background 0.14s, color 0.14s;
+}
+
+.ach-tab.active {
+  border-color: rgba(242, 193, 90, 0.68);
+  background: rgba(242, 193, 90, 0.15);
+  color: #ffe49c;
+}
+
+.ach-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-right: 3px;
+}
+
+.ach-bonus-pill {
+  flex: 0 0 auto;
+  padding: 7px 12px;
+  border-radius: 9px;
+  border: 1px solid rgba(242, 193, 90, 0.4);
+  background: rgba(242, 193, 90, 0.09);
+  color: #f4d38d;
+  font-size: 12.5px;
+}
+
+.skin-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.skin-card {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding: 10px 11px;
+  border-radius: 11px;
+  border: 1px solid var(--border-subtle);
+  background: rgba(14, 22, 26, 0.68);
+  min-width: 0;
+}
+
+.skin-card.unlocked {
+  border-color: color-mix(in srgb, var(--skin-color, #4eb89d) 42%, transparent);
+}
+
+.skin-card.equipped {
+  border-color: var(--skin-color, #4eb89d);
+  background: color-mix(in srgb, var(--skin-color, #4eb89d) 12%, rgba(14, 22, 26, 0.8));
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--skin-color, #4eb89d) 38%, transparent);
+}
+
+.skin-card.locked {
+  opacity: 0.72;
+}
+
+.skin-sprite-box {
+  width: 78px;
+  height: 78px;
+  flex: 0 0 78px;
+  border-radius: 10px;
+  border: 1px solid var(--border-subtle);
+  background: radial-gradient(circle at 50% 60%, color-mix(in srgb, var(--skin-color, #4eb89d) 16%, #0c1419), #0a1014);
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+}
+
+.skin-sprite-box.locked .skin-preview-img {
+  filter: brightness(0.18) saturate(0.25);
+  opacity: 0.75;
+}
+
+.skin-preview-img {
+  width: 70px;
+  height: 70px;
+  image-rendering: pixelated;
+  object-fit: contain;
+}
+
+.skin-card-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.skin-name-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.skin-name {
+  font-size: 14.5px;
+  color: var(--ink-primary);
+}
+
+.skin-title {
+  font-size: 11px;
+  color: var(--ink-muted);
+  white-space: nowrap;
+}
+
+.skin-sword-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  color: var(--ink-secondary);
+}
+
+.skin-sword-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--skin-color, #68f0cf);
+  box-shadow: 0 0 6px var(--skin-color, #68f0cf);
+  display: inline-block;
+  flex-shrink: 0;
+}
+
+.skin-unlock-desc {
+  font-size: 11.5px;
+  color: var(--ink-muted);
+  line-height: 1.35;
+}
+
+.skin-actions {
+  margin-top: 2px;
+}
+
+.skin-act-btn {
+  width: 100%;
+  padding: 5px 8px;
+  font-size: 12px;
+}
+
+.skin-act-btn.equipped {
+  border-color: rgba(78, 184, 157, 0.55);
+  background: rgba(78, 184, 157, 0.16);
+  color: var(--accent-jade-bright);
+  opacity: 1;
+}
+
+.ach-filter-row {
+  flex: 0 0 auto;
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.ach-filter-pill {
+  padding: 5px 11px;
+  border-radius: 99px;
+  border: 1px solid var(--border-subtle);
+  background: rgba(14, 22, 26, 0.72);
+  color: var(--ink-secondary);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.ach-filter-pill.active {
+  border-color: var(--accent-jade);
+  background: rgba(78, 184, 157, 0.16);
+  color: var(--accent-jade-bright);
+}
+
+.ach-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.ach-card {
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border-subtle);
+  background: rgba(14, 22, 26, 0.65);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.ach-card.completed {
+  border-color: rgba(78, 184, 157, 0.5);
+  background: rgba(14, 28, 28, 0.65);
+}
+
+.ach-card.has-skin-reward {
+  border-left: 3px solid rgba(242, 193, 90, 0.72);
+}
+
+.ach-card-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.ach-card-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ach-name {
+  font-size: 14px;
+  color: var(--ink-primary);
+}
+
+.ach-cat-tag {
+  font-size: 10.5px;
+  padding: 1px 6px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--ink-muted);
+}
+
+.ach-status {
+  font-size: 11.5px;
+  color: var(--ink-muted);
+  white-space: nowrap;
+}
+
+.ach-status.done {
+  color: var(--accent-jade-bright);
+  font-weight: 700;
+}
+
+.ach-desc {
+  font-size: 12.5px;
+  color: var(--ink-secondary);
+}
+
+.ach-reward-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  align-self: flex-start;
+  font-size: 11.5px;
+  padding: 2px 8px;
+  border-radius: 99px;
+  border: 1px solid color-mix(in srgb, var(--skin-color, #f2c15a) 52%, transparent);
+  background: color-mix(in srgb, var(--skin-color, #f2c15a) 12%, transparent);
+  color: var(--skin-color, #ffe299);
+}
+
+.ach-prog-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ach-prog-bar {
+  flex: 1;
+  height: 6px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+}
+
+.ach-prog-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #3a9c7d, #68f0cf);
+  border-radius: 99px;
+}
+
+.ach-prog-txt {
+  font-size: 11px;
+  color: var(--ink-muted);
+  white-space: nowrap;
+}
+
 /* 桌面与平板默认隐藏手机迷你战况条与底部五栏 */
 .mobile-mini-strip,
 .mobile-bottom-nav {
@@ -3981,12 +4455,24 @@ button:disabled {
     overflow: hidden;
   }
   .bestiary-modal,
-  .tower-modal {
+  .tower-modal,
+  .ach-modal {
     width: 100%;
     max-width: 100%;
     max-height: 94dvh;
     padding: 12px 12px;
     border-radius: 12px;
+  }
+  .ach-body {
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+  }
+  .skin-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .ach-list {
+    grid-template-columns: minmax(0, 1fr);
   }
   .bestiary-modal h2,
   .tower-modal h2 {
@@ -4392,7 +4878,8 @@ button:disabled {
   .skill-grid,
   .pet-grid,
   .pill-grid,
-  .bestiary-grid {
+  .bestiary-grid,
+  .skin-grid {
     grid-template-columns: minmax(0, 1fr);
     gap: 7px;
   }

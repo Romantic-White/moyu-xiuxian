@@ -69,6 +69,7 @@ import type {
   SkillId,
 } from '../game/types';
 import { BattleCanvas } from '../render/battleCanvas';
+import type { AchievementModal } from './achievementModal';
 import type { BestiaryModal } from './bestiaryModal';
 import { showConfirmModal } from './confirmModal';
 import type { FloorJumpModal } from './floorJumpModal';
@@ -98,12 +99,14 @@ export class AppView {
   private talentModalOpen = false;
   private towerModalOpen = false;
   private floorJumpModalOpen = false;
+  private achievementModalOpen = false;
   private salvagePopoverOpen = false;
   private salvagePopoverAnchor: { top: number; right: number } | null = null;
   private bestiaryModal: BestiaryModal | null = null;
   private talentModal: TalentTreeModal | null = null;
   private towerModal: TowerModal | null = null;
   private floorJumpModal: FloorJumpModal | null = null;
+  private achievementModal: AchievementModal | null = null;
   private modalLoadSeq = 0;
   private saveToast = '';
   private lastPanelSig = '';
@@ -126,6 +129,7 @@ export class AppView {
   private headerPowerEl!: HTMLElement;
   private talentPtsDotEl!: HTMLElement;
   private towerProgTagEl!: HTMLElement;
+  private achDotEl!: HTMLElement;
   private soundBtnEl!: HTMLButtonElement;
 
   private realmTitleEl!: HTMLElement;
@@ -218,6 +222,9 @@ export class AppView {
             <button class="icon-btn feature-btn" type="button" data-action="open-bestiary">图鉴</button>
             <button class="icon-btn feature-btn talent-btn" type="button" data-action="open-talent">
               星图 <span class="talent-dot mono" data-ref="talent-pts-dot"></span>
+            </button>
+            <button class="icon-btn feature-btn ach-btn" type="button" data-action="open-achievement">
+              仙途 <span class="ach-dot mono" data-ref="ach-dot"></span>
             </button>
             <button class="icon-btn" type="button" data-action="toggle-sound">已静音</button>
             <button class="icon-btn" type="button" data-action="open-save">设置</button>
@@ -345,6 +352,7 @@ export class AppView {
     this.headerPowerEl = q('[data-ref="header-power"]');
     this.talentPtsDotEl = q('[data-ref="talent-pts-dot"]');
     this.towerProgTagEl = q('[data-ref="tower-prog-tag"]');
+    this.achDotEl = q('[data-ref="ach-dot"]');
     this.soundBtnEl = q('[data-action="toggle-sound"]');
 
     this.realmTitleEl = q('[data-ref="realm-title"]');
@@ -390,6 +398,7 @@ export class AppView {
       this.talentModalOpen = false;
       this.saveModalOpen = false;
       this.floorJumpModalOpen = false;
+      this.achievementModalOpen = false;
       this.towerModalOpen = true;
       this.renderModals();
     });
@@ -398,6 +407,7 @@ export class AppView {
       this.talentModalOpen = false;
       this.saveModalOpen = false;
       this.floorJumpModalOpen = false;
+      this.achievementModalOpen = false;
       this.bestiaryModalOpen = true;
       this.renderModals();
     });
@@ -406,7 +416,18 @@ export class AppView {
       this.bestiaryModalOpen = false;
       this.saveModalOpen = false;
       this.floorJumpModalOpen = false;
+      this.achievementModalOpen = false;
       this.talentModalOpen = true;
+      this.renderModals();
+    });
+    this.root.querySelector('[data-action="open-achievement"]')?.addEventListener('click', () => {
+      this.towerModalOpen = false;
+      this.bestiaryModalOpen = false;
+      this.talentModalOpen = false;
+      this.saveModalOpen = false;
+      this.floorJumpModalOpen = false;
+      this.achievementModalOpen = true;
+      this.engine.markAchievementsSeen();
       this.renderModals();
     });
     this.root.querySelector('[data-action="open-save"]')?.addEventListener('click', () => {
@@ -414,6 +435,7 @@ export class AppView {
       this.bestiaryModalOpen = false;
       this.talentModalOpen = false;
       this.floorJumpModalOpen = false;
+      this.achievementModalOpen = false;
       this.saveModalOpen = true;
       this.saveToast = '';
       this.renderModals();
@@ -425,6 +447,7 @@ export class AppView {
         this.bestiaryModalOpen = false;
         this.talentModalOpen = false;
         this.saveModalOpen = false;
+        this.achievementModalOpen = false;
         this.floorJumpModalOpen = true;
         this.renderModals();
       });
@@ -714,6 +737,9 @@ export class AppView {
     const availPts = getAvailableTalentPoints(save);
     this.talentPtsDotEl.textContent = availPts > 0 ? `+${availPts}` : '';
     this.talentPtsDotEl.classList.toggle('has-pts', availPts > 0);
+    const unseenAch = this.engine.getUnseenAchievementCount();
+    this.achDotEl.textContent = unseenAch > 0 ? `+${unseenAch}` : '';
+    this.achDotEl.classList.toggle('has-pts', unseenAch > 0);
     const towerCleared = save.towerCleared ?? 0;
     const herbCleared = save.herbCleared ?? 0;
     const swordCleared = save.swordCleared ?? 0;
@@ -1155,10 +1181,14 @@ export class AppView {
 
   private renderSidePanel(): void {
     const subKey = `${this.activeTab}:${this.skillSubTab}:${this.cultivateSubTab}`;
-    const prevScroll =
-      subKey === this.lastSubScrollKey
-        ? (this.sideBodyEl.querySelector<HTMLElement>('.subpanel-scroll')?.scrollTop ?? 0)
-        : 0;
+    const sameSub = subKey === this.lastSubScrollKey;
+    const prevSubScroll = sameSub
+      ? (this.sideBodyEl.querySelector<HTMLElement>('.subpanel-scroll')?.scrollTop ?? 0)
+      : 0;
+    const prevBagScroll = sameSub
+      ? (this.sideBodyEl.querySelector<HTMLElement>('.bag-list')?.scrollTop ?? 0)
+      : 0;
+    const prevSideBodyScroll = sameSub ? this.sideBodyEl.scrollTop : 0;
     this.lastSubScrollKey = subKey;
 
     if (this.activeTab === 'bag') this.renderBagTab();
@@ -1166,9 +1196,14 @@ export class AppView {
     else if (this.activeTab === 'cultivate') this.renderRootsAndAlchemyTab();
     else this.renderRefineAndStatsTab();
 
-    if (prevScroll > 0) {
+    this.sideBodyEl.scrollTop = prevSideBodyScroll;
+    if (prevSubScroll > 0) {
       const nextScrollEl = this.sideBodyEl.querySelector<HTMLElement>('.subpanel-scroll');
-      if (nextScrollEl) nextScrollEl.scrollTop = prevScroll;
+      if (nextScrollEl) nextScrollEl.scrollTop = prevSubScroll;
+    }
+    if (prevBagScroll > 0) {
+      const nextBagEl = this.sideBodyEl.querySelector<HTMLElement>('.bag-list');
+      if (nextBagEl) nextBagEl.scrollTop = prevBagScroll;
     }
   }
 
@@ -1188,6 +1223,7 @@ export class AppView {
     const bestSolved = findBestLoadout(save);
     const upgradesCount = bestSolved.powerDelta > 0 ? bestSolved.changedSlots.length : 0;
 
+    const baseUrl = import.meta.env.BASE_URL || './';
     const equippedHtml = SLOT_ORDER.map((slot) => {
       const meta = SLOTS[slot];
       const item = save.equipped[slot];
@@ -1196,6 +1232,7 @@ export class AppView {
       const setTag = item?.setId
         ? `<span class="slot-set-dot" style="color:${GEAR_SETS[item.setId].color}">[${GEAR_SETS[item.setId].tag}]</span>`
         : '';
+      const iconSrc = item ? this.getEquipmentIconUrl(item, baseUrl) : `${baseUrl}icons/equip/slot_${slot}.png`;
       return `
         <div class="equip-slot" style="${r ? `border-color:${r.border};background:${r.bgTint}` : ''}">
           <div class="slot-head">
@@ -1209,10 +1246,17 @@ export class AppView {
           ${
             item && r
               ? `
-            <div class="slot-item-name" style="color:${r.color}">${item.name}</div>
-            <div class="slot-item-sub mono">Lv.${item.itemLevel} · ${formatModifier(item.baseMod)}</div>
+            <div class="equip-slot-row">
+              <span class="equip-icon-box" style="border-color:${r.border};background:${r.bgTint}">
+                <img class="equip-icon-img" src="${iconSrc}" alt="${item.name}" loading="lazy" />
+              </span>
+              <div class="equip-slot-copy">
+                <div class="slot-item-name" style="color:${r.color}">${item.name}</div>
+                <div class="slot-item-sub mono">Lv.${item.itemLevel} · ${formatModifier(item.baseMod)}</div>
+              </div>
+            </div>
           `
-              : `<div class="slot-placeholder">—</div>`
+              : `<div class="equip-slot-row empty-row"><span class="equip-icon-box empty"><img class="equip-icon-img" src="${iconSrc}" alt="${meta.name}" loading="lazy" /></span><div class="slot-placeholder">—</div></div>`
           }
         </div>
       `;
@@ -1324,11 +1368,19 @@ export class AppView {
     `;
   }
 
+  private getEquipmentIconUrl(item: Pick<EquipmentItem, 'slot' | 'setId'>, baseUrl?: string): string {
+    const base = baseUrl ?? (import.meta.env.BASE_URL || './');
+    return item.setId
+      ? `${base}icons/equip/set_${item.setId}.png`
+      : `${base}icons/equip/slot_${item.slot}.png`;
+  }
+
   private renderItemCard(item: EquipmentItem, delta: number): string {
     const r = RARITIES[item.rarity];
     const slotMeta = SLOTS[item.slot];
     const equippable = canEquipItem(this.engine.save, item);
     const salvageVal = getSalvageValue(item);
+    const iconSrc = this.getEquipmentIconUrl(item);
     const deltaHtml =
       delta > 0
         ? `<span class="delta up mono">▲+${formatNum(delta)}</span>`
@@ -1344,6 +1396,9 @@ export class AppView {
       <article class="item-card ${!equippable ? 'level-locked' : ''}" style="border-left-color:${r.color};background:${r.bgTint}">
         <div class="item-top">
           <div class="item-title-wrap">
+            <span class="bag-icon-box" style="border-color:${r.border};background:${r.bgTint}">
+              <img class="bag-icon-img" src="${iconSrc}" alt="${item.name}" loading="lazy" />
+            </span>
             <span class="rarity-pill" style="color:${r.color};border-color:${r.border}">${r.name}</span>
             ${setBadge}
             <strong class="item-name" style="color:${r.color}">${item.name}</strong>
@@ -1851,6 +1906,7 @@ export class AppView {
       this.bestiaryModalOpen ||
       this.saveModalOpen ||
       this.floorJumpModalOpen ||
+      this.achievementModalOpen ||
       Boolean(this.engine.runtime.pendingOfflineReport);
     const stageHiddenOnPhone = window.innerWidth <= 640 && this.mobilePane !== 'battle';
     this.battleCanvas?.setPaused(anyModalOpen || stageHiddenOnPhone);
@@ -1872,6 +1928,9 @@ export class AppView {
     if (this.bestiaryModalOpen) {
       return `bestiary#${fmt}`;
     }
+    if (this.achievementModalOpen) {
+      return `ach#${this.engine.save.activeSkin ?? 'default'}#${(this.engine.save.unlockedSkins ?? []).length}#${(this.engine.save.achievements ?? []).length}`;
+    }
     if (this.floorJumpModalOpen) {
       return 'floorjump#open';
     }
@@ -1891,6 +1950,7 @@ export class AppView {
       this.bestiaryModalOpen ||
       this.saveModalOpen ||
       this.floorJumpModalOpen ||
+      this.achievementModalOpen ||
       Boolean(report);
     document.body.classList.toggle('modal-open', anyModalOpen);
     if (anyModalOpen) this.closeSalvagePopover();
@@ -2053,6 +2113,32 @@ export class AppView {
       return;
     }
 
+    if (this.achievementModalOpen) {
+      const mountAch = (modal: AchievementModal): void => {
+        if (seq !== this.modalLoadSeq || !this.achievementModalOpen) return;
+        modal.render(
+          this.modalHostEl,
+          this.engine,
+          () => {
+            this.achievementModalOpen = false;
+            this.renderModals();
+          },
+          (skinId) => {
+            this.engine.equipSkin(skinId);
+          }
+        );
+      };
+      if (this.achievementModal) {
+        mountAch(this.achievementModal);
+      } else {
+        import('./achievementModal').then(({ AchievementModal: Cls }) => {
+          this.achievementModal ??= new Cls();
+          mountAch(this.achievementModal);
+        });
+      }
+      return;
+    }
+
     if (this.floorJumpModalOpen) {
       const mountJump = (modal: FloorJumpModal): void => {
         if (seq !== this.modalLoadSeq || !this.floorJumpModalOpen) return;
@@ -2085,6 +2171,8 @@ export class AppView {
     }
 
     if (this.saveModalOpen) {
+      const prevSaveScroll =
+        this.modalHostEl.querySelector<HTMLElement>('.modal-card[data-save-modal]')?.scrollTop ?? 0;
       const code = this.engine.exportSave();
       const fmt = this.engine.save.numberFormat;
       const powerSaverOn = Boolean(this.engine.save.powerSaver);
@@ -2095,7 +2183,7 @@ export class AppView {
       ];
       this.modalHostEl.innerHTML = `
         <div class="modal-backdrop">
-          <div class="modal-card">
+          <div class="modal-card" data-save-modal>
             <div class="modal-head-row">
               <h2 class="serif">设置</h2>
               <span class="version-tag mono">V0.4.0</span>
@@ -2250,6 +2338,10 @@ export class AppView {
         this.saveModalOpen = false;
         this.renderModals();
       });
+      if (prevSaveScroll > 0) {
+        const nextSaveCard = this.modalHostEl.querySelector<HTMLElement>('.modal-card[data-save-modal]');
+        if (nextSaveCard) nextSaveCard.scrollTop = prevSaveScroll;
+      }
       return;
     }
 

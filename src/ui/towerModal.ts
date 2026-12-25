@@ -21,6 +21,7 @@ import { formatNum } from './format';
 
 export class TowerModal {
   private activeMode: ChallengeMode = 'tower';
+  private lastRenderedMode: ChallengeMode | null = null;
 
   render(
     host: HTMLElement,
@@ -28,6 +29,12 @@ export class TowerModal {
     onClose: () => void,
     onStartTrial: (mode: ChallengeMode, stage: number) => void
   ): void {
+    const existingModal = host.querySelector<HTMLElement>('.tower-modal');
+    const sameMode = existingModal !== null && this.lastRenderedMode === this.activeMode;
+    const prevGridScroll = sameMode ? (host.querySelector<HTMLElement>('.tower-grid')?.scrollTop ?? 0) : 0;
+    const prevModalScroll = sameMode ? (existingModal.scrollTop ?? 0) : 0;
+    this.lastRenderedMode = this.activeMode;
+
     const save = engine.save;
     const activeCh = engine.runtime.activeChallenge;
     const base = import.meta.env.BASE_URL || './';
@@ -429,6 +436,13 @@ export class TowerModal {
       </div>
     `;
 
+    if (sameMode) {
+      const nextGrid = host.querySelector<HTMLElement>('.tower-grid');
+      if (nextGrid) nextGrid.scrollTop = prevGridScroll;
+      const nextModal = host.querySelector<HTMLElement>('.tower-modal');
+      if (nextModal) nextModal.scrollTop = prevModalScroll;
+    }
+
     host.querySelector('[data-tower-close]')?.addEventListener('click', onClose);
     host.querySelector('[data-trial-mode-cycle]')?.addEventListener('click', () => {
       engine.cycleTrialMode();
@@ -440,7 +454,9 @@ export class TowerModal {
     });
     host.querySelectorAll<HTMLButtonElement>('[data-trial-tab]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        this.activeMode = btn.dataset.trialTab as ChallengeMode;
+        const nextMode = btn.dataset.trialTab as ChallengeMode;
+        if (nextMode === this.activeMode) return;
+        this.activeMode = nextMode;
         this.render(host, engine, onClose, onStartTrial);
       });
     });

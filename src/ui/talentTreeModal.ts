@@ -215,6 +215,7 @@ export class TalentTreeModal {
             items: [
               `永久获得 +${pv.pointsGain} 点道果天赋点（按最高层补齐总道果）`,
               `轮回独立乘区按历史最高层结算，提升至 ×${pv.nextAscensionMult.toFixed(2)}`,
+              '轮回疾行：重爬已征服旧层时战力碾压将直通妖王并大幅跃层（最高+50层/次），数十秒重返前线',
             ],
           },
           {

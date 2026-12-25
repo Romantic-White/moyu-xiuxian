@@ -1,0 +1,250 @@
+import { getAllocatedNodeCount } from './talents';
+import type { PlayerSkinId, SaveData } from './types';
+
+export interface PlayerSkinDef {
+  id: PlayerSkinId;
+  name: string;
+  title: string;
+  spriteKey: string;
+  swordColor: string;
+  swordGlow: string;
+  unlockDesc: string;
+  unlockAchievementId?: string;
+}
+
+export const PLAYER_SKIN_ORDER: PlayerSkinId[] = [
+  'default',
+  'jindan_dao',
+  'tower_slayer',
+  'sword_ancestor',
+  'hunt_warlord',
+  'beast_sovereign',
+  'astral_monarch',
+  'asura_blood',
+  'primordial_lord',
+];
+
+export const PLAYER_SKINS: Record<PlayerSkinId, PlayerSkinDef> = {
+  default: {
+    id: 'default',
+    name: '青衫剑修',
+    title: '初入仙途',
+    spriteKey: 'player',
+    swordColor: '#68f0cf',
+    swordGlow: '#4eb89d',
+    unlockDesc: '初始法相',
+  },
+  jindan_dao: {
+    id: 'jindan_dao',
+    name: '金丹道尊',
+    title: '凝丹证道',
+    spriteKey: 'player_jindan_dao',
+    swordColor: '#ffe078',
+    swordGlow: '#e5ae4d',
+    unlockDesc: '达成成就「道行二百」',
+    unlockAchievementId: 'ach_lv_200',
+  },
+  tower_slayer: {
+    id: 'tower_slayer',
+    name: '镇魔剑仙',
+    title: '镇妖伏魔',
+    spriteKey: 'player_tower_slayer',
+    swordColor: '#ff7b9c',
+    swordGlow: '#e84870',
+    unlockDesc: '达成成就「镇妖六重」',
+    unlockAchievementId: 'ach_tower_6',
+  },
+  sword_ancestor: {
+    id: 'sword_ancestor',
+    name: '太虚剑祖',
+    title: '万剑归心',
+    spriteKey: 'player_sword_ancestor',
+    swordColor: '#74e4ff',
+    swordGlow: '#3fa9f5',
+    unlockDesc: '达成成就「四碑留名」',
+    unlockAchievementId: 'ach_sword_4',
+  },
+  hunt_warlord: {
+    id: 'hunt_warlord',
+    name: '洪荒战尊',
+    title: '焚天猎神',
+    spriteKey: 'player_hunt_warlord',
+    swordColor: '#ff9852',
+    swordGlow: '#e85d2a',
+    unlockDesc: '达成成就「洪荒三阶」',
+    unlockAchievementId: 'ach_hunt_3',
+  },
+  beast_sovereign: {
+    id: 'beast_sovereign',
+    name: '万妖共主',
+    title: '百兽俯首',
+    spriteKey: 'player_beast_sovereign',
+    swordColor: '#7ef5a8',
+    swordGlow: '#3bc974',
+    unlockDesc: '达成成就「百妖图录」',
+    unlockAchievementId: 'ach_bestiary_100',
+  },
+  astral_monarch: {
+    id: 'astral_monarch',
+    name: '周天星君',
+    title: '星海执掌',
+    spriteKey: 'player_astral_monarch',
+    swordColor: '#cca0ff',
+    swordGlow: '#9564e8',
+    unlockDesc: '达成成就「星海百宿」',
+    unlockAchievementId: 'ach_stars_120',
+  },
+  asura_blood: {
+    id: 'asura_blood',
+    name: '血海修罗',
+    title: '万煞剑魔',
+    spriteKey: 'player_asura_blood',
+    swordColor: '#ff5266',
+    swordGlow: '#c92238',
+    unlockDesc: '达成成就「万妖伏诛」',
+    unlockAchievementId: 'ach_kills_10k',
+  },
+  primordial_lord: {
+    id: 'primordial_lord',
+    name: '鸿蒙道主',
+    title: '太初无极',
+    spriteKey: 'player_primordial_lord',
+    swordColor: '#a8fff8',
+    swordGlow: '#5ce6d8',
+    unlockDesc: '达成成就「三世兵解」或「登临千五」',
+    unlockAchievementId: 'ach_primordial_path',
+  },
+};
+
+export type AchievementCategory = 'realm' | 'floor' | 'trial' | 'bestiary' | 'talent' | 'slay';
+
+export interface AchievementDef {
+  id: string;
+  name: string;
+  category: AchievementCategory;
+  desc: string;
+  target: number;
+  getCurrent: (save: SaveData) => number;
+  rewardSkinId?: PlayerSkinId;
+}
+
+function countUnlockedBestiary(save: SaveData): number {
+  let c = 0;
+  for (const v of Object.values(save.bestiary ?? {})) {
+    if (v >= 1) c += 1;
+  }
+  return c;
+}
+
+export const ACHIEVEMENTS: AchievementDef[] = [
+  // 境界与道行
+  { id: 'ach_lv_50', name: '初窥大道', category: 'realm', desc: '道行等级达到 Lv.50', target: 50, getCurrent: (s) => s.playerLevel },
+  { id: 'ach_lv_200', name: '道行二百', category: 'realm', desc: '道行等级达到 Lv.200', target: 200, getCurrent: (s) => s.playerLevel, rewardSkinId: 'jindan_dao' },
+  { id: 'ach_lv_900', name: '筑基大成', category: 'realm', desc: '道行等级达到 Lv.900（踏入筑基境）', target: 900, getCurrent: (s) => s.playerLevel },
+  { id: 'ach_lv_3600', name: '元婴证道', category: 'realm', desc: '道行等级达到 Lv.3600', target: 3600, getCurrent: (s) => s.playerLevel },
+
+  // 推层探索
+  { id: 'ach_floor_50', name: '踏破五十重', category: 'floor', desc: '秘境最高抵达第 50 层', target: 50, getCurrent: (s) => s.maxFloor },
+  { id: 'ach_floor_280', name: '巡游二十八境', category: 'floor', desc: '秘境最高抵达第 280 层（遍览全秘境）', target: 280, getCurrent: (s) => s.maxFloor },
+  { id: 'ach_floor_1000', name: '千层问道', category: 'floor', desc: '秘境最高抵达第 1000 层', target: 1000, getCurrent: (s) => s.maxFloor },
+  { id: 'ach_floor_5000', name: '五千层绝巅', category: 'floor', desc: '秘境最高抵达第 5000 层', target: 5000, getCurrent: (s) => s.maxFloor },
+
+  // 四大历练
+  { id: 'ach_tower_1', name: '初登镇妖塔', category: 'trial', desc: '通关镇妖塔第 1 重', target: 1, getCurrent: (s) => s.towerCleared ?? 0 },
+  { id: 'ach_tower_6', name: '镇妖六重', category: 'trial', desc: '通关镇妖塔第 6 重', target: 6, getCurrent: (s) => s.towerCleared ?? 0, rewardSkinId: 'tower_slayer' },
+  { id: 'ach_tower_12', name: '镇妖至尊', category: 'trial', desc: '通关镇妖塔全部 12 重', target: 12, getCurrent: (s) => s.towerCleared ?? 0 },
+  { id: 'ach_herb_5', name: '丹道宗师', category: 'trial', desc: '通关灵药秘境第 5 阶', target: 5, getCurrent: (s) => s.herbCleared ?? 0 },
+  { id: 'ach_sword_4', name: '四碑留名', category: 'trial', desc: '通关古剑试炼第 4 碑', target: 4, getCurrent: (s) => s.swordCleared ?? 0, rewardSkinId: 'sword_ancestor' },
+  { id: 'ach_hunt_3', name: '洪荒三阶', category: 'trial', desc: '通关洪荒猎场第 3 阶', target: 3, getCurrent: (s) => s.huntCleared ?? 0, rewardSkinId: 'hunt_warlord' },
+
+  // 万妖图鉴
+  { id: 'ach_bestiary_30', name: '山海见闻', category: 'bestiary', desc: '万妖图鉴收录 30 种妖兽', target: 30, getCurrent: countUnlockedBestiary },
+  { id: 'ach_bestiary_100', name: '百妖图录', category: 'bestiary', desc: '万妖图鉴收录 100 种妖兽', target: 100, getCurrent: countUnlockedBestiary, rewardSkinId: 'beast_sovereign' },
+  { id: 'ach_bestiary_175', name: '万妖谱主', category: 'bestiary', desc: '万妖图鉴收录 175 种妖兽', target: 175, getCurrent: countUnlockedBestiary },
+
+  // 道果星图与兵解
+  { id: 'ach_ascend_1', name: '一世兵解', category: 'talent', desc: '完成首次兵解飞升', target: 1, getCurrent: (s) => s.ascensionCount ?? 0 },
+  { id: 'ach_stars_120', name: '星海百宿', category: 'talent', desc: '道果星图累计点亮 120 颗星辰', target: 120, getCurrent: (s) => getAllocatedNodeCount(s), rewardSkinId: 'astral_monarch' },
+  { id: 'ach_stars_300', name: '周天大衍', category: 'talent', desc: '道果星图累计点亮 300 颗星辰', target: 300, getCurrent: (s) => getAllocatedNodeCount(s) },
+  {
+    id: 'ach_primordial_path',
+    name: '三世兵解',
+    category: 'talent',
+    desc: '完成 3 次兵解飞升 或 最高层达 1500 层',
+    target: 3,
+    getCurrent: (s) => (s.maxFloor >= 1500 ? 3 : Math.min(3, s.ascensionCount ?? 0)),
+    rewardSkinId: 'primordial_lord',
+  },
+
+  // 斩妖除魔
+  { id: 'ach_kills_1k', name: '斩妖千数', category: 'slay', desc: '累计斩杀 1,000 只妖兽', target: 1000, getCurrent: (s) => s.totalKills },
+  { id: 'ach_kills_10k', name: '万妖伏诛', category: 'slay', desc: '累计斩杀 10,000 只妖兽', target: 10000, getCurrent: (s) => s.totalKills, rewardSkinId: 'asura_blood' },
+  { id: 'ach_boss_500', name: '妖王克星', category: 'slay', desc: '累计斩杀 500 尊妖王与首领', target: 500, getCurrent: (s) => s.totalBossKills },
+];
+
+export const ACHIEVEMENT_ORDER = ACHIEVEMENTS.map((a) => a.id);
+
+export function getPlayerSkin(skinId?: PlayerSkinId | null): PlayerSkinDef {
+  if (skinId && PLAYER_SKINS[skinId]) return PLAYER_SKINS[skinId];
+  return PLAYER_SKINS.default;
+}
+
+/** 每解锁 1 套皮肤永久叠加 +3% 全攻血独立收藏倍率（解锁即生效，自由换装不锁死外观） */
+export function getSkinCollectionBonus(save: SaveData): {
+  unlockedCount: number;
+  totalSkins: number;
+  dmgHpMult: number;
+  achievementCount: number;
+  totalAchievements: number;
+} {
+  const skinSet = new Set<PlayerSkinId>(save.unlockedSkins ?? ['default']);
+  skinSet.add('default');
+  const unlockedCount = skinSet.size;
+  const achCount = (save.achievements ?? []).length;
+  // 初始青衫剑修不计额外，每多解锁 1 套成就皮肤 +3%，额外每 4 个成就 +1% 收益/攻血收藏感
+  const extraSkins = Math.max(0, unlockedCount - 1);
+  const dmgHpMult = 1 + extraSkins * 0.03 + Math.floor(achCount / 4) * 0.015;
+  return {
+    unlockedCount,
+    totalSkins: PLAYER_SKIN_ORDER.length,
+    dmgHpMult,
+    achievementCount: achCount,
+    totalAchievements: ACHIEVEMENTS.length,
+  };
+}
+
+/** 扫描并单调解锁已满足条件的成就与法相皮肤（永不倒扣） */
+export function evaluateAchievementsAndSkins(save: SaveData): {
+  newlyUnlockedAchievements: AchievementDef[];
+  newlyUnlockedSkins: PlayerSkinDef[];
+} {
+  if (!Array.isArray(save.achievements)) save.achievements = [];
+  if (!Array.isArray(save.unlockedSkins)) save.unlockedSkins = ['default'];
+  if (!save.unlockedSkins.includes('default')) save.unlockedSkins.unshift('default');
+
+  const achSet = new Set(save.achievements);
+  const skinSet = new Set<PlayerSkinId>(save.unlockedSkins);
+  const newlyUnlockedAchievements: AchievementDef[] = [];
+  const newlyUnlockedSkins: PlayerSkinDef[] = [];
+
+  for (const ach of ACHIEVEMENTS) {
+    const reached = ach.getCurrent(save) >= ach.target;
+    if (reached && !achSet.has(ach.id)) {
+      achSet.add(ach.id);
+      save.achievements.push(ach.id);
+      newlyUnlockedAchievements.push(ach);
+    }
+    if ((reached || achSet.has(ach.id)) && ach.rewardSkinId && !skinSet.has(ach.rewardSkinId)) {
+      skinSet.add(ach.rewardSkinId);
+      save.unlockedSkins.push(ach.rewardSkinId);
+      newlyUnlockedSkins.push(PLAYER_SKINS[ach.rewardSkinId]);
+    }
+  }
+
+  // 防御性校验：保证 activeSkin 已解锁
+  if (!save.activeSkin || !skinSet.has(save.activeSkin)) {
+    save.activeSkin = 'default';
+  }
+
+  return { newlyUnlockedAchievements, newlyUnlockedSkins };
+}

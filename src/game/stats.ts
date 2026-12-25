@@ -1,3 +1,4 @@
+import { getSkinCollectionBonus } from './achievements';
 import { computeBestiarySummary } from './bestiary';
 import type { BestiarySummary } from './bestiary';
 import {
@@ -102,6 +103,7 @@ interface NonEquipSnapshot {
   pillPctHpDmg: number;
   bestiary: BestiarySummary;
   talent: AggregatedTalentBonus;
+  skinCollectionMult: number;
   ascensionMult: number;
   trialDominationMult: number;
   prestigeMult: number;
@@ -486,6 +488,7 @@ function buildNonEquipSnapshot(save: SaveData): NonEquipSnapshot {
   // 桶 3（构筑收藏）与桶 4（飞升轮回与历练制霸）
   const bestiary = computeBestiarySummary(save);
   const talent = computeTalentBonuses(save);
+  const skinCollectionMult = getSkinCollectionBonus(save).dmgHpMult;
   const ascensionMult = calcAscensionMult(save);
   const totalTrialClears =
     (save.towerCleared ?? 0) +
@@ -527,6 +530,7 @@ function buildNonEquipSnapshot(save: SaveData): NonEquipSnapshot {
     pillPctHpDmg,
     bestiary,
     talent,
+    skinCollectionMult,
     ascensionMult,
     trialDominationMult,
     prestigeMult,
@@ -558,6 +562,7 @@ function computeStatsFromSnapshot(
     pillPctHpDmg,
     bestiary,
     talent,
+    skinCollectionMult,
     ascensionMult,
     trialDominationMult,
     prestigeMult,
@@ -721,15 +726,15 @@ function computeStatsFromSnapshot(
 
   const overflowHpMult = 1 + Math.log1p(Math.max(0, rawDr + rawLs - 1.0)) * 0.18;
 
-  // 四桶汇总：桶 2（境界×修行池）× 桶 3（构筑收藏）× 桶 4（飞升×历练制霸）× 精通微增（全链路防溢出）
+  // 四桶汇总：桶 2（境界×修行池）× 桶 3（构筑收藏含皮肤收藏乘区）× 桶 4（飞升×历练制霸）× 精通微增（全链路防溢出）
   const buildDmgMult = safeMul(
     1 + (bestiary.dmgMult - 1) + (talent.dmgMult - 1),
-    setDmgMult * huntApexMult,
+    setDmgMult * huntApexMult * skinCollectionMult,
     SAFE_STAT_CAP
   );
   const buildHpMult = safeMul(
     1 + (bestiary.hpMult - 1) + (talent.hpMult - 1),
-    setHpMult * huntApexMult,
+    setHpMult * huntApexMult * skinCollectionMult,
     SAFE_STAT_CAP
   );
 

@@ -86,6 +86,17 @@ export interface ActiveChallengeState {
 
 export type NumberFormatMode = 'zh' | 'en' | 'sci';
 
+export type PlayerSkinId =
+  | 'default'
+  | 'jindan_dao'
+  | 'tower_slayer'
+  | 'sword_ancestor'
+  | 'hunt_warlord'
+  | 'beast_sovereign'
+  | 'astral_monarch'
+  | 'asura_blood'
+  | 'primordial_lord';
+
 export type MonsterShape =
   | 'fox'
   | 'wisp'
@@ -316,6 +327,9 @@ export interface SaveData {
   pityHigh: number;
   soundEnabled: boolean;
   powerSaver?: boolean; // 手机挂机省电模式（15fps + 简化特效）
+  activeSkin?: PlayerSkinId; // 当前穿戴道尊法相皮肤
+  unlockedSkins?: PlayerSkinId[]; // 已解锁皮肤清单（解锁即永久生效收藏加成）
+  achievements?: string[]; // 已达成成就 ID 列表
   numberFormat: NumberFormatMode;
   lastSavedAt: number;
   createdAt: number;
