@@ -8,7 +8,6 @@ import {
   getEarlyHpRamp,
   getEnemyHpGapMult,
   getFieldMobHerb,
-  getFloorPowerAnchor,
   getFloorQiDecay,
   getHerbTrialConfig,
   getHuntTrialConfig,
@@ -57,11 +56,12 @@ export const BOSS_TIME_LIMIT = 50;
 export const TOWER_TIME_LIMIT = 60;
 const RECOVER_DURATION = 2.8;
 const FLOOR_ADVANCE_DELAY = 0.5;
-const FAST_CLIMB_TRANSITION_DELAY = 0.14;
+const FAST_CLIMB_TRANSITION_DELAY = 0.08;
 const WAVE_TRANSITION_DELAY = 0.18;
-const ASCENSION_LEAP_MAX = 50;
-const ASCENSION_LEAP_RATIO = 1.65;
-const ASCENSION_FAST_CLIMB_RATIO = 1.4;
+const ASCENSION_START_PCT = 0.15;
+const ASCENSION_LEAP_PCT = 0.05;
+const ASCENSION_FAST_CLIMB_READINESS = 1.35;
+const ASCENSION_LEAP_READINESS = 1.5;
 const MUTANT_SPAWN_CHANCE = 0.08;
 let enemyUid = 1;
 
@@ -722,34 +722,89 @@ function computeSmartRetreatDelta(save: SaveData, stats: ComputedStats): number 
   return 1;
 }
 
+/** 将动态百分比步幅取整到最近的整十 / 整百 / 整千 / 整万（保留 2 位有效量级，避免 150 被过度进位到 200） */
+export function roundToNiceStep(raw: number): number {
+  if (!Number.isFinite(raw) || raw <= 1) return 1;
+  if (raw < 10) return Math.max(2, Math.round(raw));
+  if (raw < 1000) return Math.max(10, Math.round(raw / 10) * 10);
+  if (raw < 10000) return Math.round(raw / 100) * 100;
+  if (raw < 100000) return Math.round(raw / 1000) * 1000;
+  return Math.round(raw / 10000) * 10000;
+}
+
+/** 飞升后保底起步层理论上限（历史最高层 × 15%，取最近整十/整百/整千，严格低于历史最高层） */
+export function getAscensionStartFloorCap(bestFloor: number): number {
+  const best = Math.max(0, Math.floor(bestFloor));
+  if (best < 10) return 1;
+  return Math.max(1, Math.min(best - 1, roundToNiceStep(best * ASCENSION_START_PCT)));
+}
+
+/** 轮回疾行单次跃层理论上限（历史最高层 × 5%，取最近整十/整百/整千） */
+export function getAscensionLeapCap(bestFloor: number): number {
+  const best = Math.max(0, Math.floor(bestFloor));
+  if (best < 5) return 1;
+  return Math.max(2, Math.min(best - 1, roundToNiceStep(best * ASCENSION_LEAP_PCT)));
+}
+
 /** 判断指定层是否处于兵解飞升后「轮回疾行」碾压重爬区间（仅限已征服旧层且开启自动推进） */
 export function isAscensionFastClimbFloor(save: SaveData, stats: ComputedStats, targetFloor: number): boolean {
   if (!save.autoAdvance) return false;
   const best = Math.max(0, Math.floor(save.ascensionBestFloor ?? 0));
   if (targetFloor >= best) return false;
-  const power = safeNum(stats.combatPower, 0, SAFE_STAT_CAP);
-  return power >= getFloorPowerAnchor(targetFloor) * ASCENSION_FAST_CLIMB_RATIO;
+  return estimateFloorReadiness(targetFloor, save, stats) >= ASCENSION_FAST_CLIMB_READINESS;
 }
 
 /**
- * 轮回疾行 · 碾压跃层步幅计算：
+ * 飞升后保底起步层计算（融合方案 B）：
+ * 上限为历史最高层 × 15%（取整十/整百/整千）；按当前飞升后实战能力 O(log N) 二分查找
+ * [1, startCap] 内可轻松碾压的最高安全层直接起步；若战力不足则自动落在实际能打过的最高层。
+ */
+export function calcAscensionStartFloor(save: SaveData, stats: ComputedStats): number {
+  const best = Math.max(0, Math.floor(save.ascensionBestFloor ?? 0));
+  const cap = getAscensionStartFloorCap(best);
+  if (cap <= 1) return 1;
+  if (estimateFloorReadiness(2, save, stats) < ASCENSION_LEAP_READINESS) return 1;
+
+  let lo = 2;
+  let hi = cap;
+  let ans = 1;
+  while (lo <= hi) {
+    const mid = Math.floor((lo + hi) * 0.5);
+    if (estimateFloorReadiness(mid, save, stats) >= ASCENSION_LEAP_READINESS) {
+      ans = mid;
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  return ans;
+}
+
+/**
+ * 轮回疾行 · 动态百分比跃层步幅计算（融合方案 A）：
  * 仅在自动推进且当前层低于历史飞升最高层（ascensionBestFloor）时生效；
- * 按玩家战力相对目标层锚点战力 >= 1.65× 的碾压上限计算单次跃升层数（1..50，严格不越过 ascensionBestFloor）。
+ * 单次跃层上限为历史最高层 × 5%（取整十/整百/整千），并用 O(log N) 二分查找在
+ * [1, min(leapCap, best - floor)] 内定位当前战力可碾压的最大步幅，战力不足则跳至力所能及的安全层。
  */
 function calcAscensionLeap(save: SaveData, stats: ComputedStats): number {
   if (!save.autoAdvance) return 1;
   const best = Math.max(0, Math.floor(save.ascensionBestFloor ?? 0));
   if (save.floor >= best) return 1;
-  const maxStep = Math.min(ASCENSION_LEAP_MAX, best - save.floor);
+  const dynamicCap = getAscensionLeapCap(best);
+  const maxStep = Math.min(dynamicCap, best - save.floor);
   if (maxStep <= 1) return 1;
+  if (estimateFloorReadiness(save.floor + 2, save, stats) < ASCENSION_LEAP_READINESS) return 1;
 
-  const power = safeNum(stats.combatPower, 0, SAFE_STAT_CAP);
+  let lo = 2;
+  let hi = maxStep;
   let leap = 1;
-  for (let step = 2; step <= maxStep; step += 1) {
-    if (power >= getFloorPowerAnchor(save.floor + step) * ASCENSION_LEAP_RATIO) {
-      leap = step;
+  while (lo <= hi) {
+    const mid = Math.floor((lo + hi) * 0.5);
+    if (estimateFloorReadiness(save.floor + mid, save, stats) >= ASCENSION_LEAP_READINESS) {
+      leap = mid;
+      lo = mid + 1;
     } else {
-      break;
+      hi = mid - 1;
     }
   }
   return leap;

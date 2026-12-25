@@ -1,3 +1,4 @@
+import { getAscensionLeapCap, getAscensionStartFloorCap } from '../game/combat';
 import type { GameEngine } from '../game/engine';
 import {
   calcAscensionPreview,
@@ -205,6 +206,9 @@ export class TalentTreeModal {
       if (!this.engine) return;
       const pv = calcAscensionPreview(this.engine.save);
       if (!pv.canAscend) return;
+      const nextBest = Math.max(this.engine.save.ascensionBestFloor ?? 0, this.engine.save.maxFloor);
+      const startCap = getAscensionStartFloorCap(nextBest);
+      const leapCap = getAscensionLeapCap(nextBest);
       const ok = await showConfirmModal({
         title: `第 ${this.engine.save.ascensionCount + 1} 次 · 兵解飞升`,
         message: '兵解重修将携永久养成与星图重新横推，单次直推与多次飞升总收益等价。',
@@ -215,7 +219,8 @@ export class TalentTreeModal {
             items: [
               `永久获得 +${pv.pointsGain} 点道果天赋点（按最高层补齐总道果）`,
               `轮回独立乘区按历史最高层结算，提升至 ×${pv.nextAscensionMult.toFixed(2)}`,
-              '轮回疾行：重爬已征服旧层时战力碾压将直通妖王并大幅跃层（最高+50层/次），数十秒重返前线',
+              `轮回起步：按飞升后实战战力自动折算安全起步层（最高直达第 ${startCap} 层，历史最高层 15% 取整）`,
+              `轮回疾行：重爬旧层直通妖王并按战力动态跃层，单次最高 +${leapCap} 层（历史最高层 5% 取整）`,
             ],
           },
           {
@@ -226,7 +231,7 @@ export class TalentTreeModal {
           {
             heading: '重置内容',
             tone: 'reset',
-            items: ['爬塔层数归 1 层、道行境界与修为归零、装备与行囊清空'],
+            items: ['爬塔层数归至安全起步层、道行境界与修为归零、装备与行囊清空'],
           },
         ],
         confirmText: '确认飞升',

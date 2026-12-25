@@ -4,7 +4,10 @@ import { SoundSynth } from './audio';
 import {
   addItemToBagOrSalvage,
   BOSS_TIME_LIMIT,
+  calcAscensionStartFloor,
   computeAndApplyOfflineProgress,
+  getAscensionLeapCap,
+  isAscensionFastClimbFloor,
   previewAutoSalvage,
   spawnHerbTrialWave,
   spawnHuntTrialWave,
@@ -1286,12 +1289,25 @@ export class GameEngine {
     this.runtime.activeTowerStage = null;
     this.runtime.activeChallenge = null;
     this.resetRuntimeCombatState();
-    this.runtime.enemies = spawnWave(1, false);
-    this.runtime.bossTimer = BOSS_TIME_LIMIT;
     this.recomputeStatsPreserveHp();
+
+    // 融合保底起步层：上限为历史最高层 25% 取整十/整百，按当前战力二分查找安全起步层
+    const startFloor = calcAscensionStartFloor(this.save, this.stats);
+    const leapCap = getAscensionLeapCap(this.save.ascensionBestFloor ?? 0);
+    if (startFloor > 1) {
+      this.save.floor = startFloor;
+      this.save.maxFloor = startFloor;
+      this.recomputeStatsPreserveHp();
+    }
+    const fastStart = isAscensionFastClimbFloor(this.save, this.stats, this.save.floor);
+    this.save.wave = fastStart ? 5 : 1;
+    this.runtime.enemies = spawnWave(this.save.floor, this.save.wave === 5);
+    this.runtime.bossTimer = BOSS_TIME_LIMIT;
     this.runtime.playerHp = this.stats.maxHp;
     this.pushLog(
-      `第 ${this.save.ascensionCount} 次兵解飞升！获 +${preview.pointsGain} 道果，轮回乘区 ×${preview.nextAscensionMult.toFixed(2)}`,
+      startFloor > 1
+        ? `第 ${this.save.ascensionCount} 次兵解飞升！获 +${preview.pointsGain} 道果，轮回乘区 ×${preview.nextAscensionMult.toFixed(2)} · 轮回起步直达第 ${startFloor} 层（单次最高跃 +${leapCap} 层）`
+        : `第 ${this.save.ascensionCount} 次兵解飞升！获 +${preview.pointsGain} 道果，轮回乘区 ×${preview.nextAscensionMult.toFixed(2)} · 轮回疾行单次最高跃 +${leapCap} 层`,
       'realm'
     );
     this.checkAchievements(false);
