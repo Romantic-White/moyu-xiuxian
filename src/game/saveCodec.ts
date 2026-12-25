@@ -257,7 +257,7 @@ export function lzDecompressBase64Url(compressed: string): string | null {
   }
 }
 
-/** 将星图已点节点打包为 6-bit Base64url 位图（576 星最多 96 字符，尾零自动裁剪） */
+/** 将星图已点节点打包为 6-bit Base64url 位图（千星最多 ~168 字符，尾零自动裁剪，严格兼容旧档） */
 function encodeTalentBitset(nodeIds: string[]): string {
   const count = TALENT_TREE.nodes.length;
   const sextets = new Uint8Array(Math.ceil(count / 6));

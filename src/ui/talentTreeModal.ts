@@ -449,7 +449,7 @@ export class TalentTreeModal {
 
   private fitOverview(): void {
     const minSide = Math.min(this.width, this.height);
-    this.zoom = Math.max(0.14, Math.min(0.85, (minSide - 56) / 4320));
+    this.zoom = Math.max(0.08, Math.min(0.85, (minSide - 56) / 6960));
     this.panX = 0;
     this.panY = 0;
     this.requestDraw();
@@ -621,7 +621,7 @@ export class TalentTreeModal {
         const sy = ev.clientY - rect.top;
         const before = this.screenToWorld(sx, sy);
         const factor = ev.deltaY < 0 ? 1.12 : 0.89;
-        this.zoom = Math.max(0.12, Math.min(1.85, this.zoom * factor));
+        this.zoom = Math.max(0.08, Math.min(1.85, this.zoom * factor));
         this.panX = sx - this.width / 2 - before.x * this.zoom;
         this.panY = sy - this.height / 2 - before.y * this.zoom;
         this.requestDraw();
@@ -679,7 +679,7 @@ export class TalentTreeModal {
           const before = this.screenToWorld(cx, cy);
           const scaleFactor = nextDist / pinchDist;
           pinchDist = nextDist;
-          this.zoom = Math.max(0.12, Math.min(1.85, this.zoom * scaleFactor));
+          this.zoom = Math.max(0.08, Math.min(1.85, this.zoom * scaleFactor));
           this.panX = cx - this.width / 2 - before.x * this.zoom;
           this.panY = cy - this.height / 2 - before.y * this.zoom;
           this.requestDraw();
@@ -783,7 +783,18 @@ export class TalentTreeModal {
     const pathCost = path ? getPathTalentCost(path) : 0;
     const isMobile = window.innerWidth <= 960;
 
-    const ringNames = ['原点', '内环', '中环', '外环', '天冠环', '星宿域', '太初穹顶'];
+    const ringNames = [
+      '原点',
+      '内环',
+      '中环',
+      '外环',
+      '天冠环',
+      '星宿域',
+      '太初穹顶',
+      '鸿蒙星海',
+      '混沌星宙',
+      '永恒大道穹',
+    ];
     const tierLabel =
       hit.tier === 'origin'
         ? '星图原点'
@@ -904,16 +915,16 @@ export class TalentTreeModal {
     for (const sw of sectorWedges) {
       const startRad = ((sw.deg - 36) * Math.PI) / 180;
       const endRad = ((sw.deg + 36) * Math.PI) / 180;
-      const grad = ctx.createRadialGradient(0, 0, 100, 0, 0, 2150);
+      const grad = ctx.createRadialGradient(0, 0, 100, 0, 0, 3480);
       grad.addColorStop(0, `rgba(${sw.rgb}, 0.03)`);
-      grad.addColorStop(0.28, `rgba(${sw.rgb}, 0.11)`);
-      grad.addColorStop(0.75, `rgba(${sw.rgb}, 0.15)`);
+      grad.addColorStop(0.24, `rgba(${sw.rgb}, 0.11)`);
+      grad.addColorStop(0.76, `rgba(${sw.rgb}, 0.15)`);
       grad.addColorStop(0.95, `rgba(${sw.rgb}, 0.08)`);
       grad.addColorStop(1, `rgba(${sw.rgb}, 0)`);
       ctx.fillStyle = grad;
       ctx.beginPath();
       ctx.moveTo(0, 0);
-      ctx.arc(0, 0, 2150, startRad, endRad);
+      ctx.arc(0, 0, 3480, startRad, endRad);
       ctx.closePath();
       ctx.fill();
 
@@ -922,20 +933,22 @@ export class TalentTreeModal {
       ctx.lineWidth = 1.6;
       ctx.beginPath();
       ctx.moveTo(Math.cos(startRad) * 95, Math.sin(startRad) * 95);
-      ctx.lineTo(Math.cos(startRad) * 2060, Math.sin(startRad) * 2060);
+      ctx.lineTo(Math.cos(startRad) * 3340, Math.sin(startRad) * 3340);
       ctx.stroke();
     }
 
-    // 1. 六环星盘装饰圆环
-    const rings = [268, 425, 620, 875, 1215, 1555, 1910];
-    ctx.lineWidth = 1.4;
+    // 1. 九环星盘装饰圆环
+    const rings = [268, 425, 620, 875, 1215, 1555, 1910, 2300, 2720, 3180];
+    ctx.lineWidth = 1.5;
     for (let i = 0; i < rings.length; i += 1) {
       ctx.strokeStyle =
-        i === 1 || i === 3 || i === 4 || i === 5
-          ? 'rgba(182, 132, 232, 0.24)'
-          : i === 6
+        i === 9
+          ? 'rgba(104, 240, 207, 0.34)'
+          : i === 6 || i === 8
             ? 'rgba(242, 193, 90, 0.28)'
-            : 'rgba(120, 165, 195, 0.13)';
+            : i === 1 || i === 3 || i === 4 || i === 5 || i === 7
+              ? 'rgba(182, 132, 232, 0.24)'
+              : 'rgba(120, 165, 195, 0.13)';
       ctx.beginPath();
       ctx.arc(0, 0, rings[i], 0, Math.PI * 2);
       ctx.stroke();
@@ -953,17 +966,17 @@ export class TalentTreeModal {
       ctx.strokeStyle = 'rgba(120, 165, 195, 0.09)';
       ctx.beginPath();
       ctx.moveTo(0, 0);
-      ctx.lineTo(Math.cos(rad) * 1960, Math.sin(rad) * 1960);
+      ctx.lineTo(Math.cos(rad) * 3240, Math.sin(rad) * 3240);
       ctx.stroke();
 
-      // 星域外环水印标题（六环总览下醒目清晰）
-      const lx = Math.cos(rad) * 2065;
-      const ly = Math.sin(rad) * 2065;
-      ctx.font = '700 54px "Noto Serif SC", "PingFang SC", sans-serif';
+      // 星域外环水印标题（九环总览下醒目清晰）
+      const lx = Math.cos(rad) * 3365;
+      const ly = Math.sin(rad) * 3365;
+      ctx.font = '700 72px "Noto Serif SC", "PingFang SC", sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.lineJoin = 'round';
-      ctx.lineWidth = 7;
+      ctx.lineWidth = 9;
       ctx.strokeStyle = 'rgba(6, 10, 16, 0.9)';
       ctx.strokeText(SECTOR_META[sa.id].name, lx, ly);
       ctx.fillStyle = `${SECTOR_META[sa.id].color}dd`;
@@ -1142,7 +1155,7 @@ export class TalentTreeModal {
 
     // 4. 搜索命中节点动态框选覆盖层（不移动视角，按屏幕像素自适应保证总览下同样一眼醒目）
     if (this.searchMatches.length > 0) {
-      const invZ = 1 / Math.max(0.14, this.zoom);
+      const invZ = 1 / Math.max(0.08, this.zoom);
       const breath = Math.sin(t * 5.2) * (3.5 * invZ);
       const ripplePhase = (t * 0.85) % 1;
       const lw = Math.max(2.2, 2.4 * invZ);

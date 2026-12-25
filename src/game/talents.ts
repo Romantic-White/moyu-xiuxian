@@ -82,8 +82,8 @@ export interface TalentNodeDef {
   name: string;
   sector: TalentSectorId;
   tier: TalentNodeTier;
-  ringTier: number; // 0原点 / 1内环 / 2中环 / 3外环 / 4天冠 / 5星宿 / 6太初
-  cost: number; // 距离中心越远越贵：小星 1~10、名宿 3~22、基石 10~50
+  ringTier: number; // 0原点 / 1内环 / 2中环 / 3外环 / 4天冠 / 5星宿 / 6太初 / 7鸿蒙 / 8混沌 / 9永恒
+  cost: number; // 距离中心越远越贵：小星 1~50、名宿 3~120、基石 10~280
   x: number;
   y: number;
   desc: string;
@@ -115,8 +115,8 @@ interface NodeSpec {
 
 type MinorFactory = (ring: number, variant: number) => NodeSpec;
 
-const RING_MINOR_SCALE = [1, 1.0, 1.25, 1.55, 1.85, 2.2, 2.6] as const;
-const RING_TITLE_PREFIX = ['', '灵', '玄', '地', '天', '星', '太初'] as const;
+const RING_MINOR_SCALE = [1, 1.0, 1.25, 1.55, 1.85, 2.2, 2.6, 3.1, 3.7, 4.4] as const;
+const RING_TITLE_PREFIX = ['', '灵', '玄', '地', '天', '星', '太初', '鸿蒙', '混沌', '永恒'] as const;
 
 function fmtPct(v: number): string {
   const n = v * 100;
@@ -626,7 +626,7 @@ function polar(radius: number, deg: number): { x: number; y: number } {
   };
 }
 
-/** 6 环清晰阶梯消耗（越远离中心单点越贵，丰满小星 1~10 点，名宿 3~22 点，大基石 10~50 点） */
+/** 9 环清晰阶梯消耗（越远离中心单点越贵，小星 1~50 点，名宿 3~120 点，大基石 10~280 点，总容量约 24,000+ 点） */
 function calcNodeRingAndCost(
   x: number,
   y: number,
@@ -649,7 +649,16 @@ function calcNodeRingAndCost(
   if (r <= 1620) {
     return { ringTier: 5, cost: tier === 'keystone' ? 36 : tier === 'notable' ? 16 : 7 };
   }
-  return { ringTier: 6, cost: tier === 'keystone' ? 50 : tier === 'notable' ? 22 : 10 };
+  if (r <= 1960) {
+    return { ringTier: 6, cost: tier === 'keystone' ? 50 : tier === 'notable' ? 22 : 10 };
+  }
+  if (r <= 2360) {
+    return { ringTier: 7, cost: tier === 'keystone' ? 85 : tier === 'notable' ? 36 : 16 };
+  }
+  if (r <= 2780) {
+    return { ringTier: 8, cost: tier === 'keystone' ? 150 : tier === 'notable' ? 65 : 28 };
+  }
+  return { ringTier: 9, cost: tier === 'keystone' ? 280 : tier === 'notable' ? 120 : 50 };
 }
 
 function buildConstellation(): {
@@ -719,7 +728,10 @@ function buildConstellation(): {
   const starLeftAnchors: string[] = [];
   const starRightAnchors: string[] = [];
   const starKeyIds: string[] = [];
+  const primLeftAnchors: string[] = [];
+  const primRightAnchors: string[] = [];
   const primKeyIds: string[] = [];
+  const haloBridgeIds: string[] = [];
 
   for (const bp of BLUEPRINTS) {
     const a = bp.angleDeg;
@@ -984,6 +996,7 @@ function buildConstellation(): {
     const pL2 = addMinor(`prim_${sec}_m2`, sec, 1775, a - 20, 6, mv++);
     const pL3 = addMinor(`prim_${sec}_m3`, sec, 1780, a - 8, 6, mv++);
     const pL4 = addMinor(`prim_${sec}_m4`, sec, 1870, a - 12, 6, mv++);
+    primLeftAnchors.push(pL4);
     const pPn0 = polar(1795, a - 14);
     const pn0 = addNode(`prim_${sec}_n0`, bp.primNotables[0].name, sec, 'notable', pPn0.x, pPn0.y, bp.primNotables[0].desc, bp.primNotables[0].fx);
 
@@ -992,6 +1005,7 @@ function buildConstellation(): {
     const pR2 = addMinor(`prim_${sec}_m7`, sec, 1775, a + 20, 6, mv++);
     const pR3 = addMinor(`prim_${sec}_m8`, sec, 1780, a + 8, 6, mv++);
     const pR4 = addMinor(`prim_${sec}_m9`, sec, 1870, a + 12, 6, mv++);
+    primRightAnchors.push(pR4);
     const pPn1 = polar(1795, a + 14);
     const pn1 = addNode(`prim_${sec}_n1`, bp.primNotables[1].name, sec, 'notable', pPn1.x, pPn1.y, bp.primNotables[1].desc, bp.primNotables[1].fx);
 
@@ -1202,6 +1216,7 @@ function buildConstellation(): {
       '【太初名宿】星图攻血+16% · 会伤+35% · 最终伤害+10%',
       { dmgMultAdd: 0.16, hpMultAdd: 0.16, critMult: 0.35, finalDmgPct: 0.1 }
     );
+    haloBridgeIds.push(haloBridge);
     link(r5c, r6a);
     link(r5d, r6b);
     link(r6a, haloBridge);
@@ -1210,6 +1225,540 @@ function buildConstellation(): {
     link(haloBridge, r6d);
     link(r6c, primKeyIds[i]);
     link(r6d, primKeyIds[next]);
+  }
+
+  // ===== 外三环宏大拓展（7 环鸿蒙星海 / 8 环混沌星宙 / 9 环永恒大道穹）=====
+  // 严格追加在 1~6 环 576 颗星之后，保证所有旧存档位图 num 编号 100% 不偏移！
+  interface OuterRingSectorSpec {
+    notables: [NodeSpec, NodeSpec];
+    keystone: NodeSpec;
+  }
+  const outerSectorSpecs: Record<
+    Exclude<TalentSectorId, 'origin'>,
+    [OuterRingSectorSpec, OuterRingSectorSpec, OuterRingSectorSpec]
+  > = {
+    sword: [
+      {
+        notables: [
+          { name: '鸿蒙剑律', desc: '【鸿蒙名宿】星图攻击+20% · 破甲+10% · 剑影+8% · 最终伤害+12%', fx: { dmgMultAdd: 0.2, penetration: 0.1, extraSlashChance: 0.08, finalDmgPct: 0.12 } },
+          { name: '斩道剑魂', desc: '【鸿蒙名宿】会伤+62% · 会心+6% · 对妖王增伤+12%', fx: { critMult: 0.62, critChance: 0.06, bossDmgBonus: 0.12 } },
+        ],
+        keystone: {
+          name: '鸿蒙万剑归墟',
+          desc: '【鸿蒙基石】独立总攻 ×1.12 · 斩神真伤+1.0% · 剑意每层+1.2%伤 · 最终伤害+14%',
+          fx: { dmgMore: 0.12, pctHpDmg: 0.01, swordIntentPerStack: 0.012, finalDmgPct: 0.14 },
+        },
+      },
+      {
+        notables: [
+          { name: '混沌剑罡', desc: '【混沌名宿】星图攻击+26% · 攻速+14% · 连击+10% · 破甲+12%', fx: { dmgMultAdd: 0.26, atkSpeed: 0.14, comboChance: 0.1, penetration: 0.12 } },
+          { name: '灭宙剑意', desc: '【混沌名宿】会伤+76% · 最终伤害+16% · 对妖王增伤+14%', fx: { critMult: 0.76, finalDmgPct: 0.16, bossDmgBonus: 0.14 } },
+        ],
+        keystone: {
+          name: '混沌开天剑祖',
+          desc: '【混沌基石】独立总攻 ×1.14 · 斩神真伤+1.2% · 妖王斩杀线+3%(达15%全局上限) · 剑影+10%',
+          fx: { dmgMore: 0.14, pctHpDmg: 0.012, bossExecutePct: 0.03, extraSlashChance: 0.1, finalDmgPct: 0.16 },
+        },
+      },
+      {
+        notables: [
+          { name: '永恒剑域', desc: '【永恒名宿】星图攻击+34% · 会心+8% · 会伤+95% · 攻速+16%', fx: { dmgMultAdd: 0.34, critChance: 0.08, critMult: 0.95, atkSpeed: 0.16 } },
+          { name: '纪元断界刃', desc: '【永恒名宿】破甲+15% · 最终伤害+22% · 对妖王增伤+18%', fx: { penetration: 0.15, finalDmgPct: 0.22, bossDmgBonus: 0.18 } },
+        ],
+        keystone: {
+          name: '永恒剑道天尊',
+          desc: '【永恒神格】独立总攻 ×1.16 · 斩神真伤+1.5% · 最终伤害+25% · 会伤+120%',
+          fx: { dmgMore: 0.16, pctHpDmg: 0.015, finalDmgPct: 0.25, critMult: 1.2 },
+        },
+      },
+    ],
+    pet: [
+      {
+        notables: [
+          { name: '鸿蒙兽血', desc: '【鸿蒙名宿】星图灵兽+38% · 星图攻血+16% · 灵兽攻速+6%', fx: { petMultAdd: 0.38, dmgMultAdd: 0.16, hpMultAdd: 0.16, petSpeedBoost: 0.06 } },
+          { name: '仙灵御世', desc: '【鸿蒙名宿】灵兽协战+8% · 灵兽减冷+0.2s · 最终伤害+12%', fx: { skillPetFollowupChance: 0.08, petCdHaste: 0.2, finalDmgPct: 0.12 } },
+        ],
+        keystone: {
+          name: '鸿蒙祖兽真灵',
+          desc: '【鸿蒙基石】独立灵兽 ×1.18 · 独立总攻 ×1.06 · 灵兽协战+10% · 灵兽攻速+8%',
+          fx: { petMore: 0.18, dmgMore: 0.06, skillPetFollowupChance: 0.1, petSpeedBoost: 0.08 },
+        },
+      },
+      {
+        notables: [
+          { name: '混沌兽皇', desc: '【混沌名宿】星图灵兽+48% · 星图攻血+22% · 吸血+6%', fx: { petMultAdd: 0.48, dmgMultAdd: 0.22, hpMultAdd: 0.22, lifesteal: 0.06 } },
+          { name: '太古万灵令', desc: '【混沌名宿】灵兽减冷+0.25s · 掉宝气运+32% · 最终伤害+16%', fx: { petCdHaste: 0.25, dropLuck: 0.32, finalDmgPct: 0.16 } },
+        ],
+        keystone: {
+          name: '混沌万灵天帝',
+          desc: '【混沌基石】独立灵兽 ×1.20 · 独立总攻 ×1.07 · 独立气血 ×1.08 · 灵兽协战+10%',
+          fx: { petMore: 0.2, dmgMore: 0.07, hpMore: 0.08, skillPetFollowupChance: 0.1 },
+        },
+      },
+      {
+        notables: [
+          { name: '永恒兽穹', desc: '【永恒名宿】星图灵兽+62% · 星图攻血+28% · 破甲+12%', fx: { petMultAdd: 0.62, dmgMultAdd: 0.28, hpMultAdd: 0.28, penetration: 0.12 } },
+          { name: '纪元神兽谱', desc: '【永恒名宿】灵兽攻速+10% · 最终伤害+22% · 会伤+75%', fx: { petSpeedBoost: 0.1, finalDmgPct: 0.22, critMult: 0.75 } },
+        ],
+        keystone: {
+          name: '永恒万兽始祖',
+          desc: '【永恒神格】独立灵兽 ×1.22 · 独立总攻 ×1.08 · 独立气血 ×1.10 · 最终伤害+22%',
+          fx: { petMore: 0.22, dmgMore: 0.08, hpMore: 0.1, finalDmgPct: 0.22 },
+        },
+      },
+    ],
+    body: [
+      {
+        notables: [
+          { name: '鸿蒙神躯', desc: '【鸿蒙名宿】星图气血+34% · 御伤减免+8% · 溢疗转盾+12%', fx: { hpMultAdd: 0.34, dmgReduce: 0.08, overhealShieldRatio: 0.12 } },
+          { name: '玄元战血', desc: '【鸿蒙名宿】星图攻击+18% · 持盾增伤+10% · 吸血+6%', fx: { dmgMultAdd: 0.18, shieldDmgBonus: 0.1, lifesteal: 0.06 } },
+        ],
+        keystone: {
+          name: '鸿蒙不朽圣躯',
+          desc: '【鸿蒙基石】独立气血 ×1.18 · 独立总攻 ×1.06 · 额外 1.2% 气血转攻击 · 金刚反震+2%气血',
+          fx: { hpMore: 0.18, dmgMore: 0.06, hpToAtkRatio: 0.012, thornsReflectPct: 0.02, dmgReduce: 0.08 },
+        },
+      },
+      {
+        notables: [
+          { name: '混沌道骨', desc: '【混沌名宿】星图气血+44% · 御伤减免+9% · 闪避+8%', fx: { hpMultAdd: 0.44, dmgReduce: 0.09, dodgeChance: 0.08 } },
+          { name: '镇宙金身', desc: '【混沌名宿】星图攻击+24% · 持盾增伤+12% · 最终伤害+15%', fx: { dmgMultAdd: 0.24, shieldDmgBonus: 0.12, finalDmgPct: 0.15 } },
+        ],
+        keystone: {
+          name: '混沌永恒金身',
+          desc: '【混沌基石】独立气血 ×1.20 · 独立总攻 ×1.07 · 额外 1.5% 气血转攻击 · 减伤+10%',
+          fx: { hpMore: 0.2, dmgMore: 0.07, hpToAtkRatio: 0.015, dmgReduce: 0.1, dodgeChance: 0.08 },
+        },
+      },
+      {
+        notables: [
+          { name: '永恒血海', desc: '【永恒名宿】星图气血+58% · 吸血+8% · 溢疗转盾+15%', fx: { hpMultAdd: 0.58, lifesteal: 0.08, overhealShieldRatio: 0.15 } },
+          { name: '纪元不灭体', desc: '【永恒名宿】星图攻击+30% · 御伤减免+10% · 最终伤害+20%', fx: { dmgMultAdd: 0.3, dmgReduce: 0.1, finalDmgPct: 0.2 } },
+        ],
+        keystone: {
+          name: '永恒大道法身',
+          desc: '【永恒神格】独立气血 ×1.22 · 独立总攻 ×1.08 · 额外 1.5% 气血转攻击 · 最终伤害+22%',
+          fx: { hpMore: 0.22, dmgMore: 0.08, hpToAtkRatio: 0.015, finalDmgPct: 0.22 },
+        },
+      },
+    ],
+    fortune: [
+      {
+        notables: [
+          { name: '鸿蒙宝库', desc: '【鸿蒙名宿】星图修为灵石+55% · 掉宝+50% · 套装共鸣+16%', fx: { resMultAdd: 0.55, dropLuck: 0.5, setEffectMult: 0.16 } },
+          { name: '天道气运', desc: '【鸿蒙名宿】星图攻血+20% · 离线+60% · 最终伤害+12%', fx: { dmgMultAdd: 0.2, hpMultAdd: 0.2, offlineMultAdd: 0.6, finalDmgPct: 0.12 } },
+        ],
+        keystone: {
+          name: '鸿蒙天机圣尊',
+          desc: '【鸿蒙基石】独立总攻 ×1.06 · 独立气血 ×1.10 · 套装共鸣+22% · 离线+80% · 离线+24时',
+          fx: { dmgMore: 0.06, hpMore: 0.1, setEffectMult: 0.22, offlineMultAdd: 0.8, extraOfflineHours: 24, resMultAdd: 0.65 },
+        },
+      },
+      {
+        notables: [
+          { name: '混沌财源', desc: '【混沌名宿】星图修为灵石+72% · 掉宝+65% · 妖王双宝+10%', fx: { resMultAdd: 0.72, dropLuck: 0.65, bossDoubleLootChance: 0.1 } },
+          { name: '万界宝韵', desc: '【混沌名宿】星图攻血+26% · 套装共鸣+20% · 最终伤害+16%', fx: { dmgMultAdd: 0.26, hpMultAdd: 0.26, setEffectMult: 0.2, finalDmgPct: 0.16 } },
+        ],
+        keystone: {
+          name: '混沌气运帝尊',
+          desc: '【混沌基石】独立总攻 ×1.07 · 独立气血 ×1.12 · 套装共鸣+24% · 离线+100% · 掉宝+75%',
+          fx: { dmgMore: 0.07, hpMore: 0.12, setEffectMult: 0.24, offlineMultAdd: 1.0, dropLuck: 0.75, resMultAdd: 0.85 },
+        },
+      },
+      {
+        notables: [
+          { name: '永恒福泽', desc: '【永恒名宿】星图修为灵石+95% · 掉宝+85% · 离线+36时', fx: { resMultAdd: 0.95, dropLuck: 0.85, extraOfflineHours: 36 } },
+          { name: '纪元道韵', desc: '【永恒名宿】星图攻血+34% · 最终伤害+22% · 会伤+75%', fx: { dmgMultAdd: 0.34, hpMultAdd: 0.34, finalDmgPct: 0.22, critMult: 0.75 } },
+        ],
+        keystone: {
+          name: '永恒天机道主',
+          desc: '【永恒神格】独立总攻 ×1.08 · 独立气血 ×1.14 · 星图修为灵石+120% · 最终伤害+24%',
+          fx: { dmgMore: 0.08, hpMore: 0.14, resMultAdd: 1.2, finalDmgPct: 0.24, offlineMultAdd: 1.2 },
+        },
+      },
+    ],
+    thunder: [
+      {
+        notables: [
+          { name: '鸿蒙神雷', desc: '【鸿蒙名宿】星图神通+42% · 冷却-6% · 会心引雷+10% · 会伤+55%', fx: { skillMultAdd: 0.42, cdReduce: 0.06, critLightningChance: 0.1, critMult: 0.55 } },
+          { name: '太虚重鸣', desc: '【鸿蒙名宿】神通重鸣+8% · 返冷+8% · 最终伤害+14%', fx: { skillEchoChance: 0.08, skillCdRefundChance: 0.08, finalDmgPct: 0.14 } },
+        ],
+        keystone: {
+          name: '鸿蒙紫霄雷帝',
+          desc: '【鸿蒙基石】独立神通 ×1.18 · 独立总攻 ×1.06 · 斩神真伤+1.0% · 冷却-8%',
+          fx: { skillMore: 0.18, dmgMore: 0.06, pctHpDmg: 0.01, cdReduce: 0.08 },
+        },
+      },
+      {
+        notables: [
+          { name: '混沌天罚', desc: '【混沌名宿】星图神通+54% · 破甲+12% · 会心引雷+10% · 会伤+72%', fx: { skillMultAdd: 0.54, penetration: 0.12, critLightningChance: 0.1, critMult: 0.72 } },
+          { name: '劫雷镇界', desc: '【混沌名宿】神通重鸣+8% · 最终伤害+18% · 星图攻击+22%', fx: { skillEchoChance: 0.08, finalDmgPct: 0.18, dmgMultAdd: 0.22 } },
+        ],
+        keystone: {
+          name: '混沌寂灭雷祖',
+          desc: '【混沌基石】独立神通 ×1.20 · 独立总攻 ×1.07 · 斩神真伤+1.2% · 最终伤害+18%',
+          fx: { skillMore: 0.2, dmgMore: 0.07, pctHpDmg: 0.012, finalDmgPct: 0.18 },
+        },
+      },
+      {
+        notables: [
+          { name: '永恒雷海', desc: '【永恒名宿】星图神通+70% · 冷却-8% · 会伤+90% · 会心+8%', fx: { skillMultAdd: 0.7, cdReduce: 0.08, critMult: 0.9, critChance: 0.08 } },
+          { name: '纪元神霄律', desc: '【永恒名宿】破甲+15% · 最终伤害+22% · 星图攻击+30%', fx: { penetration: 0.15, finalDmgPct: 0.22, dmgMultAdd: 0.3 } },
+        ],
+        keystone: {
+          name: '永恒神霄天尊',
+          desc: '【永恒神格】独立神通 ×1.22 · 独立总攻 ×1.08 · 斩神真伤+1.5% · 最终伤害+25%',
+          fx: { skillMore: 0.22, dmgMore: 0.08, pctHpDmg: 0.015, finalDmgPct: 0.25 },
+        },
+      },
+    ],
+  };
+
+  const outerDualSpecs: Array<[
+    { name: string; desc: string; fx: TalentEffects; notA: NodeSpec; notB: NodeSpec },
+    { name: string; desc: string; fx: TalentEffects; notA: NodeSpec; notB: NodeSpec },
+    { name: string; desc: string; fx: TalentEffects; notA: NodeSpec; notB: NodeSpec }
+  ]> = [
+    [
+      {
+        name: '鸿蒙剑兽',
+        desc: '【鸿蒙双修】独立总攻 ×1.08 · 独立灵兽 ×1.12 · 最终伤害+12%',
+        fx: { dmgMore: 0.08, petMore: 0.12, finalDmgPct: 0.12 },
+        notA: { name: '鸿蒙剑契', desc: '【鸿蒙名宿】星图攻击+20% · 灵兽攻速+6% · 会伤+48%', fx: { dmgMultAdd: 0.2, petSpeedBoost: 0.06, critMult: 0.48 } },
+        notB: { name: '鸿蒙兽锋', desc: '【鸿蒙名宿】星图灵兽+34% · 破甲+8% · 对妖王增伤+10%', fx: { petMultAdd: 0.34, penetration: 0.08, bossDmgBonus: 0.1 } },
+      },
+      {
+        name: '混沌剑兽',
+        desc: '【混沌双修】独立总攻 ×1.10 · 独立灵兽 ×1.14 · 最终伤害+16%',
+        fx: { dmgMore: 0.1, petMore: 0.14, finalDmgPct: 0.16 },
+        notA: { name: '混沌御剑', desc: '【混沌名宿】星图攻击+26% · 攻速+12% · 破甲+10%', fx: { dmgMultAdd: 0.26, atkSpeed: 0.12, penetration: 0.1 } },
+        notB: { name: '混沌兽阵', desc: '【混沌名宿】星图灵兽+44% · 会伤+62% · 对妖王增伤+12%', fx: { petMultAdd: 0.44, critMult: 0.62, bossDmgBonus: 0.12 } },
+      },
+      {
+        name: '永恒剑兽道',
+        desc: '【永恒双修】独立总攻 ×1.12 · 独立灵兽 ×1.16 · 最终伤害+22%',
+        fx: { dmgMore: 0.12, petMore: 0.16, finalDmgPct: 0.22 },
+        notA: { name: '永恒灵剑', desc: '【永恒名宿】星图攻击+34% · 最终伤害+18% · 攻速+14%', fx: { dmgMultAdd: 0.34, finalDmgPct: 0.18, atkSpeed: 0.14 } },
+        notB: { name: '永恒万兽', desc: '【永恒名宿】星图灵兽+58% · 会伤+80% · 破甲+12%', fx: { petMultAdd: 0.58, critMult: 0.8, penetration: 0.12 } },
+      },
+    ],
+    [
+      {
+        name: '鸿蒙兽体',
+        desc: '【鸿蒙双修】独立气血 ×1.12 · 独立灵兽 ×1.12 · 减伤+8%',
+        fx: { hpMore: 0.12, petMore: 0.12, dmgReduce: 0.08 },
+        notA: { name: '鸿蒙血躯', desc: '【鸿蒙名宿】星图气血+30% · 吸血+6% · 持盾增伤+10%', fx: { hpMultAdd: 0.3, lifesteal: 0.06, shieldDmgBonus: 0.1 } },
+        notB: { name: '鸿蒙兽骨', desc: '【鸿蒙名宿】星图灵兽+34% · 减伤+6% · 星图攻击+16%', fx: { petMultAdd: 0.34, dmgReduce: 0.06, dmgMultAdd: 0.16 } },
+      },
+      {
+        name: '混沌兽体',
+        desc: '【混沌双修】独立气血 ×1.14 · 独立灵兽 ×1.14 · 最终伤害+15%',
+        fx: { hpMore: 0.14, petMore: 0.14, finalDmgPct: 0.15 },
+        notA: { name: '混沌镇血', desc: '【混沌名宿】星图气血+40% · 减伤+8% · 闪避+6%', fx: { hpMultAdd: 0.4, dmgReduce: 0.08, dodgeChance: 0.06 } },
+        notB: { name: '混沌灵躯', desc: '【混沌名宿】星图灵兽+44% · 吸血+7% · 星图攻击+22%', fx: { petMultAdd: 0.44, lifesteal: 0.07, dmgMultAdd: 0.22 } },
+      },
+      {
+        name: '永恒兽体道',
+        desc: '【永恒双修】独立气血 ×1.16 · 独立灵兽 ×1.16 · 独立总攻 ×1.08',
+        fx: { hpMore: 0.16, petMore: 0.16, dmgMore: 0.08 },
+        notA: { name: '永恒金刚', desc: '【永恒名宿】星图气血+54% · 减伤+10% · 最终伤害+18%', fx: { hpMultAdd: 0.54, dmgReduce: 0.1, finalDmgPct: 0.18 } },
+        notB: { name: '永恒祖血', desc: '【永恒名宿】星图灵兽+58% · 吸血+8% · 星图攻击+28%', fx: { petMultAdd: 0.58, lifesteal: 0.08, dmgMultAdd: 0.28 } },
+      },
+    ],
+    [
+      {
+        name: '鸿蒙财体',
+        desc: '【鸿蒙双修】独立气血 ×1.12 · 套装共鸣+18% · 星图修为灵石+50%',
+        fx: { hpMore: 0.12, setEffectMult: 0.18, resMultAdd: 0.5 },
+        notA: { name: '鸿蒙聚气', desc: '【鸿蒙名宿】星图气血+30% · 星图修为灵石+45% · 掉宝+38%', fx: { hpMultAdd: 0.3, resMultAdd: 0.45, dropLuck: 0.38 } },
+        notB: { name: '鸿蒙金福', desc: '【鸿蒙名宿】星图攻血+18% · 减伤+6% · 离线+50%', fx: { dmgMultAdd: 0.18, hpMultAdd: 0.18, dmgReduce: 0.06, offlineMultAdd: 0.5 } },
+      },
+      {
+        name: '混沌财体',
+        desc: '【混沌双修】独立气血 ×1.14 · 独立总攻 ×1.06 · 套装共鸣+20% · 星图修为灵石+68%',
+        fx: { hpMore: 0.14, dmgMore: 0.06, setEffectMult: 0.2, resMultAdd: 0.68 },
+        notA: { name: '混沌道福', desc: '【混沌名宿】星图气血+40% · 星图修为灵石+62% · 掉宝+52%', fx: { hpMultAdd: 0.4, resMultAdd: 0.62, dropLuck: 0.52 } },
+        notB: { name: '混沌宝体', desc: '【混沌名宿】星图攻血+24% · 最终伤害+15% · 离线+65%', fx: { dmgMultAdd: 0.24, hpMultAdd: 0.24, finalDmgPct: 0.15, offlineMultAdd: 0.65 } },
+      },
+      {
+        name: '永恒财体道',
+        desc: '【永恒双修】独立气血 ×1.16 · 独立总攻 ×1.08 · 星图修为灵石+95% · 最终伤害+20%',
+        fx: { hpMore: 0.16, dmgMore: 0.08, resMultAdd: 0.95, finalDmgPct: 0.2 },
+        notA: { name: '永恒道财', desc: '【永恒名宿】星图修为灵石+85% · 掉宝+72% · 星图气血+52%', fx: { resMultAdd: 0.85, dropLuck: 0.72, hpMultAdd: 0.52 } },
+        notB: { name: '永恒福身', desc: '【永恒名宿】星图攻血+32% · 减伤+9% · 最终伤害+20%', fx: { dmgMultAdd: 0.32, hpMultAdd: 0.32, dmgReduce: 0.09, finalDmgPct: 0.2 } },
+      },
+    ],
+    [
+      {
+        name: '鸿蒙雷机',
+        desc: '【鸿蒙双修】独立神通 ×1.12 · 套装共鸣+16% · 掉宝+45% · 星图修为灵石+50%',
+        fx: { skillMore: 0.12, setEffectMult: 0.16, dropLuck: 0.45, resMultAdd: 0.5 },
+        notA: { name: '鸿蒙雷财', desc: '【鸿蒙名宿】星图神通+36% · 掉宝+42% · 冷却-5%', fx: { skillMultAdd: 0.36, dropLuck: 0.42, cdReduce: 0.05 } },
+        notB: { name: '鸿蒙天演', desc: '【鸿蒙名宿】星图修为灵石+48% · 最终伤害+12% · 会伤+48%', fx: { resMultAdd: 0.48, finalDmgPct: 0.12, critMult: 0.48 } },
+      },
+      {
+        name: '混沌雷机',
+        desc: '【混沌双修】独立神通 ×1.14 · 独立总攻 ×1.06 · 套装共鸣+20% · 掉宝+60%',
+        fx: { skillMore: 0.14, dmgMore: 0.06, setEffectMult: 0.2, dropLuck: 0.6 },
+        notA: { name: '混沌紫宝', desc: '【混沌名宿】星图神通+48% · 掉宝+55% · 破甲+10%', fx: { skillMultAdd: 0.48, dropLuck: 0.55, penetration: 0.1 } },
+        notB: { name: '混沌法机', desc: '【混沌名宿】星图修为灵石+64% · 最终伤害+16% · 冷却-6%', fx: { resMultAdd: 0.64, finalDmgPct: 0.16, cdReduce: 0.06 } },
+      },
+      {
+        name: '永恒雷机道',
+        desc: '【永恒双修】独立神通 ×1.16 · 独立总攻 ×1.08 · 星图修为灵石+95% · 最终伤害+22%',
+        fx: { skillMore: 0.16, dmgMore: 0.08, resMultAdd: 0.95, finalDmgPct: 0.22 },
+        notA: { name: '永恒雷韵', desc: '【永恒名宿】星图神通+64% · 会伤+80% · 破甲+12%', fx: { skillMultAdd: 0.64, critMult: 0.8, penetration: 0.12 } },
+        notB: { name: '永恒天宝', desc: '【永恒名宿】星图修为灵石+85% · 掉宝+75% · 最终伤害+20%', fx: { resMultAdd: 0.85, dropLuck: 0.75, finalDmgPct: 0.2 } },
+      },
+    ],
+    [
+      {
+        name: '鸿蒙雷剑',
+        desc: '【鸿蒙双修】独立总攻 ×1.08 · 独立神通 ×1.12 · 最终伤害+14%',
+        fx: { dmgMore: 0.08, skillMore: 0.12, finalDmgPct: 0.14 },
+        notA: { name: '鸿蒙剑雷', desc: '【鸿蒙名宿】星图攻击+20% · 会心+5% · 破甲+9%', fx: { dmgMultAdd: 0.2, critChance: 0.05, penetration: 0.09 } },
+        notB: { name: '鸿蒙霄刃', desc: '【鸿蒙名宿】星图神通+36% · 会伤+55% · 攻速+10%', fx: { skillMultAdd: 0.36, critMult: 0.55, atkSpeed: 0.1 } },
+      },
+      {
+        name: '混沌雷剑',
+        desc: '【混沌双修】独立总攻 ×1.10 · 独立神通 ×1.14 · 最终伤害+18%',
+        fx: { dmgMore: 0.1, skillMore: 0.14, finalDmgPct: 0.18 },
+        notA: { name: '混沌斩雷', desc: '【混沌名宿】星图攻击+26% · 破甲+12% · 冷却-6%', fx: { dmgMultAdd: 0.26, penetration: 0.12, cdReduce: 0.06 } },
+        notB: { name: '混沌神锋', desc: '【混沌名宿】星图神通+48% · 会伤+70% · 最终伤害+16%', fx: { skillMultAdd: 0.48, critMult: 0.7, finalDmgPct: 0.16 } },
+      },
+      {
+        name: '永恒雷剑道',
+        desc: '【永恒双修】独立总攻 ×1.12 · 独立神通 ×1.16 · 最终伤害+24% · 会伤+100%',
+        fx: { dmgMore: 0.12, skillMore: 0.16, finalDmgPct: 0.24, critMult: 1.0 },
+        notA: { name: '永恒剑霄', desc: '【永恒名宿】星图攻击+34% · 会心+8% · 攻速+14%', fx: { dmgMultAdd: 0.34, critChance: 0.08, atkSpeed: 0.14 } },
+        notB: { name: '永恒雷锋', desc: '【永恒名宿】星图神通+64% · 破甲+15% · 最终伤害+22%', fx: { skillMultAdd: 0.64, penetration: 0.15, finalDmgPct: 0.22 } },
+      },
+    ],
+  ];
+
+  // 外三环结构化生成：7 环 130 星 + 8 环 140 星 + 9 环 160 星 = 430 星（全星图共 1,006 星）
+  const outerRingConfigs = [
+    {
+      ring: 7,
+      tag: 'hm',
+      rIn: 2030,
+      rMid: 2130,
+      rNot: 2150,
+      rOut: 2230,
+      rKey: 2300,
+      rBrIn: 2070,
+      rBrNot: 2160,
+      rBrMid: 2220,
+      rBrKey: 2285,
+      extraWingPair: false,
+      extraBridgePair: false,
+    },
+    {
+      ring: 8,
+      tag: 'ch',
+      rIn: 2430,
+      rMid: 2540,
+      rNot: 2560,
+      rOut: 2645,
+      rKey: 2720,
+      rBrIn: 2475,
+      rBrNot: 2570,
+      rBrMid: 2635,
+      rBrKey: 2705,
+      extraWingPair: true,
+      extraBridgePair: false,
+    },
+    {
+      ring: 9,
+      tag: 'et',
+      rIn: 2850,
+      rMid: 2965,
+      rNot: 2985,
+      rOut: 3085,
+      rKey: 3180,
+      rBrIn: 2895,
+      rBrNot: 2995,
+      rBrMid: 3075,
+      rBrKey: 3155,
+      extraWingPair: true,
+      extraBridgePair: true,
+    },
+  ] as const;
+
+  let prevSecKeys = primKeyIds;
+  let prevSecLefts = primLeftAnchors;
+  let prevSecRights = primRightAnchors;
+  let prevBridgeAnchors = haloBridgeIds;
+
+  for (let rIdx = 0; rIdx < outerRingConfigs.length; rIdx += 1) {
+    const cfg = outerRingConfigs[rIdx];
+    const curSecKeys: string[] = [];
+    const curSecLefts: string[] = [];
+    const curSecRights: string[] = [];
+    const curWingLefts: string[] = [];
+    const curWingRights: string[] = [];
+    const curBridgeKeys: string[] = [];
+
+    for (let i = 0; i < 5; i += 1) {
+      const bp = BLUEPRINTS[i];
+      const sec = bp.id;
+      const a = bp.angleDeg;
+      const spec = outerSectorSpecs[sec][rIdx];
+      let mv = rIdx * 7 + i * 3;
+
+      const l0 = addMinor(`${cfg.tag}_${sec}_m0`, sec, cfg.rIn, a - 15, cfg.ring, mv++);
+      const l1 = addMinor(`${cfg.tag}_${sec}_m1`, sec, cfg.rIn + 10, a - 6, cfg.ring, mv++);
+      const l2 = addMinor(`${cfg.tag}_${sec}_m2`, sec, cfg.rMid, a - 21, cfg.ring, mv++);
+      const l3 = addMinor(`${cfg.tag}_${sec}_m3`, sec, cfg.rMid + 10, a - 9, cfg.ring, mv++);
+      const l4 = addMinor(`${cfg.tag}_${sec}_m4`, sec, cfg.rOut, a - 17, cfg.ring, mv++);
+      const l5 = addMinor(`${cfg.tag}_${sec}_m5`, sec, cfg.rOut + 10, a - 7, cfg.ring, mv++);
+      const l6 = addMinor(`${cfg.tag}_${sec}_m6`, sec, cfg.rIn + 55, a - 19, cfg.ring, mv++);
+      const pN0 = polar(cfg.rNot, a - 15);
+      const n0 = addNode(`${cfg.tag}_${sec}_n0`, spec.notables[0].name, sec, 'notable', pN0.x, pN0.y, spec.notables[0].desc, spec.notables[0].fx);
+
+      const r0 = addMinor(`${cfg.tag}_${sec}_m7`, sec, cfg.rIn, a + 15, cfg.ring, mv++);
+      const r1 = addMinor(`${cfg.tag}_${sec}_m8`, sec, cfg.rIn + 10, a + 6, cfg.ring, mv++);
+      const r2 = addMinor(`${cfg.tag}_${sec}_m9`, sec, cfg.rMid, a + 21, cfg.ring, mv++);
+      const r3 = addMinor(`${cfg.tag}_${sec}_m10`, sec, cfg.rMid + 10, a + 9, cfg.ring, mv++);
+      const r4 = addMinor(`${cfg.tag}_${sec}_m11`, sec, cfg.rOut, a + 17, cfg.ring, mv++);
+      const r5 = addMinor(`${cfg.tag}_${sec}_m12`, sec, cfg.rOut + 10, a + 7, cfg.ring, mv++);
+      const r6 = addMinor(`${cfg.tag}_${sec}_m13`, sec, cfg.rIn + 55, a + 19, cfg.ring, mv++);
+      const pN1 = polar(cfg.rNot, a + 15);
+      const n1 = addNode(`${cfg.tag}_${sec}_n1`, spec.notables[1].name, sec, 'notable', pN1.x, pN1.y, spec.notables[1].desc, spec.notables[1].fx);
+
+      let extraL: string | null = null;
+      let extraR: string | null = null;
+      if (cfg.extraWingPair) {
+        extraL = addMinor(`${cfg.tag}_${sec}_m14`, sec, cfg.rOut + 30, a - 22, cfg.ring, mv++);
+        extraR = addMinor(`${cfg.tag}_${sec}_m15`, sec, cfg.rOut + 30, a + 22, cfg.ring, mv++);
+      }
+      let crownL: string | null = null;
+      let crownR: string | null = null;
+      if (cfg.ring === 9) {
+        crownL = addMinor(`${cfg.tag}_${sec}_m16`, sec, cfg.rKey - 25, a - 12, cfg.ring, mv++);
+        crownR = addMinor(`${cfg.tag}_${sec}_m17`, sec, cfg.rKey - 25, a + 12, cfg.ring, mv++);
+      }
+
+      const pKey = polar(cfg.rKey, a);
+      const keyId = addNode(`${cfg.tag}_${sec}_key`, spec.keystone.name, sec, 'keystone', pKey.x, pKey.y, spec.keystone.desc, spec.keystone.fx);
+
+      curSecKeys.push(keyId);
+      curSecLefts.push(l4);
+      curSecRights.push(r4);
+      curWingLefts.push(extraL ?? l2);
+      curWingRights.push(extraR ?? r2);
+
+      // 与上一环稳固多路连通
+      link(prevSecKeys[i], l0);
+      link(prevSecKeys[i], l1);
+      link(prevSecKeys[i], r0);
+      link(prevSecKeys[i], r1);
+      link(prevSecLefts[i], l0);
+      link(prevSecRights[i], r0);
+
+      // 左翼编织
+      link(l0, l6);
+      link(l6, l2);
+      link(l0, n0);
+      link(l1, l3);
+      link(l2, n0);
+      link(l3, n0);
+      link(n0, l4);
+      link(l3, l5);
+      link(l4, l5);
+      link(l5, keyId);
+      if (extraL) {
+        link(l2, extraL);
+        link(l4, extraL);
+      }
+      if (crownL) {
+        link(l4, crownL);
+        link(crownL, keyId);
+      } else {
+        link(l4, keyId);
+      }
+
+      // 右翼编织
+      link(r0, r6);
+      link(r6, r2);
+      link(r0, n1);
+      link(r1, r3);
+      link(r2, n1);
+      link(r3, n1);
+      link(n1, r4);
+      link(r3, r5);
+      link(r4, r5);
+      link(r5, keyId);
+      if (extraR) {
+        link(r2, extraR);
+        link(r4, extraR);
+      }
+      if (crownR) {
+        link(r4, crownR);
+        link(crownR, keyId);
+      } else {
+        link(r4, keyId);
+      }
+    }
+
+    // 外环五大跨界双修星轮（形成饱满闭环星带）
+    for (let i = 0; i < 5; i += 1) {
+      const next = (i + 1) % 5;
+      const secA = BLUEPRINTS[i].id;
+      const secB = BLUEPRINTS[next].id;
+      const midAngle = BLUEPRINTS[i].angleDeg + 36;
+      const ds = outerDualSpecs[i][rIdx];
+      let mv = rIdx * 11 + i * 5;
+
+      const bm0 = addMinor(`${cfg.tag}_dual_${i}_m0`, secA, cfg.rBrIn, midAngle - 9, cfg.ring, mv++);
+      const bm1 = addMinor(`${cfg.tag}_dual_${i}_m1`, secB, cfg.rBrIn, midAngle + 9, cfg.ring, mv++);
+      const bm2 = addMinor(`${cfg.tag}_dual_${i}_m2`, secA, cfg.rBrMid, midAngle - 11, cfg.ring, mv++);
+      const bm3 = addMinor(`${cfg.tag}_dual_${i}_m3`, secB, cfg.rBrMid, midAngle + 11, cfg.ring, mv++);
+      const bm4 = addMinor(`${cfg.tag}_dual_${i}_m4`, secA, cfg.rBrKey - 20, midAngle - 7, cfg.ring, mv++);
+      const bm5 = addMinor(`${cfg.tag}_dual_${i}_m5`, secB, cfg.rBrKey - 20, midAngle + 7, cfg.ring, mv++);
+
+      let bm6: string | null = null;
+      let bm7: string | null = null;
+      if (cfg.extraBridgePair) {
+        bm6 = addMinor(`${cfg.tag}_dual_${i}_m6`, secA, cfg.rKey - 10, midAngle - 11, cfg.ring, mv++);
+        bm7 = addMinor(`${cfg.tag}_dual_${i}_m7`, secB, cfg.rKey - 10, midAngle + 11, cfg.ring, mv++);
+      }
+
+      const pNA = polar(cfg.rBrNot, midAngle - 6);
+      const pNB = polar(cfg.rBrNot, midAngle + 6);
+      const pDKey = polar(cfg.rBrKey, midAngle);
+      const dNA = addNode(`${cfg.tag}_dual_${i}_na`, ds.notA.name, secA, 'notable', pNA.x, pNA.y, ds.notA.desc, ds.notA.fx);
+      const dNB = addNode(`${cfg.tag}_dual_${i}_nb`, ds.notB.name, secB, 'notable', pNB.x, pNB.y, ds.notB.desc, ds.notB.fx);
+      const dKey = addNode(`${cfg.tag}_dual_${i}_key`, ds.name, secA, 'keystone', pDKey.x, pDKey.y, ds.desc, ds.fx);
+      curBridgeKeys.push(dKey);
+
+      link(prevBridgeAnchors[i], bm0);
+      link(prevBridgeAnchors[i], bm1);
+      link(bm0, dNA);
+      link(bm1, dNB);
+      link(dNA, dNB);
+      link(curWingRights[i], bm2);
+      link(bm2, dNA);
+      link(curWingLefts[next], bm3);
+      link(bm3, dNB);
+      link(dNA, dKey);
+      link(dNB, dKey);
+      link(bm2, bm4);
+      link(bm4, dKey);
+      link(bm3, bm5);
+      link(bm5, dKey);
+      if (bm6 && bm7) {
+        link(bm4, bm6);
+        link(bm6, curSecKeys[i]);
+        link(bm5, bm7);
+        link(bm7, curSecKeys[next]);
+      }
+    }
+
+    prevSecKeys = curSecKeys;
+    prevSecLefts = curSecLefts;
+    prevSecRights = curSecRights;
+    prevBridgeAnchors = curBridgeKeys;
   }
 
   const byId = new Map<string, TalentNodeDef>();
