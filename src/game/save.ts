@@ -43,11 +43,19 @@ import type {
 } from './types';
 
 const STORAGE_KEY = 'moyu_xiuxian_save_v1';
+let pendingStarRefundNoticePoints = 0;
+
+/** 读取并清空最近一次旧档升级（v1~v5 -> v6 九环星图）触发的全额返点提示点数 */
+export function consumeLastStarRefundNotice(): number {
+  const pts = pendingStarRefundNoticePoints;
+  pendingStarRefundNoticePoints = 0;
+  return pts;
+}
 
 export function createInitialSave(): SaveData {
   const now = Date.now();
   return {
-    version: 5,
+    version: 6,
     daoName: '摸鱼散修',
     playerLevel: 1,
     tribulationStage: 0,
@@ -199,6 +207,7 @@ function sanitizeSave(raw: unknown): SaveData {
   const isLegacyV1 = rawVersion === 1;
   const needsSlotStarMigration = rawVersion < 4;
   const needsV5TalentComp = rawVersion < 5;
+  const needsV6StarRefund = rawVersion < 6;
 
   const now = Date.now();
   const sanitizeItem = (it: SaveData['bag'][number] | null | undefined) => {
@@ -416,6 +425,20 @@ function sanitizeSave(raw: unknown): SaveData {
     }
   }
 
+  let rawChaosInfusion = safeInt(obj.chaosInfusion, 0, 0, 100000);
+
+  // v1~v5 旧版星图 -> v6 九环千星星图：全额返还已消耗的星图与混沌道果点数，由玩家按新星图重新规划
+  if (needsV6StarRefund && (talentSet.size > 1 || rawChaosInfusion > 0)) {
+    talentSet = new Set<string>(['origin']);
+    rawChaosInfusion = 0;
+    const refundedTotal = getTotalTalentPoints(
+      makeBudgetProbe(['origin'], migrationTalentBonus)
+    );
+    if (refundedTotal > 0) {
+      pendingStarRefundNoticePoints = refundedTotal;
+    }
+  }
+
   const talentNodes = Array.from(talentSet);
   const talentPreview = computeTalentBonuses({ ...fresh, talentNodes });
   const maxSkillSlots = getMaxEquippedSkills(talentPreview.maxSkillsBonus);
@@ -479,7 +502,6 @@ function sanitizeSave(raw: unknown): SaveData {
       ? rawTrialMode
       : 'auto_next';
 
-  const rawChaosInfusion = safeInt(obj.chaosInfusion, 0, 0, 100000);
   const rawWish = obj.forgeWishSet;
   const forgeWishSet =
     typeof rawWish === 'string' && (GEAR_SET_ORDER as readonly string[]).includes(rawWish)
@@ -563,7 +585,7 @@ function sanitizeSave(raw: unknown): SaveData {
   const merged: SaveData = {
     ...fresh,
     ...(obj as Partial<SaveData>),
-    version: 5,
+    version: 6,
     daoName,
     playerLevel,
     tribulationStage,
@@ -670,7 +692,7 @@ export function loadSave(): SaveData {
     const sanitized = sanitizeSave(parsed);
     if (clockRolledBack) {
       writeSave(sanitized, false);
-    } else if (rawVersion < 5) {
+    } else if (rawVersion < 6) {
       writeSave(sanitized, true);
     }
     return sanitized;
@@ -735,7 +757,8 @@ export function importSaveCode(code: string): SaveData | null {
         parsed.version !== 2 &&
         parsed.version !== 3 &&
         parsed.version !== 4 &&
-        parsed.version !== 5)
+        parsed.version !== 5 &&
+        parsed.version !== 6)
     ) {
       return null;
     }

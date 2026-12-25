@@ -1,3 +1,4 @@
+import { roundToNiceStep } from '../game/combat';
 import { SECRET_REALMS } from '../game/data';
 
 function clampFloor(value: number, maxFloor: number): number {
@@ -5,6 +6,12 @@ function clampFloor(value: number, maxFloor: number): number {
   if (!Number.isFinite(n)) return 1;
   return Math.max(1, Math.min(maxFloor, n));
 }
+
+function calcPctTargetFloor(pct: number, maxFloor: number): number {
+  return clampFloor(Math.round((maxFloor * pct) / 100), maxFloor);
+}
+
+const PCT_PRESETS = [10, 25, 50, 75, 90, 95] as const;
 
 export class FloorJumpModal {
   private mountedHost: HTMLElement | null = null;
@@ -37,15 +44,50 @@ export class FloorJumpModal {
 
     const atMin = safeCurrent <= 1;
     const atMax = safeCurrent >= safeMax;
+    const usePctSteps = safeMax > 500;
+    const smallStep = usePctSteps ? Math.max(10, roundToNiceStep(safeMax * 0.01)) : 10;
+    const bigStep = usePctSteps ? Math.max(smallStep * 2, roundToNiceStep(safeMax * 0.1)) : 100;
 
-    const quickSteps: Array<{ label: string; target: number; disabled: boolean; tone?: string }> = [
-      { label: '回第1层', target: 1, disabled: atMin },
-      { label: '-100', target: Math.max(1, safeCurrent - 100), disabled: atMin },
-      { label: '-10', target: Math.max(1, safeCurrent - 10), disabled: atMin },
-      { label: '+10', target: Math.min(safeMax, safeCurrent + 10), disabled: atMax },
-      { label: '+100', target: Math.min(safeMax, safeCurrent + 100), disabled: atMax },
-      { label: '直达最高层', target: safeMax, disabled: atMax, tone: 'gold' },
+    const quickSteps: Array<{ label: string; target: number; disabled: boolean; tone?: string; title: string }> = [
+      { label: '回第1层', target: 1, disabled: atMin, title: '回到第 1 层' },
+      {
+        label: usePctSteps ? '-10%' : '-100',
+        target: Math.max(1, safeCurrent - bigStep),
+        disabled: atMin,
+        title: `后退 ${bigStep} 层（至第 ${Math.max(1, safeCurrent - bigStep)} 层）`,
+      },
+      {
+        label: usePctSteps ? '-1%' : '-10',
+        target: Math.max(1, safeCurrent - smallStep),
+        disabled: atMin,
+        title: `后退 ${smallStep} 层（至第 ${Math.max(1, safeCurrent - smallStep)} 层）`,
+      },
+      {
+        label: usePctSteps ? '+1%' : '+10',
+        target: Math.min(safeMax, safeCurrent + smallStep),
+        disabled: atMax,
+        title: `前进 ${smallStep} 层（至第 ${Math.min(safeMax, safeCurrent + smallStep)} 层）`,
+      },
+      {
+        label: usePctSteps ? '+10%' : '+100',
+        target: Math.min(safeMax, safeCurrent + bigStep),
+        disabled: atMax,
+        title: `前进 ${bigStep} 层（至第 ${Math.min(safeMax, safeCurrent + bigStep)} 层）`,
+      },
+      { label: '直达最高层', target: safeMax, disabled: atMax, tone: 'gold', title: `直达第 ${safeMax} 层` },
     ];
+
+    const pctButtons = PCT_PRESETS.map((pct) => {
+      const target = calcPctTargetFloor(pct, safeMax);
+      return {
+        pct,
+        target,
+        isCurrent: target === safeCurrent,
+        floorLabel: `第${target}层`,
+      };
+    });
+
+    const curPct = Math.max(1, Math.min(100, Math.round((safeCurrent / safeMax) * 100)));
 
     const realmStates = SECRET_REALMS.map((realm, idx) => {
       const baseFloor = idx * 10 + 1;
@@ -60,9 +102,12 @@ export class FloorJumpModal {
       return { realm, unlocked, targetFloor, isCurrent, floorLabel, tooltip };
     });
 
-    const badgeText = `当前第 ${safeCurrent} 层 / 最高已达第 ${safeMax} 层`;
+    const badgeText = `当前第 ${safeCurrent} 层 (${curPct}%) / 最高第 ${safeMax} 层`;
+    const maxCycleNum = Math.floor((safeMax - 1) / cycleSpan) + 1;
     const realmSubText =
-      safeMax > cycleSpan ? '已自动定位各秘境最高已解锁轮回层' : '每 10 层切换一处秘境';
+      safeMax > cycleSpan
+        ? `已达第 ${maxCycleNum} 轮秘境 · 自动定位最新轮回层`
+        : '每 10 层切换一处秘境';
 
     const existingBackdrop = host.querySelector<HTMLElement>('[data-fj-backdrop]');
     if (this.mountedHost === host && existingBackdrop) {
@@ -76,18 +121,32 @@ export class FloorJumpModal {
         const btn = quickBtns[idx];
         if (!btn) return;
         const targetStr = String(step.target);
+        if (btn.textContent?.trim() !== step.label) btn.textContent = step.label;
         if (btn.dataset.fjTarget !== targetStr) btn.dataset.fjTarget = targetStr;
+        if (btn.title !== step.title) btn.title = step.title;
         if (btn.disabled !== step.disabled) btn.disabled = step.disabled;
       });
 
+      const pctBtns = existingBackdrop.querySelectorAll<HTMLButtonElement>('[data-fj-pcts] [data-fj-target]');
+      pctButtons.forEach((p, idx) => {
+        const btn = pctBtns[idx];
+        if (!btn) return;
+        const targetStr = String(p.target);
+        if (btn.dataset.fjTarget !== targetStr) btn.dataset.fjTarget = targetStr;
+        btn.classList.toggle('current', p.isCurrent);
+        if (btn.disabled !== p.isCurrent) btn.disabled = p.isCurrent;
+        const flEl = btn.querySelector<HTMLElement>('.fj-pct-floor');
+        if (flEl && flEl.textContent !== p.floorLabel) flEl.textContent = p.floorLabel;
+      });
+
       const inputEl = existingBackdrop.querySelector<HTMLInputElement>('[data-fj-input]');
-      if (inputEl) {
-        const maxStr = String(safeMax);
-        if (inputEl.max !== maxStr) inputEl.max = maxStr;
-        if (document.activeElement !== inputEl) {
-          const curStr = String(safeCurrent);
-          if (inputEl.value !== curStr) inputEl.value = curStr;
-        }
+      const sliderEl = existingBackdrop.querySelector<HTMLInputElement>('[data-fj-slider]');
+      const sliderValEl = existingBackdrop.querySelector<HTMLElement>('[data-fj-slider-val]');
+      if (inputEl && document.activeElement !== inputEl && document.activeElement !== sliderEl) {
+        const curStr = String(safeCurrent);
+        if (inputEl.value !== curStr) inputEl.value = curStr;
+        if (sliderEl && sliderEl.value !== String(curPct)) sliderEl.value = String(curPct);
+        if (sliderValEl) sliderValEl.textContent = `${curPct}%`;
       }
 
       const realmSubEl = existingBackdrop.querySelector<HTMLElement>('[data-fj-realm-sub]');
@@ -121,8 +180,19 @@ export class FloorJumpModal {
     const quickBtnsHtml = quickSteps
       .map(
         (step) => `
-        <button class="act-btn floor-step-btn ${step.tone ?? ''}" type="button" data-fj-target="${step.target}" ${step.disabled ? 'disabled' : ''}>
+        <button class="act-btn floor-step-btn ${step.tone ?? ''}" type="button" data-fj-target="${step.target}" title="${step.title}" ${step.disabled ? 'disabled' : ''}>
           ${step.label}
+        </button>
+      `
+      )
+      .join('');
+
+    const pctBtnsHtml = pctButtons
+      .map(
+        (p) => `
+        <button class="floor-pct-btn ${p.isCurrent ? 'current' : ''}" type="button" data-fj-target="${p.target}" ${p.isCurrent ? 'disabled' : ''}>
+          <strong class="mono">${p.pct}%</strong>
+          <small class="fj-pct-floor mono">${p.floorLabel}</small>
         </button>
       `
       )
@@ -161,19 +231,38 @@ export class FloorJumpModal {
             ${quickBtnsHtml}
           </div>
 
+          <div class="floor-jump-pct-grid" data-fj-pcts>
+            ${pctBtnsHtml}
+          </div>
+
           <form class="floor-jump-input-row" data-fj-form>
-            <label class="floor-jump-input-label" for="floor-jump-number">直达层数</label>
-            <input
-              id="floor-jump-number"
-              class="floor-jump-input mono"
-              type="number"
-              inputmode="numeric"
-              min="1"
-              max="${safeMax}"
-              value="${safeCurrent}"
-              data-fj-input
-            />
-            <button class="act-btn primary" type="submit" data-fj-submit>跳转</button>
+            <div class="floor-jump-slider-wrap">
+              <span class="floor-jump-input-label">按比例</span>
+              <input
+                class="floor-jump-slider"
+                type="range"
+                min="1"
+                max="100"
+                step="1"
+                value="${curPct}"
+                data-fj-slider
+                aria-label="按百分比选择层数"
+              />
+              <span class="floor-jump-slider-val mono" data-fj-slider-val>${curPct}%</span>
+            </div>
+            <div class="floor-jump-direct-wrap">
+              <label class="floor-jump-input-label" for="floor-jump-number">直达</label>
+              <input
+                id="floor-jump-number"
+                class="floor-jump-input mono"
+                type="text"
+                inputmode="decimal"
+                placeholder="层数或如 60%"
+                value="${safeCurrent}"
+                data-fj-input
+              />
+              <button class="act-btn primary" type="submit" data-fj-submit>跳转</button>
+            </div>
           </form>
 
           <div class="floor-realm-section">
@@ -225,10 +314,44 @@ export class FloorJumpModal {
     });
 
     const inputEl = host.querySelector<HTMLInputElement>('[data-fj-input]');
+    const sliderEl = host.querySelector<HTMLInputElement>('[data-fj-slider]');
+    const sliderValEl = host.querySelector<HTMLElement>('[data-fj-slider-val]');
+
+    sliderEl?.addEventListener('input', () => {
+      const pct = Math.max(1, Math.min(100, Number(sliderEl.value) || 1));
+      const target = calcPctTargetFloor(pct, this.safeMax);
+      if (sliderValEl) sliderValEl.textContent = `${pct}%`;
+      if (inputEl) inputEl.value = String(target);
+    });
+
+    inputEl?.addEventListener('input', () => {
+      const rawText = inputEl.value.trim();
+      let target = NaN;
+      if (rawText.endsWith('%')) {
+        const p = Number(rawText.slice(0, -1));
+        if (Number.isFinite(p)) target = calcPctTargetFloor(Math.max(1, Math.min(100, p)), this.safeMax);
+      } else {
+        target = Number(rawText);
+      }
+      if (Number.isFinite(target) && target >= 1) {
+        const pct = Math.max(1, Math.min(100, Math.round((clampFloor(target, this.safeMax) / this.safeMax) * 100)));
+        if (sliderEl) sliderEl.value = String(pct);
+        if (sliderValEl) sliderValEl.textContent = `${pct}%`;
+      }
+    });
+
     const formEl = host.querySelector<HTMLFormElement>('[data-fj-form]');
     formEl?.addEventListener('submit', (ev) => {
       ev.preventDefault();
-      const raw = Number(inputEl?.value);
+      const rawText = (inputEl?.value ?? '').trim();
+      if (rawText.endsWith('%')) {
+        const p = Number(rawText.slice(0, -1));
+        if (Number.isFinite(p)) {
+          jumpTo(calcPctTargetFloor(Math.max(0, Math.min(100, p)), this.safeMax));
+          return;
+        }
+      }
+      const raw = Number(rawText);
       if (!Number.isFinite(raw) || raw < 1) {
         jumpTo(1);
         return;

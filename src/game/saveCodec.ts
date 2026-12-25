@@ -404,6 +404,7 @@ export function encodeCompactSaveV6(save: SaveData): string {
   if (sal.keepHigherPower) flags |= 64;
   if (sal.salvageReplacedOnEquip !== false) flags |= 128;
   if (save.powerSaver) flags |= 256;
+  if ((save.version ?? 6) >= 6) flags |= 512;
 
   // 紧凑核心标量表
   const core = [
@@ -624,7 +625,7 @@ export function decodeCompactSaveV6(codeBody: string): Record<string, unknown> |
     const createdSec = Number(core[31]) || lastSavedSec;
 
     return {
-      version: 5,
+      version: (flags & 512) ? 6 : 5,
       daoName: typeof core[0] === 'string' ? core[0] : '摸鱼散修',
       playerLevel: Number(core[1]) || 1,
       tribulationStage: Number(core[2]) || 0,

@@ -2969,6 +2969,27 @@ export const HERB_TRIALS: HerbTrialConfig[] = [
   },
 ];
 
+/**
+ * 四大历练无尽冲层统一「曲线指数 + 每 5 阶小门槛」推荐层数：
+ * - 按每阶固定指数倍率（1.24×~1.28×）成长，匹配主线无限层数与玩家星图/飞升指数曲线；
+ * - 每满 5 阶叠加一次 ×1.18 阶梯小门槛（曲线 → 阶梯 → 曲线），保持持续冲关挑战感；
+ * - 按量级取整到干净的整百 / 整五百 / 整千 / 整万层数，推荐战力与奖励同源缩放。
+ */
+export function calcEndlessTrialFloor(
+  anchorFloor: number,
+  extraStage: number,
+  perStageGrowth: number
+): number {
+  const k = Math.max(1, Math.floor(extraStage));
+  const stepTiers = Math.floor(k / 5);
+  const raw = anchorFloor * Math.pow(perStageGrowth, k) * Math.pow(1.18, stepTiers);
+  const capped = Math.min(1e8, raw);
+  if (capped < 10000) return Math.round(capped / 100) * 100;
+  if (capped < 100000) return Math.round(capped / 500) * 500;
+  if (capped < 1000000) return Math.round(capped / 1000) * 1000;
+  return Math.round(capped / 10000) * 10000;
+}
+
 /** 获取灵药秘境第 stage 阶配置（1~10 为固定 10 阶，11+ 自动进入无尽药境） */
 export function getHerbTrialConfig(stage: number): HerbTrialConfig {
   const s = Math.max(1, Math.floor(stage));
@@ -2977,7 +2998,7 @@ export function getHerbTrialConfig(stage: number): HerbTrialConfig {
   }
   const base = HERB_TRIALS[(s - 1) % HERB_TRIALS.length];
   const extra = s - HERB_TRIALS.length;
-  const recFloor = 9500 + extra * 2800 + extra * (extra - 1) * 350;
+  const recFloor = calcEndlessTrialFloor(9500, extra, 1.26);
   return {
     ...base,
     stage: s,
@@ -3109,7 +3130,7 @@ export function getSwordTrialConfig(stage: number): SwordTrialConfig {
   }
   const extra = s - SWORD_TRIALS.length;
   const sov = ENDLESS_SOVEREIGNS[(extra - 1) % ENDLESS_SOVEREIGNS.length];
-  const recFloor = 5400 + extra * 2400 + extra * (extra - 1) * 300;
+  const recFloor = calcEndlessTrialFloor(5400, extra, 1.28);
   return {
     stage: s,
     name: sov.name,
@@ -3233,7 +3254,7 @@ export function getHuntTrialConfig(stage: number): HuntTrialConfig {
   const idxB = (idxA + 3) % ENDLESS_SOVEREIGNS.length;
   const sovA = ENDLESS_SOVEREIGNS[idxA];
   const sovB = ENDLESS_SOVEREIGNS[idxB];
-  const recFloor = 7200 + extra * 3000 + extra * (extra - 1) * 350;
+  const recFloor = calcEndlessTrialFloor(7200, extra, 1.26);
   return {
     stage: s,
     name: `${sovA.name} · ${sovB.name}`,
@@ -3485,7 +3506,7 @@ export function getTowerStageConfig(stage: number): TowerStageConfig {
   }
   const extra = s - TOWER_STAGES.length;
   const sov = ENDLESS_SOVEREIGNS[(extra - 1) % ENDLESS_SOVEREIGNS.length];
-  const recFloor = 15500 + extra * 4000 + extra * (extra - 1) * 400;
+  const recFloor = calcEndlessTrialFloor(15500, extra, 1.24);
   return {
     stage: s,
     id: sov.id,

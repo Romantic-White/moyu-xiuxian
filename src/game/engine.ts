@@ -68,7 +68,15 @@ import {
   safeNum,
   safeSub,
 } from './mathSafe';
-import { clearSave, createInitialSave, exportSaveCode, importSaveCode, loadSave, writeSave } from './save';
+import {
+  clearSave,
+  consumeLastStarRefundNotice,
+  createInitialSave,
+  exportSaveCode,
+  importSaveCode,
+  loadSave,
+  writeSave,
+} from './save';
 import { canEquipItem, computePlayerStats, createPowerDeltaEvaluator, findBestLoadout } from './stats';
 import {
   calcAscensionPreview,
@@ -140,6 +148,7 @@ export class GameEngine {
 
   constructor() {
     this.save = loadSave();
+    const refundedStarPts = consumeLastStarRefundNotice();
     setNumberFormatMode(this.save.numberFormat);
     this.sound.setEnabled(this.save.soundEnabled);
     this.stats = computePlayerStats(this.save);
@@ -174,6 +183,12 @@ export class GameEngine {
     this.stats = computePlayerStats(this.save);
     this.runtime.playerHp = this.stats.maxHp;
 
+    if (refundedStarPts > 0) {
+      this.pushLog(
+        `星图升级至九环千星：旧版星图已全额返还 ${refundedStarPts} 点道果，请前往「星图」重新规划`,
+        'realm'
+      );
+    }
     if (offlineReport) {
       offlineReport.levelAfter = this.save.playerLevel;
       this.pushLog(
@@ -2102,6 +2117,7 @@ export class GameEngine {
   importSave(code: string): boolean {
     const parsed = importSaveCode(code);
     if (!parsed) return false;
+    const refundedStarPts = consumeLastStarRefundNotice();
     this.save = parsed;
     this.stoneAvgCache.clear();
     this.pillAvgCache = null;
@@ -2118,6 +2134,12 @@ export class GameEngine {
     this.runtime.enemies = spawnWave(this.save.floor, this.save.wave === 5);
     this.runtime.bossTimer = BOSS_TIME_LIMIT;
     this.runtime.pendingOfflineReport = null;
+    if (refundedStarPts > 0) {
+      this.pushLog(
+        `旧存档星图已全额返还 ${refundedStarPts} 点道果，请前往「星图」重新规划`,
+        'realm'
+      );
+    }
     this.scheduleSave(true);
     this.emitState();
     return true;
