@@ -2305,7 +2305,7 @@ export class AppView {
           <div class="modal-card" data-save-modal>
             <div class="modal-head-row">
               <h2 class="serif">设置</h2>
-              <span class="version-tag mono">V0.4.0</span>
+              <span class="version-tag mono">V0.5.0</span>
             </div>
 
             <div class="setting-row">
