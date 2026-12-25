@@ -1,4 +1,4 @@
-const GAME_TITLE = '摸鱼问道 · 挂机修仙录';
+const GAME_TITLE = '摸鱼问道 · Slack to Immortality';
 const BOSS_TITLE = 'Q4 研发交付进度周报 - 在线协同表格';
 
 const GAME_FAVICON =

@@ -1,7 +1,7 @@
 {
-  "name": "摸鱼问道 · 挂机修仙录",
+  "name": "摸鱼问道 · Slack to Immortality",
   "short_name": "摸鱼问道",
-  "description": "水墨仙侠风格自动挂机刷宝修仙游戏",
+  "description": "东方像素水墨挂机修仙游戏（无限养成 / 九环星图 / 一键老板键）",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
