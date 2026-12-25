@@ -1376,7 +1376,7 @@ export class AppView {
       <div class="bag-sets-box">${setsHtml}</div>
 
       <div class="bag-toolbar">
-        <button class="act-btn primary" type="button" data-act="equip-best" ${upgradesCount === 0 ? 'disabled' : ''}>
+        <button class="act-btn cta-btn ${upgradesCount > 0 ? 'ready' : ''}" type="button" data-act="equip-best" ${upgradesCount === 0 ? 'disabled' : ''}>
           一键换装${upgradesCount > 0 ? `(${upgradesCount})` : ''}
         </button>
         <button class="act-btn" type="button" data-act="salvage-weaker">炼化低战</button>
@@ -2305,7 +2305,7 @@ export class AppView {
           <div class="modal-card" data-save-modal>
             <div class="modal-head-row">
               <h2 class="serif">设置</h2>
-              <span class="version-tag mono">V0.5.0</span>
+              <span class="version-tag mono">V0.5.1</span>
             </div>
 
             <div class="setting-row">

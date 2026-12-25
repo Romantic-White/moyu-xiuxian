@@ -6,6 +6,7 @@ import {
   ENDLESS_SOVEREIGNS,
   enemyPowerMult,
   floorEconScale,
+  getEarlyDefRamp,
   getEarlyHpRamp,
   getEnemyHpGapMult,
   getFieldMobHerb,
@@ -115,6 +116,7 @@ function createSingleEnemy(
 ): EnemyState {
   const theme = overrideTheme ?? getSecretRealmTheme(floor);
   const hpRamp = getEarlyHpRamp(floor);
+  const defRamp = getEarlyDefRamp(floor);
   const hpGap = getEnemyHpGapMult(floor);
   const scale = levelScale(floor);
   const powerMult = enemyPowerMult(floor);
@@ -139,7 +141,7 @@ function createSingleEnemy(
         SAFE_STAT_CAP,
         Math.round(safeMul(310 * hpRamp * (tpl.rarity === 'ancient' ? 1.12 : 1), safeMul(scale, powerMult, SAFE_STAT_CAP), SAFE_STAT_CAP))
       ),
-      def: Math.min(SAFE_STAT_CAP, Math.round(safeMul(105, safeMul(scale, powerMult, SAFE_STAT_CAP), SAFE_STAT_CAP))),
+      def: Math.min(SAFE_STAT_CAP, Math.round(safeMul(105 * defRamp, safeMul(scale, powerMult, SAFE_STAT_CAP), SAFE_STAT_CAP))),
       atkInterval: 1.65,
       atkTimer: 1.1,
       qiReward: Math.min(SAFE_RESOURCE_CAP, Math.round(safeMul(24 * rMeta.rewardMult, econScale, SAFE_RESOURCE_CAP))),
@@ -157,7 +159,7 @@ function createSingleEnemy(
 
   const tpl = theme.mobs[Math.floor(Math.random() * theme.mobs.length)];
   const rMeta = MONSTER_RARITIES[tpl.rarity];
-  const isMutant = !isEscort && Math.random() < MUTANT_SPAWN_CHANCE;
+  const isMutant = !isEscort && floor >= 3 && Math.random() < MUTANT_SPAWN_CHANCE;
   const escortMult = isEscort ? 0.72 : 1.0;
   const mutantHpMult = isMutant ? 1.85 : 1.0;
   const mutantRewardMult = isMutant ? 2.6 : 1.0;
@@ -184,7 +186,7 @@ function createSingleEnemy(
     maxHp,
     hp: maxHp,
     atk: Math.min(SAFE_STAT_CAP, Math.round(safeMul(92 * hpRamp * escortMult * (isMutant ? 1.18 : 1), safeMul(scale, powerMult, SAFE_STAT_CAP), SAFE_STAT_CAP))),
-    def: Math.min(SAFE_STAT_CAP, Math.round(safeMul(80 * escortMult * (isMutant ? 1.15 : 1), safeMul(scale, powerMult, SAFE_STAT_CAP), SAFE_STAT_CAP))),
+    def: Math.min(SAFE_STAT_CAP, Math.round(safeMul(80 * defRamp * escortMult * (isMutant ? 1.15 : 1), safeMul(scale, powerMult, SAFE_STAT_CAP), SAFE_STAT_CAP))),
     atkInterval: 1.85 + slotIndex * 0.2,
     atkTimer: 0.9 + slotIndex * 0.5,
     qiReward: Math.min(
@@ -215,6 +217,7 @@ export function spawnTowerWave(stage: number): EnemyState[] {
     : null;
   const floor = cfg.powerScaleFloor;
   const hpRamp = getEarlyHpRamp(floor);
+  const defRamp = getEarlyDefRamp(floor);
   const hpGap = getEnemyHpGapMult(floor);
   const scale = levelScale(floor);
   const powerMult = enemyPowerMult(floor);
@@ -235,7 +238,7 @@ export function spawnTowerWave(stage: number): EnemyState[] {
     maxHp,
     hp: maxHp,
     atk: Math.min(SAFE_STAT_CAP, Math.round(safeMul(390 * hpRamp, statBase, SAFE_STAT_CAP))),
-    def: Math.min(SAFE_STAT_CAP, Math.round(safeMul(115, statBase, SAFE_STAT_CAP))),
+    def: Math.min(SAFE_STAT_CAP, Math.round(safeMul(115 * defRamp, statBase, SAFE_STAT_CAP))),
     atkInterval: 1.6,
     atkTimer: 1.05,
     qiReward: getTrialQiReward('tower', cfg.stage),
@@ -296,6 +299,7 @@ export function spawnSwordTrialWave(stage: number): EnemyState[] {
     : null;
   const floor = cfg.powerScaleFloor;
   const hpRamp = getEarlyHpRamp(floor);
+  const defRamp = getEarlyDefRamp(floor);
   const hpGap = getEnemyHpGapMult(floor);
   const scale = levelScale(floor);
   const powerMult = enemyPowerMult(floor);
@@ -316,7 +320,7 @@ export function spawnSwordTrialWave(stage: number): EnemyState[] {
       maxHp,
       hp: maxHp,
       atk: Math.min(SAFE_STAT_CAP, Math.max(2, Math.round(safeMul(28 * hpRamp, statBase, SAFE_STAT_CAP)))),
-      def: Math.min(SAFE_STAT_CAP, Math.round(safeMul(130, statBase, SAFE_STAT_CAP))),
+      def: Math.min(SAFE_STAT_CAP, Math.round(safeMul(130 * defRamp, statBase, SAFE_STAT_CAP))),
       atkInterval: 2.6,
       atkTimer: 2.0,
       qiReward: getTrialQiReward('sword', cfg.stage),
@@ -343,6 +347,7 @@ export function spawnHuntTrialWave(stage: number): EnemyState[] {
   const sovB = isEndless ? ENDLESS_SOVEREIGNS[idxB] : null;
   const floor = cfg.powerScaleFloor;
   const hpRamp = getEarlyHpRamp(floor);
+  const defRamp = getEarlyDefRamp(floor);
   const hpGap = getEnemyHpGapMult(floor);
   const scale = levelScale(floor);
   const powerMult = enemyPowerMult(floor);
@@ -372,7 +377,7 @@ export function spawnHuntTrialWave(stage: number): EnemyState[] {
       maxHp,
       hp: maxHp,
       atk: Math.min(SAFE_STAT_CAP, Math.round(safeMul(300 * hpRamp, statBase, SAFE_STAT_CAP))),
-      def: Math.min(SAFE_STAT_CAP, Math.round(safeMul(100, statBase, SAFE_STAT_CAP))),
+      def: Math.min(SAFE_STAT_CAP, Math.round(safeMul(100 * defRamp, statBase, SAFE_STAT_CAP))),
       atkInterval: 1.8 + slotIndex * 0.12,
       atkTimer: 1.0 + slotIndex * 0.45,
       qiReward: twinQi,
@@ -671,13 +676,14 @@ function handleSingleEnemyKill(
 function estimateFloorReadiness(floor: number, save: SaveData, stats: ComputedStats): number {
   const f = Math.max(1, floor);
   const hpRamp = getEarlyHpRamp(f);
+  const defRamp = getEarlyDefRamp(f);
   const hpGap = getEnemyHpGapMult(f);
   const scale = levelScale(f);
   const pMult = enemyPowerMult(f);
 
   const mobHp = safeMul(2800 * hpRamp * hpGap, safeMul(scale, pMult, SAFE_STAT_CAP), SAFE_STAT_CAP);
   const mobAtk = safeMul(92 * hpRamp, safeMul(scale, pMult, SAFE_STAT_CAP), SAFE_STAT_CAP);
-  const mobDef = safeMul(80, safeMul(scale, pMult, SAFE_STAT_CAP), SAFE_STAT_CAP);
+  const mobDef = safeMul(80 * defRamp, safeMul(scale, pMult, SAFE_STAT_CAP), SAFE_STAT_CAP);
 
   const estDps = estimatePlayerDpsForFloor(save, stats, f, mobDef, mobHp, false);
   const eMit = calcArmorMitigation(stats.def, getPlayerDefReferenceK(f), 0.08, true);
@@ -2605,6 +2611,7 @@ function getExpectedMobStats(floor: number): { maxHp: number; def: number; rewar
   const f = Math.max(1, floor);
   const theme = getSecretRealmTheme(f);
   const hpRamp = getEarlyHpRamp(f);
+  const defRamp = getEarlyDefRamp(f);
   const hpGap = getEnemyHpGapMult(f);
   const scale = levelScale(f);
   const powerMult = enemyPowerMult(f);
@@ -2621,16 +2628,17 @@ function getExpectedMobStats(floor: number): { maxHp: number; def: number; rewar
     avgHpMult = sumHp / mobs.length;
     avgRewardMult = sumRew / mobs.length;
   }
-  const mutantHpExpect = (1 - MUTANT_SPAWN_CHANCE) * 1.0 + MUTANT_SPAWN_CHANCE * 1.85;
-  const mutantDefExpect = (1 - MUTANT_SPAWN_CHANCE) * 1.0 + MUTANT_SPAWN_CHANCE * 1.15;
-  const mutantRewExpect = (1 - MUTANT_SPAWN_CHANCE) * 1.0 + MUTANT_SPAWN_CHANCE * 2.6;
+  const mutantChance = f >= 3 ? MUTANT_SPAWN_CHANCE : 0;
+  const mutantHpExpect = (1 - mutantChance) * 1.0 + mutantChance * 1.85;
+  const mutantDefExpect = (1 - mutantChance) * 1.0 + mutantChance * 1.15;
+  const mutantRewExpect = (1 - mutantChance) * 1.0 + mutantChance * 2.6;
   const maxHp = Math.min(
     SAFE_STAT_CAP,
     Math.round(safeMul(2800 * hpRamp * hpGap * avgHpMult * mutantHpExpect, safeMul(scale, powerMult, SAFE_STAT_CAP), SAFE_STAT_CAP))
   );
   const def = Math.min(
     SAFE_STAT_CAP,
-    Math.round(safeMul(80 * mutantDefExpect, safeMul(scale, powerMult, SAFE_STAT_CAP), SAFE_STAT_CAP))
+    Math.round(safeMul(80 * defRamp * mutantDefExpect, safeMul(scale, powerMult, SAFE_STAT_CAP), SAFE_STAT_CAP))
   );
   return { maxHp, def, rewardMult: avgRewardMult * mutantRewExpect };
 }

@@ -11,6 +11,7 @@ import {
   GEAR_SET_ORDER,
   GEAR_SETS,
   getCultivationStaircaseInfo,
+  getEarlyDefRamp,
   getMaxActivePets,
   getMaxEquippedSkills,
   getPlayerDefReferenceK,
@@ -1017,7 +1018,8 @@ export function estimatePlayerDpsForFloor(
 ): number {
   const f = Math.max(1, targetFloor);
   const pMult = enemyPowerMult(f);
-  const enemyDef = targetDef ?? safeMul(safeMul(80, levelScale(f), SAFE_STAT_CAP), pMult, SAFE_STAT_CAP);
+  const enemyDef =
+    targetDef ?? safeMul(safeMul(80 * getEarlyDefRamp(f), levelScale(f), SAFE_STAT_CAP), pMult, SAFE_STAT_CAP);
   const kPlayer = safeMul(
     safeMul(120, levelScale(Math.max(1, save.playerLevel)), SAFE_STAT_CAP),
     pMult,

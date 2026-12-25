@@ -128,10 +128,16 @@ export function getEnemyHpGapMult(floor: number): number {
   return 1 + Math.pow(x, 0.82) * 0.068 * (1 / (1 + Math.pow(x / 8500, 0.82)));
 }
 
-/** 前 100 层新手期平滑过渡系数（F1 起步 0.14，F50 温和承压，F100 起归 1.0），战斗与推荐战力共用 */
+/** 前 100 层新手期平滑过渡系数（F1 起步 0.022，确保 1 级无装新号稳过第 1 层与首层妖王，F100 起归 1.0 不影响中后期），战斗与推荐战力共用 */
 export function getEarlyHpRamp(floor: number): number {
   const f = Math.max(1, floor);
-  return f < 100 ? 0.14 + 0.86 * Math.pow((f - 1) / 99, 1.35) : 1.0;
+  return f < 100 ? 0.022 + 0.978 * Math.pow((f - 1) / 99, 1.55) : 1.0;
+}
+
+/** 前 100 层敌方护甲同步过渡系数（与 getEarlyHpRamp 同源，避免前期裸装新手被满额护甲吞掉 40%+ 伤害，F100 起归 1.0） */
+export function getEarlyDefRamp(floor: number): number {
+  const f = Math.max(1, floor);
+  return f < 100 ? 0.2 + 0.8 * getEarlyHpRamp(f) : 1.0;
 }
 
 /**
