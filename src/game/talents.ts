@@ -1,4 +1,4 @@
-import { safePow, SAFE_STAT_CAP } from './mathSafe';
+import { D, Decimal, ONE } from './mathSafe';
 import type { SaveData } from './types';
 
 export type TalentSectorId = 'origin' | 'sword' | 'pet' | 'body' | 'fortune' | 'thunder';
@@ -1800,39 +1800,84 @@ export function getChaosInfusionCost(currentLevel: number): number {
   return Math.round(15 + n * 4 + Math.pow(n, 1.15) * 1.2);
 }
 
+const CHAOS_EXACT_PREFIX_LIMIT = 20000;
+const chaosSpentPrefix: number[] = [0];
+
 export function getChaosInfusionTotalSpent(level: number): number {
-  const n = Math.max(0, Math.floor(level));
-  let sum = 0;
-  for (let i = 0; i < n; i += 1) {
-    sum += getChaosInfusionCost(i);
+  const n = Number.isFinite(level) ? Math.max(0, Math.floor(level)) : 0;
+  if (n <= CHAOS_EXACT_PREFIX_LIMIT) {
+    while (chaosSpentPrefix.length <= n) {
+      const idx = chaosSpentPrefix.length - 1;
+      chaosSpentPrefix.push(chaosSpentPrefix[idx] + getChaosInfusionCost(idx));
+    }
+    return chaosSpentPrefix[n];
   }
-  return sum;
+  return Math.round(
+    15 * n + 2 * n * (n - 1) + 1.2 * (Math.pow(n, 2.15) / 2.15 - 0.5 * Math.pow(n, 1.15))
+  );
 }
 
-export function calcChaosInfusionMult(level: number): number {
-  const n = Math.max(0, Math.floor(level));
-  if (n <= 0) return 1;
-  return Math.min(1e30, (1 + n * 0.1) * safePow(1.01, n, 1e30));
+export function calcChaosInfusionMult(level: number): Decimal {
+  const n = Number.isFinite(level) ? Math.max(0, Math.floor(level)) : 0;
+  if (n <= 0) return ONE;
+  return D(1 + n * 0.1).mul(Decimal.pow(1.012, n));
 }
 
 export function planChaosInfusion(
   availPoints: number,
   currentLevel: number,
-  maxSteps = 10000
+  maxSteps = 1000000
 ): { levels: number; cost: number; nextCost: number } {
-  let lv = Math.max(0, Math.floor(currentLevel));
-  let avail = Math.max(0, Math.floor(availPoints));
-  let levels = 0;
-  let cost = 0;
-  while (levels < maxSteps) {
-    const c = getChaosInfusionCost(lv);
-    if (c > avail) break;
-    avail -= c;
-    cost += c;
-    lv += 1;
-    levels += 1;
+  const lv = Number.isFinite(currentLevel) ? Math.max(0, Math.floor(currentLevel)) : 0;
+  const avail = Number.isFinite(availPoints) ? Math.max(0, Math.floor(availPoints)) : 0;
+  const limit = Number.isFinite(maxSteps) ? Math.max(0, Math.floor(maxSteps)) : 1000000;
+  const firstCost = getChaosInfusionCost(lv);
+  if (limit <= 0 || avail < firstCost) {
+    return { levels: 0, cost: 0, nextCost: firstCost };
   }
-  return { levels, cost, nextCost: getChaosInfusionCost(lv) };
+
+  const runExactSteps = (cap: number) => {
+    let levels = 0;
+    let cost = 0;
+    while (levels < cap) {
+      const c = getChaosInfusionCost(lv + levels);
+      if (cost + c > avail) break;
+      cost += c;
+      levels += 1;
+    }
+    return { levels, cost, nextCost: getChaosInfusionCost(lv + levels) };
+  };
+
+  if (limit <= 500) {
+    return runExactSteps(limit);
+  }
+
+  const baseSpent = getChaosInfusionTotalSpent(lv);
+  let lo = 0;
+  let hi = 1;
+  while (hi < limit && getChaosInfusionTotalSpent(lv + hi) - baseSpent <= avail) {
+    lo = hi;
+    hi = Math.min(limit, hi * 2);
+  }
+  if (getChaosInfusionTotalSpent(lv + hi) - baseSpent <= avail) {
+    lo = hi;
+  } else {
+    while (lo + 1 < hi) {
+      const mid = Math.floor((lo + hi) / 2);
+      if (getChaosInfusionTotalSpent(lv + mid) - baseSpent <= avail) {
+        lo = mid;
+      } else {
+        hi = mid;
+      }
+    }
+  }
+
+  if (lo <= 500) {
+    return runExactSteps(limit);
+  }
+
+  const cost = Math.max(0, getChaosInfusionTotalSpent(lv + lo) - baseSpent);
+  return { levels: lo, cost, nextCost: getChaosInfusionCost(lv + lo) };
 }
 
 /** 计算总可分配道果点数（仅通过「兵解飞升」获取，另含旧档槽位迁移补差） */
@@ -2025,11 +2070,11 @@ export function getBranchRefundNodes(allocatedIds: string[], targetId: string): 
 }
 
 export interface AggregatedTalentBonus {
-  dmgMult: number;
-  hpMult: number;
+  dmgMult: Decimal;
+  hpMult: Decimal;
   resMult: number;
-  skillMult: number;
-  petMult: number;
+  skillMult: Decimal;
+  petMult: Decimal;
   dmgMoreMult: number;
   hpMoreMult: number;
   skillMoreMult: number;
@@ -2067,7 +2112,7 @@ export interface AggregatedTalentBonus {
   skillEchoChance: number;
   bossDoubleLootChance: number;
   chaosInfusionLevel: number;
-  chaosInfusionMult: number;
+  chaosInfusionMult: Decimal;
 }
 
 export function computeTalentBonuses(save: SaveData): AggregatedTalentBonus {
@@ -2174,11 +2219,11 @@ export function computeTalentBonuses(save: SaveData): AggregatedTalentBonus {
 
   // 基础小星与名宿 1:1 实算加法池 × 基石真独立乘区 × 混沌道果乘区
   const chaosMult = calcChaosInfusionMult(chaosLv);
-  const dmgMult = Math.min(SAFE_STAT_CAP, (1 + dmgAdd) * dmgMoreMult * chaosMult);
-  const hpMult = Math.min(SAFE_STAT_CAP, (1 + hpAdd) * hpMoreMult * chaosMult);
+  const dmgMult = D(1 + dmgAdd).mul(dmgMoreMult).mul(chaosMult);
+  const hpMult = D(1 + hpAdd).mul(hpMoreMult).mul(chaosMult);
   const resMult = 1 + resAdd;
-  const skillMult = Math.min(SAFE_STAT_CAP, (1 + skillAdd) * skillMoreMult);
-  const petMult = Math.min(SAFE_STAT_CAP, (1 + petAdd) * petMoreMult);
+  const skillMult = D(1 + skillAdd).mul(skillMoreMult);
+  const petMult = D(1 + petAdd).mul(petMoreMult);
 
   const C = TALENT_MECHANIC_CAPS;
   const bonuses: AggregatedTalentBonus = {
@@ -2250,10 +2295,19 @@ function calcAscensionCountMult(ascensionCount: number): number {
   return 1 + Math.min(0.4, cnt * 0.04) + (cnt > 10 ? Math.min(0.6, Math.log1p(cnt - 10) * 0.14) : 0);
 }
 
-export function calcAscensionMult(save: SaveData): number {
+function calcAscensionMultFor(bestFloor: number, ascensionCount: number): Decimal {
+  const best = Math.max(0, bestFloor);
+  const b1 = Math.min(best, 15000);
+  const b2 = Math.max(0, best - 15000);
+  return Decimal.pow(1.2, b1 / 100)
+    .mul(Decimal.pow(1.07, b2 / 100))
+    .mul(calcAscensionCountMult(ascensionCount));
+}
+
+export function calcAscensionMult(save: SaveData): Decimal {
   const best = Math.max(0, save.ascensionBestFloor ?? 0);
   const cnt = Math.max(0, save.ascensionCount ?? 0);
-  return Math.min(1e120, safePow(1.2, best / 100, 1e120) * calcAscensionCountMult(cnt));
+  return calcAscensionMultFor(best, cnt);
 }
 
 /** 单次飞升在 100% 深度下的基础轮回道果（圆满轮回有配额时享全额爆发） */
@@ -2275,8 +2329,8 @@ export function calcAscensionPreview(save: SaveData): {
   repeatPointsGain: number;
   recordPointsGain: number;
   depthPct: number;
-  nextAscensionMult: number;
-  currentAscensionMult: number;
+  nextAscensionMult: Decimal;
+  currentAscensionMult: Decimal;
   bracketUsed: number;
   bracketQuota: number;
   bracketRemaining: number;
@@ -2329,10 +2383,7 @@ export function calcAscensionPreview(save: SaveData): {
   const pointsGain = canAscend ? repeatPointsGain + recordPointsGain : 0;
 
   const nextCnt = Math.max(0, save.ascensionCount ?? 0) + 1;
-  const nextAscensionMult = Math.min(
-    1e120,
-    safePow(1.2, nextBest / 100, 1e120) * calcAscensionCountMult(nextCnt)
-  );
+  const nextAscensionMult = calcAscensionMultFor(nextBest, nextCnt);
   return {
     canAscend,
     minFloorRequired,

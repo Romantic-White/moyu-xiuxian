@@ -18,7 +18,7 @@ import {
   STAT_LABELS,
 } from './data';
 import { createStarterWeapon } from './loot';
-import { SAFE_RESOURCE_CAP, SAFE_STAT_CAP, safeInt, safeNum } from './mathSafe';
+import { D, decFloor, decFromSaveValue, SAFE_STAT_CAP, safeDec, safeInt, safeNum } from './mathSafe';
 import { decodeCompactSaveV6, encodeCompactSaveV6 } from './saveCodec';
 import {
   computeTalentBonuses,
@@ -60,9 +60,9 @@ export function createInitialSave(): SaveData {
     playerLevel: 1,
     tribulationStage: 0,
     highestTribulationStage: 0,
-    qi: 0,
-    stones: 50,
-    herbs: 6,
+    qi: D(0),
+    stones: D(50),
+    herbs: D(6),
     bagCapacity: BASE_BAG_CAPACITY,
     totalKills: 0,
     totalBossKills: 0,
@@ -685,9 +685,9 @@ function sanitizeSave(raw: unknown): SaveData {
       merged.equippedSkills = merged.equippedSkills.slice(0, baseMaxSkills);
     }
   }
-  merged.qi = safeNum(merged.qi, 0, SAFE_RESOURCE_CAP);
-  merged.stones = Math.floor(safeNum(merged.stones, 0, SAFE_RESOURCE_CAP));
-  merged.herbs = Math.floor(safeNum(merged.herbs ?? fresh.herbs, 0, SAFE_RESOURCE_CAP));
+  merged.qi = decFromSaveValue(obj.qi, 0);
+  merged.stones = decFloor(decFromSaveValue(obj.stones, 50));
+  merged.herbs = decFloor(decFromSaveValue(obj.herbs ?? fresh.herbs, 6));
   const rawMainRoot = obj.mainRoot;
   merged.mainRoot =
     rawMainRoot === 'metal' ||
@@ -738,9 +738,9 @@ export function loadSave(): SaveData {
 export function writeSave(save: SaveData, preserveTimestamp = false): void {
   try {
     // 落盘前强护栏：杜绝任何 Infinity/NaN 被 JSON.stringify 写成 null 损坏存档
-    save.qi = safeNum(save.qi, 0, SAFE_RESOURCE_CAP);
-    save.stones = Math.floor(safeNum(save.stones, 0, SAFE_RESOURCE_CAP));
-    save.herbs = Math.floor(safeNum(save.herbs, 0, SAFE_RESOURCE_CAP));
+    save.qi = safeDec(save.qi, 0);
+    save.stones = decFloor(safeDec(save.stones, 0));
+    save.herbs = decFloor(safeDec(save.herbs, 0));
     if (!preserveTimestamp) {
       save.lastSavedAt = Date.now();
     }

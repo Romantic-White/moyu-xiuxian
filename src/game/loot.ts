@@ -8,7 +8,7 @@ import {
   SLOT_ORDER,
   SLOTS,
 } from './data';
-import { SAFE_RESOURCE_CAP, safeMul } from './mathSafe';
+import { D, decMax, decRound, type Decimal } from './mathSafe';
 import { evaluateItemScore } from './stats';
 import type { EquipSlot, EquipmentItem, GearSetId, RarityId, SaveData, StatKey, StatModifier } from './types';
 
@@ -296,12 +296,9 @@ export function generateEquipment(
   };
 }
 
-export function getSalvageValue(item: EquipmentItem): number {
+export function getSalvageValue(item: EquipmentItem): Decimal {
   const rMeta = RARITIES[item.rarity];
-  return Math.min(
-    SAFE_RESOURCE_CAP,
-    Math.max(4, Math.round(safeMul(1.6 * Math.pow(rMeta.salvageMult, 0.55), floorEconScale(item.itemLevel), SAFE_RESOURCE_CAP)))
-  );
+  return decMax(4, decRound(D(1.6 * Math.pow(rMeta.salvageMult, 0.55)).mul(floorEconScale(item.itemLevel))));
 }
 
 export function createStarterWeapon(): EquipmentItem {

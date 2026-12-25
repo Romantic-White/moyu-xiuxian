@@ -18,6 +18,7 @@ import {
   type TalentNodeDef,
 } from '../game/talents';
 import { dismissConfirmModal, showConfirmModal } from './confirmModal';
+import { formatMult } from './format';
 import { setElementTooltip } from './tooltip';
 
 export class TalentTreeModal {
@@ -263,7 +264,7 @@ export class TalentTreeModal {
         );
       }
       rewardItems.push(
-        `轮回独立乘区按历史最高层结算，提升至 ×${pv.nextAscensionMult.toFixed(2)}`,
+        `轮回独立乘区按历史最高层结算，提升至 ${formatMult(pv.nextAscensionMult)}`,
         `轮回起步：按飞升后实战战力自动折算安全起步层（最高直达第 ${startCap} 层，历史最高层 25% 取整（同步传承对应道行等级））`,
         `轮回疾行：重爬旧层直通妖王并按战力动态跃层，单次最高 +${leapCap} 层（历史最高层 10% 取整（已渡之劫极速必成））`
       );
@@ -431,7 +432,7 @@ export class TalentTreeModal {
           : `圆满轮回：余 ${pv.bracketRemaining}/${pv.bracketQuota} 次（冲 ${pv.bracketResetTarget} 层刷新）`;
         setElementTooltip(
           this.ascBtnEl,
-          `兵解飞升 · 预计 +${pv.pointsGain} 道果\n${gainLine}\n轮回乘区：×${pv.nextAscensionMult.toFixed(2)}\n${bracketLine}`
+          `兵解飞升 · 预计 +${pv.pointsGain} 道果\n${gainLine}\n轮回乘区：${formatMult(pv.nextAscensionMult)}\n${bracketLine}`
         );
       }
     }
@@ -448,11 +449,11 @@ export class TalentTreeModal {
     };
 
     const multRows: Array<[string, string]> = [];
-    if (b.dmgMult > 1.0001) multRows.push(['总攻乘区', `×${b.dmgMult.toFixed(2)}`]);
-    if (b.dmgMoreMult > 1.0001) multRows.push(['基石真攻', `×${b.dmgMoreMult.toFixed(2)}`]);
-    if (b.hpMult > 1.0001) multRows.push(['气血乘区', `×${b.hpMult.toFixed(2)}`]);
-    if (b.skillMult > 1.0001) multRows.push(['神通乘区', `×${b.skillMult.toFixed(2)}`]);
-    if (b.petMult > 1.0001) multRows.push(['灵兽乘区', `×${b.petMult.toFixed(2)}`]);
+    if (b.dmgMult.gt(1.0001)) multRows.push(['总攻乘区', formatMult(b.dmgMult)]);
+    if (b.dmgMoreMult > 1.0001) multRows.push(['基石真攻', formatMult(b.dmgMoreMult)]);
+    if (b.hpMult.gt(1.0001)) multRows.push(['气血乘区', formatMult(b.hpMult)]);
+    if (b.skillMult.gt(1.0001)) multRows.push(['神通乘区', formatMult(b.skillMult)]);
+    if (b.petMult.gt(1.0001)) multRows.push(['灵兽乘区', formatMult(b.petMult)]);
     if (b.resMult > 1.0001) multRows.push(['修为灵石', pct(b.resMult - 1)]);
     if (b.finalDmgPct > 0) multRows.push(['最终伤害', pct(b.finalDmgPct)]);
 
@@ -513,7 +514,7 @@ export class TalentTreeModal {
           <div class="tstat-sec-title">混沌道果</div>
           <div class="tstat-row">
             <span class="tstat-k">当前阶数</span>
-            <strong class="tstat-v mono gold">Lv.${chaosLv}（攻血 ×${b.chaosInfusionMult.toFixed(2)}）</strong>
+            <strong class="tstat-v mono gold">Lv.${chaosLv}（攻血 ${formatMult(b.chaosInfusionMult)}）</strong>
           </div>
           <div class="chaos-infusion-actions">
             <button class="talent-mini-btn ${avail >= nextChaosCost ? 'auto-alloc ready' : ''}" type="button" data-chaos-act="one" ${avail < nextChaosCost ? 'disabled' : ''}>

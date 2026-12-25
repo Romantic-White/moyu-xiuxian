@@ -15,14 +15,15 @@ import {
   TOWER_STAGES,
 } from '../game/data';
 import type { GameEngine } from '../game/engine';
-import { SAFE_RESOURCE_CAP, safeMul } from '../game/mathSafe';
+import { decMax, decMul, decRatio, decRound, safeDec, type Decimal } from '../game/mathSafe';
 import type { ChallengeMode } from '../game/types';
 import { formatNum } from './format';
 
-function renderReadinessPill(playerPower: number, recPower: number): string {
-  const ratio = recPower > 0 ? playerPower / recPower : 999;
+function renderReadinessPill(playerPower: Decimal, recPower: Decimal): string {
+  const ratio = decRatio(playerPower, recPower, 999);
   if (ratio >= 1.15) {
-    return `<span class="trial-ready-pill safe" title="当前战力约为推荐战力的 ${ratio.toFixed(2)} 倍">稳过</span>`;
+    const ratioText = ratio >= 999 ? '999+' : ratio.toFixed(2);
+    return `<span class="trial-ready-pill safe" title="当前战力约为推荐战力的 ${ratioText} 倍">稳过</span>`;
   }
   if (ratio >= 0.78) {
     return `<span class="trial-ready-pill try" title="当前战力约为推荐战力的 ${Math.round(ratio * 100)}%">可试</span>`;
@@ -34,11 +35,11 @@ function hasReadyFixedStage(
   mode: ChallengeMode,
   cleared: number,
   fixedTotal: number,
-  playerPower: number
+  playerPower: Decimal
 ): boolean {
   if (cleared >= fixedTotal) return false;
   const recPower = getTrialRecommendedPower(mode, cleared + 1);
-  return recPower > 0 && playerPower / recPower >= 1.0;
+  return recPower.gt(0) && decRatio(playerPower, recPower, 999) >= 1.0;
 }
 
 export class TowerModal {
@@ -151,7 +152,7 @@ export class TowerModal {
     this.lastRenderedMode = this.activeMode;
 
     const save = engine.save;
-    const playerPower = Math.max(0, engine.stats.combatPower);
+    const playerPower = safeDec(engine.stats.combatPower, 0);
     const activeCh = engine.runtime.activeChallenge;
     const base = import.meta.env.BASE_URL || './';
     const record = save.bestiary ?? {};
@@ -396,12 +397,8 @@ export class TowerModal {
         const recPowNum = getTrialRecommendedPower('sword', nextEndless);
         const recPow = formatNum(recPowNum);
         const readyPill = renderReadinessPill(playerPower, recPowNum);
-        const bonusStones = formatNum(
-          Math.round(safeMul(getTrialStoneReward('sword', nextEndless), 1.5, SAFE_RESOURCE_CAP))
-        );
-        const bonusQi = formatNum(
-          Math.round(safeMul(getTrialQiReward('sword', nextEndless), 1.5, SAFE_RESOURCE_CAP))
-        );
+        const bonusStones = formatNum(decRound(decMul(getTrialStoneReward('sword', nextEndless), 1.5)));
+        const bonusQi = formatNum(decRound(decMul(getTrialQiReward('sword', nextEndless), 1.5)));
         const isCurrentEndless = activeCh?.mode === 'sword' && activeCh.stage === nextEndless;
         const isCurrentFarm = activeCh?.mode === 'sword' && activeCh.stage === swordCleared;
         const farmBtn =
@@ -485,12 +482,8 @@ export class TowerModal {
         const recPowNum = getTrialRecommendedPower('hunt', nextEndless);
         const recPow = formatNum(recPowNum);
         const readyPill = renderReadinessPill(playerPower, recPowNum);
-        const bonusStones = formatNum(
-          Math.round(safeMul(getTrialStoneReward('hunt', nextEndless), 1.4, SAFE_RESOURCE_CAP))
-        );
-        const bonusHerbs = formatNum(
-          Math.max(8, Math.round(safeMul(getFieldMobHerb(cfg.powerScaleFloor), 18, SAFE_RESOURCE_CAP)))
-        );
+        const bonusStones = formatNum(decRound(decMul(getTrialStoneReward('hunt', nextEndless), 1.4)));
+        const bonusHerbs = formatNum(decMax(8, decRound(decMul(getFieldMobHerb(cfg.powerScaleFloor), 18))));
         const isCurrentEndless = activeCh?.mode === 'hunt' && activeCh.stage === nextEndless;
         const isCurrentFarm = activeCh?.mode === 'hunt' && activeCh.stage === huntCleared;
         const farmBtn =

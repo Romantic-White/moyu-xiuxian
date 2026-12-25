@@ -9,6 +9,7 @@ import {
   SKILL_ORDER,
   SLOT_ORDER,
 } from './data';
+import { decFromSaveValue, decToSaveValue } from './mathSafe';
 import { evaluateItemScore } from './stats';
 import { TALENT_TREE } from './talents';
 import type {
@@ -457,9 +458,9 @@ export function encodeCompactSaveV6(save: SaveData): string {
     save.daoName,
     save.playerLevel,
     save.tribulationStage,
-    compactNum(save.qi),
-    compactNum(save.stones),
-    compactNum(save.herbs),
+    decToSaveValue(save.qi),
+    decToSaveValue(save.stones),
+    decToSaveValue(save.herbs),
     save.bagCapacity,
     save.totalKills,
     save.totalBossKills,
@@ -685,9 +686,9 @@ export function decodeCompactSaveV6(codeBody: string): Record<string, unknown> |
       tribulationStage: Number(core[2]) || 0,
       highestTribulationStage:
         core.length > 34 ? Number(core[34]) || 0 : Number(core[2]) || 0,
-      qi: Number(core[3]) || 0,
-      stones: Number(core[4]) || 0,
-      herbs: Number(core[5]) || 0,
+      qi: decFromSaveValue(core[3], 0),
+      stones: decFromSaveValue(core[4], 0),
+      herbs: decFromSaveValue(core[5], 0),
       bagCapacity: Number(core[6]) || 24,
       totalKills: Number(core[7]) || 0,
       totalBossKills: Number(core[8]) || 0,

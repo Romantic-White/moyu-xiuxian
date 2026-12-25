@@ -1,3 +1,4 @@
+import Decimal, { type DecimalSource } from 'break_eternity.js';
 import { STAT_LABELS } from '../game/data';
 import type { NumberFormatMode, StatKey, StatModifier } from '../game/types';
 
@@ -36,44 +37,101 @@ const EN_UNITS: Array<[number, string]> = [
   [1e3, 'K'],
 ];
 
-export function formatNum(n: number, mode: NumberFormatMode = currentFormatMode): string {
-  if (typeof n !== 'number' || Number.isNaN(n)) return '0';
-  if (!Number.isFinite(n)) return n < 0 ? '-∞' : '∞';
-  const abs = Math.abs(n);
-  if (abs < 0.5) return '0';
-  const sign = n < 0 ? '-' : '';
+function formatDecimalSci(d: Decimal, sign: string): string {
+  // 支持任意超高次方（1e36 ~ 1e1e9 ~ ee 级）永不输出 Infinity
+  if (d.layer >= 2) {
+    const expVal = d.mag;
+    if (d.layer === 2 && expVal < 1e9) {
+      return `${sign}e${formatNum(expVal, 'sci')}`;
+    }
+    return `${sign}ee${expVal.toFixed(2)}`;
+  }
+  let e = Math.floor(d.exponent);
+  let m = d.mantissa;
+  if (m >= 9.995) {
+    m = 1;
+    e += 1;
+  }
+  if (Math.abs(e) >= 1e6) {
+    return `${sign}${m.toFixed(2)}e${e.toExponential(2).replace('+', '')}`;
+  }
+  return `${sign}${m.toFixed(2)}e${e}`;
+}
+
+export function formatNum(
+  input: DecimalSource | null | undefined,
+  mode: NumberFormatMode = currentFormatMode
+): string {
+  if (input === null || input === undefined) return '0';
+  let d: Decimal;
+  if (input instanceof Decimal) {
+    d = input;
+  } else if (typeof input === 'number') {
+    if (Number.isNaN(input)) return '0';
+    if (!Number.isFinite(input)) return input < 0 ? '-∞' : '∞';
+    d = new Decimal(input);
+  } else {
+    try {
+      d = new Decimal(input);
+    } catch {
+      return '0';
+    }
+  }
+  if (Decimal.isNaN(d)) return '0';
+  if (!Decimal.isFinite(d)) return d.sign < 0 ? '-∞' : '∞';
+
+  const abs = d.abs();
+  if (abs.lt(0.5)) return '0';
+  const sign = d.sign < 0 ? '-' : '';
 
   if (mode === 'sci') {
-    if (abs >= 1e4) {
-      return `${sign}${abs.toExponential(2).replace('+', '')}`;
+    if (abs.gte(1e4)) {
+      return formatDecimalSci(abs, sign);
     }
-    return `${sign}${Math.round(abs)}`;
+    return `${sign}${Math.round(abs.toNumber())}`;
   }
 
-  if (abs >= 1e36) {
-    return `${sign}${abs.toExponential(2).replace('+', '')}`;
+  if (abs.gte(1e36)) {
+    return formatDecimalSci(abs, sign);
   }
 
+  const absNum = abs.toNumber();
   if (mode === 'en') {
     for (const [threshold, suffix] of EN_UNITS) {
-      if (abs >= threshold) {
-        const val = abs / threshold;
+      if (absNum >= threshold) {
+        const val = absNum / threshold;
         const decimals = val >= 100 ? 1 : 2;
         return `${sign}${val.toFixed(decimals).replace(/\.0+$/, '').replace(/(\.\d*[1-9])0+$/, '$1')}${suffix}`;
       }
     }
-    return `${sign}${Math.round(abs)}`;
+    return `${sign}${Math.round(absNum)}`;
   }
 
   // zh
   for (const [threshold, suffix] of ZH_UNITS) {
-    if (abs >= threshold) {
-      const val = abs / threshold;
+    if (absNum >= threshold) {
+      const val = absNum / threshold;
       const decimals = threshold === 1e4 && val >= 10 ? 1 : 2;
       return `${sign}${val.toFixed(decimals).replace(/\.0+$/, '').replace(/(\.\d*[1-9])0+$/, '$1')}${suffix}`;
     }
   }
-  return `${sign}${Math.round(abs)}`;
+  return `${sign}${Math.round(absNum)}`;
+}
+
+/** 格式化倍率（小倍率保留 2 位小数如 ×1.25，超大倍率无缝切换大数格式如 ×1.23e456） */
+export function formatMult(
+  input: DecimalSource | null | undefined,
+  decimals = 2,
+  mode: NumberFormatMode = currentFormatMode
+): string {
+  if (input === null || input === undefined) return '×1.00';
+  const d = input instanceof Decimal ? input : new Decimal(input);
+  if (Decimal.isNaN(d) || !Decimal.isFinite(d)) return '×∞';
+  const abs = d.abs();
+  if (abs.lt(1e4)) {
+    return `×${abs.toNumber().toFixed(decimals)}`;
+  }
+  return `×${formatNum(abs, mode)}`;
 }
 
 export function formatPct(v: number): string {

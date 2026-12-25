@@ -13,6 +13,7 @@ import {
   RARITIES,
 } from '../game/data';
 import type { GameEngine } from '../game/engine';
+import { D, decRatio } from '../game/mathSafe';
 import type { EnemyState, VisualEvent } from '../game/types';
 import { formatNum } from '../ui/format';
 import {
@@ -552,7 +553,13 @@ export class BattleCanvas {
           this.spawnBurst(e.x, e.y - 20, comboPrimary, 8, 120);
         }
         this.spawnBasicAttackVfx(skin, p, e, true, true, powerSaver, comboPrimary);
-        this.addText(e.x + 10, e.y - 60, ev.label ?? `连击 ${ev.value ?? ''}`, comboPrimary, 15);
+        this.addText(
+          e.x + 10,
+          e.y - 60,
+          ev.label ?? (ev.value !== undefined ? `连击 ${formatNum(ev.value)}` : '连击'),
+          comboPrimary,
+          15
+        );
         break;
       }
       case 'pet_attack': {
@@ -571,7 +578,13 @@ export class BattleCanvas {
           width: 3,
         });
         this.spawnBurst(e.x, e.y - 20, col, 8, 120);
-        this.addText(e.x - 8, e.y - 56, ev.label ?? `${ev.value ?? ''}`, col, 14);
+        this.addText(
+          e.x - 8,
+          e.y - 56,
+          ev.label ?? (ev.value !== undefined ? formatNum(ev.value) : ''),
+          col,
+          14
+        );
         break;
       }
       case 'skill_sword': {
@@ -700,7 +713,9 @@ export class BattleCanvas {
           this.spawnBurst(e.x, e.y - 22, '#f05668', 16, 160);
         }
         if (ev.label) this.addText(e.x, e.y - 64, ev.label, '#ff7a8a', 18);
-        if (ev.value) this.addText(p.x, p.y - 66, `+${formatNum(ev.value)}气血`, '#ff8fa0', 14);
+        if (ev.value !== undefined && D(ev.value).gt(0)) {
+          this.addText(p.x, p.y - 66, `+${formatNum(ev.value)}气血`, '#ff8fa0', 14);
+        }
         break;
       }
       case 'skill_frost': {
@@ -1278,7 +1293,7 @@ export class BattleCanvas {
     // 按纵深顺序绘制全部存活妖兽（后排先画、前排后画）
     const primary = getPrimaryEnemy(this.engine.runtime.enemies);
     const drawOrder = [...this.engine.runtime.enemies]
-      .filter((e) => e.hp > 0)
+      .filter((e) => e.hp.gt(0))
       .sort((a, b) => this.getEnemyAnchor(a.slotIndex).y - this.getEnemyAnchor(b.slotIndex).y);
     for (const enemy of drawOrder) {
       this.drawEnemy(enemy, primary?.id === enemy.id);
@@ -1750,7 +1765,7 @@ export class BattleCanvas {
     );
     ctx.globalAlpha = 1;
 
-    if (this.engine.runtime.playerShield > 0 || recovering) {
+    if (this.engine.runtime.playerShield.gt(0) || recovering) {
       ctx.save();
       ctx.globalAlpha = 0.78;
       drawPixelCircleU(ctx, x, y - 24 * s, 38 * s, u, '#6de0a8', true);
@@ -2021,7 +2036,7 @@ export class BattleCanvas {
     // 像素风血条 + 妖兽名称标牌（随画布等比缩放）
     const barW = Math.round((enemy.isBoss ? 72 : 52) * Math.min(1.4, st));
     const barY = Math.round((enemy.isBoss ? -66 : -48) * st);
-    const ratio = Math.max(0, Math.min(1, enemy.hp / enemy.maxHp));
+    const ratio = Math.max(0, Math.min(1, decRatio(enemy.hp, enemy.maxHp, 1)));
     const bx = this.px(-barW / 2);
     const by = this.px(barY);
     ctx.fillStyle = '#080c10';

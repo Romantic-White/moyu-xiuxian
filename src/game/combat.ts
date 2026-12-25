@@ -37,7 +37,20 @@ import {
   TOWER_STAGES,
 } from './data';
 import { generateEquipment, getSalvageValue } from './loot';
-import { SAFE_RESOURCE_CAP, SAFE_STAT_CAP, safeAdd, safeMul, safeNum } from './mathSafe';
+import {
+  type Decimal,
+  type DecimalSource,
+  decAdd,
+  decMax,
+  decMin,
+  decMul,
+  decRatio,
+  decRound,
+  decSub,
+  ONE,
+  safeDec,
+  ZERO,
+} from './mathSafe';
 import {
   canEquipItem,
   computePlayerStats,
@@ -76,7 +89,7 @@ const OVERKILL_BOSS_SKIP_READINESS = 1.75;
 const MUTANT_SPAWN_CHANCE = 0.08;
 let enemyUid = 1;
 
-function getArmorKMult(floor: number): number {
+function getArmorKMult(floor: number): Decimal {
   return enemyPowerMult(Math.max(1, floor));
 }
 
@@ -85,24 +98,25 @@ function bumpWaveGeneration(runtime: RuntimeState): void {
 }
 
 /** 统一回血函数：回血不超过 maxHp，溢出血量自动按 overhealShieldRatio 化为护盾（永不倒扣已有护盾） */
-function applyPlayerHeal(runtime: RuntimeState, stats: ComputedStats, rawAmount: number): number {
-  const heal = Math.max(0, Math.round(safeNum(rawAmount, 0, SAFE_STAT_CAP)));
-  if (heal <= 0) return 0;
-  const overflow = Math.max(0, runtime.playerHp + heal - stats.maxHp);
-  runtime.playerHp = Math.min(stats.maxHp, runtime.playerHp + heal);
-  if (overflow > 0 && stats.overhealShieldRatio > 0) {
-    applyPlayerShield(runtime, stats, Math.round(overflow * stats.overhealShieldRatio));
+function applyPlayerHeal(runtime: RuntimeState, stats: ComputedStats, rawAmount: DecimalSource): Decimal {
+  const heal = decRound(safeDec(rawAmount, 0));
+  if (heal.lte(0)) return ZERO;
+  const nextRaw = decAdd(runtime.playerHp, heal);
+  const overflow = decSub(nextRaw, stats.maxHp);
+  runtime.playerHp = decMin(stats.maxHp, nextRaw);
+  if (overflow.gt(0) && stats.overhealShieldRatio > 0) {
+    applyPlayerShield(runtime, stats, decRound(decMul(overflow, stats.overhealShieldRatio)));
   }
   return heal;
 }
 
-/** 统一叠盾函数：统一护盾上限 1.5×maxHp，且严格满足 Math.max(原护盾, 新护盾)，绝不因放技能反手削掉高额护盾 */
-function applyPlayerShield(runtime: RuntimeState, stats: ComputedStats, rawAmount: number): number {
-  const add = Math.max(0, Math.round(safeNum(rawAmount, 0, SAFE_STAT_CAP)));
-  if (add <= 0) return 0;
-  const cap = Math.round(safeMul(stats.maxHp, 1.5, SAFE_STAT_CAP));
-  const next = Math.max(runtime.playerShield, Math.min(cap, runtime.playerShield + add));
-  const gained = Math.max(0, next - runtime.playerShield);
+/** 统一叠盾函数：统一护盾上限 1.5×maxHp，且严格满足 decMax(原护盾, 新护盾)，绝不因放技能反手削掉高额护盾 */
+function applyPlayerShield(runtime: RuntimeState, stats: ComputedStats, rawAmount: DecimalSource): Decimal {
+  const add = decRound(safeDec(rawAmount, 0));
+  if (add.lte(0)) return ZERO;
+  const cap = decRound(decMul(stats.maxHp, 1.5));
+  const next = decMax(runtime.playerShield, decMin(cap, decAdd(runtime.playerShield, add)));
+  const gained = decSub(next, runtime.playerShield);
   runtime.playerShield = next;
   return gained;
 }
@@ -130,11 +144,12 @@ function createSingleEnemy(
   const scale = levelScale(floor);
   const powerMult = enemyPowerMult(floor);
   const econScale = floorEconScale(floor);
+  const statBase = decMul(powerMult, scale);
 
   if (isBoss) {
     const tpl = theme.bosses[(floor - 1) % theme.bosses.length];
     const rMeta = MONSTER_RARITIES[tpl.rarity];
-    const maxHp = Math.min(SAFE_STAT_CAP, Math.round(safeMul(19000 * hpRamp * hpGap * rMeta.hpMult, safeMul(scale, powerMult, SAFE_STAT_CAP), SAFE_STAT_CAP)));
+    const maxHp = decMax(1, decRound(decMul(statBase, 19000 * hpRamp * hpGap * rMeta.hpMult)));
     return {
       id: enemyUid++,
       slotIndex,
@@ -146,16 +161,13 @@ function createSingleEnemy(
       level: floor + 2,
       maxHp,
       hp: maxHp,
-      atk: Math.min(
-        SAFE_STAT_CAP,
-        Math.round(safeMul(310 * hpRamp * (tpl.rarity === 'ancient' ? 1.12 : 1), safeMul(scale, powerMult, SAFE_STAT_CAP), SAFE_STAT_CAP))
-      ),
-      def: Math.min(SAFE_STAT_CAP, Math.round(safeMul(105 * defRamp, safeMul(scale, powerMult, SAFE_STAT_CAP), SAFE_STAT_CAP))),
+      atk: decMax(1, decRound(decMul(statBase, 310 * hpRamp * (tpl.rarity === 'ancient' ? 1.12 : 1)))),
+      def: decRound(decMul(statBase, 105 * defRamp)),
       atkInterval: 1.65,
       atkTimer: 1.1,
-      qiReward: Math.min(SAFE_RESOURCE_CAP, Math.round(safeMul(24 * rMeta.rewardMult, econScale, SAFE_RESOURCE_CAP))),
-      stoneReward: Math.min(SAFE_RESOURCE_CAP, Math.round(safeMul(20 * rMeta.rewardMult, econScale, SAFE_RESOURCE_CAP))),
-      herbReward: Math.min(SAFE_RESOURCE_CAP, Math.max(2, Math.round(safeMul(getFieldMobHerb(floor), 6 * rMeta.rewardMult, SAFE_RESOURCE_CAP)))),
+      qiReward: decMax(1, decRound(decMul(econScale, 24 * rMeta.rewardMult))),
+      stoneReward: decMax(1, decRound(decMul(econScale, 20 * rMeta.rewardMult))),
+      herbReward: decMax(2, decRound(decMul(getFieldMobHerb(floor), 6 * rMeta.rewardMult))),
       color: tpl.color,
       shape: tpl.shape,
       spriteId: tpl.spriteId,
@@ -172,13 +184,12 @@ function createSingleEnemy(
   const escortMult = isEscort ? 0.72 : 1.0;
   const mutantHpMult = isMutant ? 1.85 : 1.0;
   const mutantRewardMult = isMutant ? 2.6 : 1.0;
-  const maxHp = Math.min(
-    SAFE_STAT_CAP,
-    Math.round(
-      safeMul(
-        2800 * hpRamp * hpGap * escortMult * rMeta.hpMult * mutantHpMult * (0.92 + Math.random() * 0.16),
-        safeMul(scale, powerMult, SAFE_STAT_CAP),
-        SAFE_STAT_CAP
+  const maxHp = decMax(
+    1,
+    decRound(
+      decMul(
+        statBase,
+        2800 * hpRamp * hpGap * escortMult * rMeta.hpMult * mutantHpMult * (0.92 + Math.random() * 0.16)
       )
     )
   );
@@ -194,19 +205,13 @@ function createSingleEnemy(
     level: floor + (isMutant ? 2 : 0),
     maxHp,
     hp: maxHp,
-    atk: Math.min(SAFE_STAT_CAP, Math.round(safeMul(92 * hpRamp * escortMult * (isMutant ? 1.18 : 1), safeMul(scale, powerMult, SAFE_STAT_CAP), SAFE_STAT_CAP))),
-    def: Math.min(SAFE_STAT_CAP, Math.round(safeMul(80 * defRamp * escortMult * (isMutant ? 1.15 : 1), safeMul(scale, powerMult, SAFE_STAT_CAP), SAFE_STAT_CAP))),
+    atk: decMax(1, decRound(decMul(statBase, 92 * hpRamp * escortMult * (isMutant ? 1.18 : 1)))),
+    def: decRound(decMul(statBase, 80 * defRamp * escortMult * (isMutant ? 1.15 : 1))),
     atkInterval: 1.85 + slotIndex * 0.2,
     atkTimer: 0.9 + slotIndex * 0.5,
-    qiReward: Math.min(
-      SAFE_RESOURCE_CAP,
-      Math.max(3, Math.round(safeMul(4.5 * escortMult * rMeta.rewardMult * mutantRewardMult, econScale, SAFE_RESOURCE_CAP)))
-    ),
-    stoneReward: Math.min(
-      SAFE_RESOURCE_CAP,
-      Math.max(2, Math.round(safeMul(3.8 * escortMult * rMeta.rewardMult * mutantRewardMult, econScale, SAFE_RESOURCE_CAP)))
-    ),
-    herbReward: Math.min(SAFE_RESOURCE_CAP, Math.max(1, Math.round(safeMul(getFieldMobHerb(floor), isMutant ? 2.5 : 1, SAFE_RESOURCE_CAP)))),
+    qiReward: decMax(3, decRound(decMul(econScale, 4.5 * escortMult * rMeta.rewardMult * mutantRewardMult))),
+    stoneReward: decMax(2, decRound(decMul(econScale, 3.8 * escortMult * rMeta.rewardMult * mutantRewardMult))),
+    herbReward: decMax(1, decRound(decMul(getFieldMobHerb(floor), isMutant ? 2.5 : 1))),
     color: isMutant ? '#74fff0' : tpl.color,
     shape: tpl.shape,
     spriteId: tpl.spriteId,
@@ -231,8 +236,8 @@ export function spawnTowerWave(stage: number): EnemyState[] {
   const scale = levelScale(floor);
   const powerMult = enemyPowerMult(floor);
   const theme = getSecretRealmByIndex(sov ? sov.realmIndex : cfg.realmIndex);
-  const statBase = safeMul(scale, powerMult, SAFE_STAT_CAP);
-  const maxHp = Math.min(SAFE_STAT_CAP, Math.round(safeMul(21000 * hpRamp * hpGap, statBase, SAFE_STAT_CAP)));
+  const statBase = decMul(powerMult, scale);
+  const maxHp = decMax(1, decRound(decMul(statBase, 21000 * hpRamp * hpGap)));
 
   const boss: EnemyState = {
     id: enemyUid++,
@@ -246,13 +251,13 @@ export function spawnTowerWave(stage: number): EnemyState[] {
     level: cfg.recommendedFloor + 5,
     maxHp,
     hp: maxHp,
-    atk: Math.min(SAFE_STAT_CAP, Math.round(safeMul(390 * hpRamp, statBase, SAFE_STAT_CAP))),
-    def: Math.min(SAFE_STAT_CAP, Math.round(safeMul(115 * defRamp, statBase, SAFE_STAT_CAP))),
+    atk: decMax(1, decRound(decMul(statBase, 390 * hpRamp))),
+    def: decRound(decMul(statBase, 115 * defRamp)),
     atkInterval: 1.6,
     atkTimer: 1.05,
     qiReward: getTrialQiReward('tower', cfg.stage),
     stoneReward: getTrialStoneReward('tower', cfg.stage),
-    herbReward: Math.min(SAFE_RESOURCE_CAP, Math.max(6, Math.round(safeMul(getFieldMobHerb(floor), 10, SAFE_RESOURCE_CAP)))),
+    herbReward: decMax(6, decRound(decMul(getFieldMobHerb(floor), 10))),
     color: sov ? sov.color : cfg.color,
     shape: sov ? sov.shape : cfg.shape,
     spriteId: sov ? sov.spriteId : cfg.spriteId,
@@ -279,7 +284,7 @@ export function spawnHerbTrialWave(stage: number, wave: number): EnemyState[] {
     const boss = createSingleEnemy(floor, true, 0, false, theme);
     boss.challengeMode = 'herb';
     boss.challengeStage = cfg.stage;
-    boss.maxHp = Math.min(SAFE_STAT_CAP, Math.round(safeMul(boss.maxHp, 0.78, SAFE_STAT_CAP)));
+    boss.maxHp = decMax(1, decRound(decMul(boss.maxHp, 0.78)));
     boss.hp = boss.maxHp;
     pack.push(boss);
     for (let i = 1; i <= 3; i += 1) {
@@ -312,8 +317,8 @@ export function spawnSwordTrialWave(stage: number): EnemyState[] {
   const hpGap = getEnemyHpGapMult(floor);
   const scale = levelScale(floor);
   const powerMult = enemyPowerMult(floor);
-  const statBase = safeMul(scale, powerMult, SAFE_STAT_CAP);
-  const maxHp = Math.min(SAFE_STAT_CAP, Math.round(safeMul(21000 * hpRamp * hpGap, statBase, SAFE_STAT_CAP)));
+  const statBase = decMul(powerMult, scale);
+  const maxHp = decMax(1, decRound(decMul(statBase, 21000 * hpRamp * hpGap)));
   return [
     {
       id: enemyUid++,
@@ -328,13 +333,13 @@ export function spawnSwordTrialWave(stage: number): EnemyState[] {
       level: floor + 3,
       maxHp,
       hp: maxHp,
-      atk: Math.min(SAFE_STAT_CAP, Math.max(2, Math.round(safeMul(28 * hpRamp, statBase, SAFE_STAT_CAP)))),
-      def: Math.min(SAFE_STAT_CAP, Math.round(safeMul(130 * defRamp, statBase, SAFE_STAT_CAP))),
+      atk: decMax(2, decRound(decMul(statBase, 28 * hpRamp))),
+      def: decRound(decMul(statBase, 130 * defRamp)),
       atkInterval: 2.6,
       atkTimer: 2.0,
       qiReward: getTrialQiReward('sword', cfg.stage),
       stoneReward: getTrialStoneReward('sword', cfg.stage),
-      herbReward: Math.min(SAFE_RESOURCE_CAP, Math.max(4, Math.round(safeMul(getFieldMobHerb(floor), 5, SAFE_RESOURCE_CAP)))),
+      herbReward: decMax(4, decRound(decMul(getFieldMobHerb(floor), 5))),
       color: sov ? sov.color : cfg.color,
       shape: sov ? sov.shape : 'swordspirit',
       spriteId: sov ? sov.spriteId : cfg.spriteId,
@@ -360,10 +365,10 @@ export function spawnHuntTrialWave(stage: number): EnemyState[] {
   const hpGap = getEnemyHpGapMult(floor);
   const scale = levelScale(floor);
   const powerMult = enemyPowerMult(floor);
-  const statBase = safeMul(scale, powerMult, SAFE_STAT_CAP);
-  const twinQi = Math.max(1, Math.round(safeMul(getTrialQiReward('hunt', cfg.stage), 0.5, SAFE_RESOURCE_CAP)));
-  const twinStones = Math.max(1, Math.round(safeMul(getTrialStoneReward('hunt', cfg.stage), 0.5, SAFE_RESOURCE_CAP)));
-  const twinHerbs = Math.min(SAFE_RESOURCE_CAP, Math.max(4, Math.round(safeMul(getFieldMobHerb(floor), 6, SAFE_RESOURCE_CAP))));
+  const statBase = decMul(powerMult, scale);
+  const twinQi = decMax(1, decRound(decMul(getTrialQiReward('hunt', cfg.stage), 0.5)));
+  const twinStones = decMax(1, decRound(decMul(getTrialStoneReward('hunt', cfg.stage), 0.5)));
+  const twinHerbs = decMax(4, decRound(decMul(getFieldMobHerb(floor), 6)));
   const makeTwin = (
     tpl: HuntTrialTwin,
     bestiaryId: string,
@@ -371,7 +376,7 @@ export function spawnHuntTrialWave(stage: number): EnemyState[] {
     slotIndex: number,
     suffix: string
   ): EnemyState => {
-    const maxHp = Math.min(SAFE_STAT_CAP, Math.round(safeMul(11500 * hpRamp * hpGap, statBase, SAFE_STAT_CAP)));
+    const maxHp = decMax(1, decRound(decMul(statBase, 11500 * hpRamp * hpGap)));
     return {
       id: enemyUid++,
       slotIndex,
@@ -385,8 +390,8 @@ export function spawnHuntTrialWave(stage: number): EnemyState[] {
       level: floor + 4,
       maxHp,
       hp: maxHp,
-      atk: Math.min(SAFE_STAT_CAP, Math.round(safeMul(300 * hpRamp, statBase, SAFE_STAT_CAP))),
-      def: Math.min(SAFE_STAT_CAP, Math.round(safeMul(100 * defRamp, statBase, SAFE_STAT_CAP))),
+      atk: decMax(1, decRound(decMul(statBase, 300 * hpRamp))),
+      def: decRound(decMul(statBase, 100 * defRamp)),
       atkInterval: 1.8 + slotIndex * 0.12,
       atkTimer: 1.0 + slotIndex * 0.45,
       qiReward: twinQi,
@@ -433,42 +438,39 @@ export function spawnWave(floor: number, isBossWave: boolean): EnemyState[] {
 
 export function getPrimaryEnemy(enemies: EnemyState[]): EnemyState | null {
   for (const e of enemies) {
-    if (e.hp > 0) return e;
+    if (e.hp.gt(0)) return e;
   }
   return null;
 }
 
 export function getAliveEnemies(enemies: EnemyState[]): EnemyState[] {
-  return enemies.filter((e) => e.hp > 0);
+  return enemies.filter((e) => e.hp.gt(0));
 }
 
 /** 万层适配护甲公式：与 stats.ts 共用 calcArmorMitigation，玩家护体走比值缓和永不归零 */
 export function calculateDamage(
-  rawAtk: number,
-  targetDef: number,
+  rawAtk: DecimalSource,
+  targetDef: DecimalSource,
   attackerLevel: number,
   critChance: number,
   critMult: number,
   vulnBonus = 0,
   penetration = 0,
-  kPowerMult = 1,
+  kPowerMult: DecimalSource = ONE,
   usePlayerDefCurve = false,
-  overrideKRef?: number
-): { damage: number; isCrit: boolean } {
+  overrideKRef?: DecimalSource
+): { damage: Decimal; isCrit: boolean } {
   const k =
     overrideKRef !== undefined
-      ? Math.max(1, safeNum(overrideKRef, 1, SAFE_STAT_CAP))
-      : Math.min(
-          SAFE_STAT_CAP,
-          safeMul(120 * levelScale(Math.max(1, attackerLevel)), Math.max(0.01, kPowerMult), SAFE_STAT_CAP)
-        );
+      ? decMax(1, safeDec(overrideKRef, 1))
+      : decMul(120 * levelScale(Math.max(1, attackerLevel)), decMax(0.01, safeDec(kPowerMult, 1)));
   const mitigation = calcArmorMitigation(targetDef, k, penetration, usePlayerDefCurve);
   const variance = 0.92 + Math.random() * 0.16;
   const isCrit = Math.random() < critChance;
   const critFactor = isCrit ? critMult : 1;
-  const damage = Math.max(
+  const damage = decMax(
     1,
-    Math.round(safeMul(safeNum(rawAtk, 1, SAFE_STAT_CAP), mitigation * variance * critFactor * (1 + vulnBonus), SAFE_STAT_CAP))
+    decRound(decMul(decMax(1, safeDec(rawAtk, 1)), mitigation * variance * critFactor * (1 + vulnBonus)))
   );
   return { damage, isCrit };
 }
@@ -476,7 +478,7 @@ export function calculateDamage(
 export interface TickCallbacks {
   onVisual: (event: VisualEvent) => void;
   onLog: (text: string, tone: 'normal' | 'crit' | 'loot' | 'realm' | 'boss' | 'system') => void;
-  onItemDrop: (item: EquipmentItem, salvaged: boolean, stones: number) => void;
+  onItemDrop: (item: EquipmentItem, salvaged: boolean, stones: Decimal) => void;
   onStatsDirty?: () => void;
 }
 
@@ -492,7 +494,7 @@ export interface TickCallbacks {
 export function shouldAutoSalvageItem(
   save: SaveData,
   item: EquipmentItem,
-  precomputedDelta?: number
+  precomputedDelta?: Decimal
 ): boolean {
   if (item.locked) return false;
   const cfg = save.autoSalvage;
@@ -500,8 +502,8 @@ export function shouldAutoSalvageItem(
   if (!save.equipped[item.slot]) return false;
 
   const delta = precomputedDelta !== undefined ? precomputedDelta : getEquipPowerDelta(save, item);
-  if (delta > 0) return false;
-  if (cfg.salvageLowerPower && delta < 0) return true;
+  if (delta.gt(0)) return false;
+  if (cfg.salvageLowerPower && delta.lt(0)) return true;
   if (cfg.keepSets && Boolean(item.setId)) return false;
   return cfg.maxRarity >= 0 && item.rarity <= cfg.maxRarity;
 }
@@ -509,7 +511,7 @@ export function shouldAutoSalvageItem(
 export interface AutoSalvagePreview {
   matchedIds: Set<string>;
   count: number;
-  stones: number;
+  stones: Decimal;
 }
 
 /** 纯函数预计算当前行囊符合自动炼化条件的装备与预计灵石（UI 预览与实际批量清理共用同一结果） */
@@ -517,18 +519,18 @@ export function previewAutoSalvage(save: SaveData): AutoSalvagePreview {
   const matchedIds = new Set<string>();
   const cfg = save.autoSalvage;
   if (!cfg || !cfg.enabled || save.bag.length === 0) {
-    return { matchedIds, count: 0, stones: 0 };
+    return { matchedIds, count: 0, stones: ZERO };
   }
   const evalDelta = createPowerDeltaEvaluator(save);
   let count = 0;
-  let stones = 0;
+  let stones: Decimal = ZERO;
   for (const item of save.bag) {
     if (item.locked) continue;
     const delta = evalDelta(item);
     if (shouldAutoSalvageItem(save, item, delta)) {
       matchedIds.add(item.id);
       count += 1;
-      stones = safeAdd(stones, getSalvageValue(item), SAFE_RESOURCE_CAP);
+      stones = decAdd(stones, getSalvageValue(item));
     }
   }
   return { matchedIds, count, stones };
@@ -537,15 +539,15 @@ export function previewAutoSalvage(save: SaveData): AutoSalvagePreview {
 export function addItemToBagOrSalvage(
   save: SaveData,
   item: EquipmentItem
-): { salvaged: boolean; stones: number; evictedStones?: number } {
+): { salvaged: boolean; stones: Decimal; evictedStones?: Decimal } {
   if (shouldAutoSalvageItem(save, item)) {
     const stones = getSalvageValue(item);
-    save.stones = safeAdd(save.stones, stones, SAFE_RESOURCE_CAP);
+    save.stones = decAdd(save.stones, stones);
     save.totalSalvaged = (save.totalSalvaged ?? 0) + 1;
     return { salvaged: true, stones };
   }
 
-  let evictedStones = 0;
+  let evictedStones: Decimal = ZERO;
   if (save.bag.length >= save.bagCapacity) {
     // 满包淘汰时优先保护空槽位可穿戴装备，避免被大量穿不上的高阶越级装挤出背包；
     // 开启「保留套装装备」时优先淘汰未锁定的非套装装备，仅当全部未锁定装备均为套装时才回退淘汰低战力套装
@@ -585,18 +587,18 @@ export function addItemToBagOrSalvage(
     if (worstIdx >= 0) {
       const removed = save.bag.splice(worstIdx, 1)[0];
       evictedStones = getSalvageValue(removed);
-      save.stones = safeAdd(save.stones, evictedStones, SAFE_RESOURCE_CAP);
+      save.stones = decAdd(save.stones, evictedStones);
       save.totalSalvaged = (save.totalSalvaged ?? 0) + 1;
     } else {
       const stones = getSalvageValue(item);
-      save.stones = safeAdd(save.stones, stones, SAFE_RESOURCE_CAP);
+      save.stones = decAdd(save.stones, stones);
       save.totalSalvaged = (save.totalSalvaged ?? 0) + 1;
       return { salvaged: true, stones };
     }
   }
 
   save.bag.unshift(item);
-  return { salvaged: false, stones: 0, evictedStones };
+  return { salvaged: false, stones: ZERO, evictedStones };
 }
 
 function handleSingleEnemyKill(
@@ -607,17 +609,17 @@ function handleSingleEnemyKill(
   cb: TickCallbacks
 ): void {
   const qiDecay = runtime.activeChallenge ? 1.0 : getFloorQiDecay(save.playerLevel, save.floor);
-  const qiGain = Math.max(1, Math.round(safeMul(enemy.qiReward, stats.qiGainMult * qiDecay, SAFE_RESOURCE_CAP)));
-  const stoneGain = Math.max(1, Math.round(safeMul(enemy.stoneReward, stats.stoneGainMult, SAFE_RESOURCE_CAP)));
+  const qiGain = decMax(1, decRound(decMul(enemy.qiReward, stats.qiGainMult * qiDecay)));
+  const stoneGain = decMax(1, decRound(decMul(enemy.stoneReward, stats.stoneGainMult)));
   const herbGain = enemy.isBoss
-    ? Math.max(2, Math.round(safeMul(enemy.herbReward, 1 + stats.dropLuck * 0.12, SAFE_RESOURCE_CAP)))
+    ? decMax(2, decRound(decMul(enemy.herbReward, 1 + stats.dropLuck * 0.12)))
     : Math.random() < 0.28
-      ? Math.max(1, Math.round(safeMul(enemy.herbReward, 1 + stats.dropLuck * 0.12, SAFE_RESOURCE_CAP)))
-      : 0;
+      ? decMax(1, decRound(decMul(enemy.herbReward, 1 + stats.dropLuck * 0.12)))
+      : ZERO;
 
-  save.qi = safeAdd(save.qi, qiGain, SAFE_RESOURCE_CAP);
-  save.stones = safeAdd(save.stones, stoneGain, SAFE_RESOURCE_CAP);
-  save.herbs = safeAdd(save.herbs, herbGain, SAFE_RESOURCE_CAP);
+  save.qi = decAdd(save.qi, qiGain);
+  save.stones = decAdd(save.stones, stoneGain);
+  save.herbs = decAdd(save.herbs, herbGain);
   save.totalKills += 1;
   const prevBestiaryKills = save.bestiary[enemy.bestiaryId] ?? 0;
   const nextBestiaryKills = prevBestiaryKills + (enemy.isMutant ? 3 : 1);
@@ -636,7 +638,7 @@ function handleSingleEnemyKill(
   cb.onVisual({
     type: 'enemy_death',
     targetSlot: enemy.slotIndex,
-    label: herbGain > 0 ? `+${formatNum(qiGain)}修为 +${formatNum(herbGain)}灵草` : `+${formatNum(qiGain)}修为`,
+    label: herbGain.gt(0) ? `+${formatNum(qiGain)}修为 +${formatNum(herbGain)}灵草` : `+${formatNum(qiGain)}修为`,
   });
 
   if (enemy.towerStage !== undefined) {
@@ -680,7 +682,7 @@ function handleSingleEnemyKill(
           isBossOrForge: true,
         });
         const extraRes = addItemToBagOrSalvage(save, extraItem);
-        if (herbGain > 0) save.herbs = safeAdd(save.herbs, herbGain, SAFE_RESOURCE_CAP);
+        if (herbGain.gt(0)) save.herbs = decAdd(save.herbs, herbGain);
         cb.onVisual({
           type: 'loot_drop',
           targetSlot: enemy.slotIndex,
@@ -689,7 +691,7 @@ function handleSingleEnemyKill(
         });
         cb.onItemDrop(extraItem, extraRes.salvaged, extraRes.stones);
         cb.onLog(
-          `触发【天机双宝】！额外获得 ${RARITIES[extraItem.rarity].name}【${extraItem.name}】${herbGain > 0 ? ` +${formatNum(herbGain)}灵草` : ''}`,
+          `触发【天机双宝】！额外获得 ${RARITIES[extraItem.rarity].name}【${extraItem.name}】${herbGain.gt(0) ? ` +${formatNum(herbGain)}灵草` : ''}`,
           'loot'
         );
       }
@@ -715,27 +717,31 @@ function estimateFloorReadiness(floor: number, save: SaveData, stats: ComputedSt
   const hpGap = getEnemyHpGapMult(f);
   const scale = levelScale(f);
   const pMult = enemyPowerMult(f);
+  const statBase = decMul(pMult, scale);
 
-  const mobHp = safeMul(2800 * hpRamp * hpGap, safeMul(scale, pMult, SAFE_STAT_CAP), SAFE_STAT_CAP);
-  const mobAtk = safeMul(92 * hpRamp, safeMul(scale, pMult, SAFE_STAT_CAP), SAFE_STAT_CAP);
-  const mobDef = safeMul(80 * defRamp, safeMul(scale, pMult, SAFE_STAT_CAP), SAFE_STAT_CAP);
+  const mobHp = decMul(statBase, 2800 * hpRamp * hpGap);
+  const mobAtk = decMul(statBase, 92 * hpRamp);
+  const mobDef = decMul(statBase, 80 * defRamp);
 
   const estDps = estimatePlayerDpsForFloor(save, stats, f, mobDef, mobHp, false);
   const eMit = calcArmorMitigation(stats.def, getPlayerDefReferenceK(f), 0.08, true);
-  const singleMobHit = Math.max(1, safeMul(mobAtk, eMit * (1 - stats.dmgReduce), SAFE_STAT_CAP));
-  const incomingDps = (singleMobHit / 2.05) * 3 * (1 - stats.dodgeChance);
+  const singleMobHit = decMax(1, decMul(mobAtk, eMit * (1 - stats.dmgReduce)));
+  const incomingDps = decMul(singleMobHit, (3 / 2.05) * (1 - stats.dodgeChance));
 
-  const waveHp = safeMul(mobHp, 3.1, SAFE_STAT_CAP);
-  const clearTime = waveHp / Math.max(1, estDps);
+  const waveHp = decMul(mobHp, 3.1);
+  const clearTime = decRatio(waveHp, decMax(1, estDps), 1e12);
   const offenseRatio = 10 / Math.max(0.1, clearTime);
 
   const shieldBonus = stats.overhealShieldRatio > 0 || stats.mainRoot === 'fire' || stats.setShieldOnHitPct > 0 ? 1.25 : 1;
-  const sustainPerSec = estDps * stats.lifesteal + stats.maxHp * 0.025 * shieldBonus;
-  const netLossPerSec = Math.max(0, incomingDps - sustainPerSec);
-  const defenseRatio =
-    netLossPerSec <= 0
-      ? 3.0
-      : (stats.maxHp * 0.72 * shieldBonus) / Math.max(1, netLossPerSec * Math.min(clearTime, 12));
+  const sustainPerSec = decAdd(decMul(estDps, stats.lifesteal), decMul(stats.maxHp, 0.025 * shieldBonus));
+  const netLossPerSec = decSub(incomingDps, sustainPerSec);
+  const defenseRatio = netLossPerSec.lte(0)
+    ? 3.0
+    : decRatio(
+        decMul(stats.maxHp, 0.72 * shieldBonus),
+        decMax(1, decMul(netLossPerSec, Math.min(clearTime, 12))),
+        1e12
+      );
 
   return Math.min(offenseRatio, defenseRatio);
 }
@@ -957,11 +963,8 @@ function handleWaveCleared(
           isBossOrForge: true,
         });
         const extraRes = addItemToBagOrSalvage(save, extraItem);
-        const bonusHerbs = Math.min(
-          SAFE_RESOURCE_CAP,
-          Math.max(6, Math.round(safeMul(getFieldMobHerb(cfg.powerScaleFloor), 8, SAFE_RESOURCE_CAP)))
-        );
-        save.herbs = safeAdd(save.herbs, bonusHerbs, SAFE_RESOURCE_CAP);
+        const bonusHerbs = decMax(6, decRound(decMul(getFieldMobHerb(cfg.powerScaleFloor), 8)));
+        save.herbs = decAdd(save.herbs, bonusHerbs);
         cb.onVisual({
           type: 'loot_drop',
           targetSlot: 0,
@@ -1006,7 +1009,7 @@ function handleWaveCleared(
         runtime.activeTowerStage = ch.stage;
         runtime.enemies = [];
         runtime.playerHp = stats.maxHp;
-        runtime.playerShield = 0;
+        runtime.playerShield = ZERO;
         runtime.bossTimer = TOWER_TIME_LIMIT;
         const nextCfg = getTowerStageConfig(ch.stage);
         cb.onLog(`连推镇妖塔：1s 后自动迎战【${nextCfg.title} · ${nextCfg.name}】`, 'realm');
@@ -1018,7 +1021,7 @@ function handleWaveCleared(
         ch.respawnTimer = 1.0;
         runtime.enemies = [];
         runtime.playerHp = stats.maxHp;
-        runtime.playerShield = 0;
+        runtime.playerShield = ZERO;
         runtime.bossTimer = TOWER_TIME_LIMIT;
         cb.onLog(`连刷【${cfg.title}】第 ${ch.repeatCount} 轮完成！（1s 后 Boss 复活）`, 'boss');
         return;
@@ -1027,7 +1030,7 @@ function handleWaveCleared(
       runtime.activeChallenge = null;
       const startBoss = shouldStartFloorAtBoss(save, stats, save.floor);
       save.wave = startBoss ? 5 : 1;
-      runtime.playerHp = Math.min(stats.maxHp, runtime.playerHp + Math.round(stats.maxHp * 0.5));
+      runtime.playerHp = decMin(stats.maxHp, decAdd(runtime.playerHp, decRound(decMul(stats.maxHp, 0.5))));
       runtime.enemies = spawnWave(save.floor, startBoss);
       runtime.bossTimer = BOSS_TIME_LIMIT;
       return;
@@ -1042,7 +1045,7 @@ function handleWaveCleared(
       }
       const isFirst = ch.stage > (save.herbCleared ?? 0);
       const herbGain = isFirst ? cfg.herbReward : cfg.repeatHerbReward;
-      save.herbs = safeAdd(save.herbs, herbGain, SAFE_RESOURCE_CAP);
+      save.herbs = decAdd(save.herbs, herbGain);
       if (isFirst) {
         save.herbCleared = ch.stage;
         cb.onVisual({
@@ -1061,7 +1064,7 @@ function handleWaveCleared(
         ch.respawnTimer = 1.0;
         runtime.enemies = [];
         runtime.playerHp = stats.maxHp;
-        runtime.playerShield = 0;
+        runtime.playerShield = ZERO;
         runtime.bossTimer = 75;
         cb.onVisual({
           type: 'loot_drop',
@@ -1085,7 +1088,7 @@ function handleWaveCleared(
         ch.respawnTimer = 1.0;
         runtime.enemies = [];
         runtime.playerHp = stats.maxHp;
-        runtime.playerShield = 0;
+        runtime.playerShield = ZERO;
         runtime.bossTimer = 75;
         cb.onLog(`连推灵药秘境：1s 后自动进入【${nextCfg.title}】`, 'realm');
         return;
@@ -1103,32 +1106,14 @@ function handleWaveCleared(
       const isFirst = ch.stage > (save.swordCleared ?? 0);
       const isEndless = ch.stage > SWORD_TRIALS.length;
       const bonusStones = isEndless
-        ? Math.min(
-            SAFE_RESOURCE_CAP,
-            Math.round(
-              safeMul(
-                safeMul(getTrialStoneReward('sword', ch.stage), 1.5, SAFE_RESOURCE_CAP),
-                stats.stoneGainMult,
-                SAFE_RESOURCE_CAP
-              )
-            )
-          )
-        : 0;
+        ? decRound(decMul(decMul(getTrialStoneReward('sword', ch.stage), 1.5), stats.stoneGainMult))
+        : ZERO;
       const bonusQi = isEndless
-        ? Math.min(
-            SAFE_RESOURCE_CAP,
-            Math.round(
-              safeMul(
-                safeMul(getTrialQiReward('sword', ch.stage), 1.5, SAFE_RESOURCE_CAP),
-                stats.qiGainMult,
-                SAFE_RESOURCE_CAP
-              )
-            )
-          )
-        : 0;
+        ? decRound(decMul(decMul(getTrialQiReward('sword', ch.stage), 1.5), stats.qiGainMult))
+        : ZERO;
       if (isEndless) {
-        save.stones = safeAdd(save.stones, bonusStones, SAFE_RESOURCE_CAP);
-        save.qi = safeAdd(save.qi, bonusQi, SAFE_RESOURCE_CAP);
+        save.stones = decAdd(save.stones, bonusStones);
+        save.qi = decAdd(save.qi, bonusQi);
       }
       const bonusTip = isEndless
         ? ` · +${formatNum(bonusStones)}灵石 +${formatNum(bonusQi)}修为`
@@ -1160,7 +1145,7 @@ function handleWaveCleared(
         ch.respawnTimer = 1.0;
         runtime.enemies = [];
         runtime.playerHp = stats.maxHp;
-        runtime.playerShield = 0;
+        runtime.playerShield = ZERO;
         runtime.bossTimer = cfg.timeLimitSec;
         cb.onLog(`连刷【${cfg.title}】第 ${ch.repeatCount} 轮完成！${bonusTip}（1s 后重铸剑碑）`, 'boss');
         return;
@@ -1173,7 +1158,7 @@ function handleWaveCleared(
         ch.respawnTimer = 1.0;
         runtime.enemies = [];
         runtime.playerHp = stats.maxHp;
-        runtime.playerShield = 0;
+        runtime.playerShield = ZERO;
         const nextCfg = getSwordTrialConfig(ch.stage);
         runtime.bossTimer = nextCfg.timeLimitSec;
         cb.onLog(`连推古剑试炼：1s 后自动迎战【${nextCfg.title} · ${nextCfg.name}】`, 'realm');
@@ -1205,35 +1190,17 @@ function handleWaveCleared(
 
       const isEndless = ch.stage > HUNT_TRIALS.length;
       const bonusStones = isEndless
-        ? Math.min(
-            SAFE_RESOURCE_CAP,
-            Math.round(
-              safeMul(
-                safeMul(getTrialStoneReward('hunt', ch.stage), 1.4, SAFE_RESOURCE_CAP),
-                stats.stoneGainMult,
-                SAFE_RESOURCE_CAP
-              )
-            )
-          )
-        : 0;
+        ? decRound(decMul(decMul(getTrialStoneReward('hunt', ch.stage), 1.4), stats.stoneGainMult))
+        : ZERO;
       const bonusHerbs = isEndless
-        ? Math.min(
-            SAFE_RESOURCE_CAP,
-            Math.max(
-              8,
-              Math.round(
-                safeMul(
-                  safeMul(getFieldMobHerb(cfg.powerScaleFloor), 18, SAFE_RESOURCE_CAP),
-                  1 + stats.dropLuck * 0.12,
-                  SAFE_RESOURCE_CAP
-                )
-              )
-            )
+        ? decMax(
+            8,
+            decRound(decMul(decMul(getFieldMobHerb(cfg.powerScaleFloor), 18), 1 + stats.dropLuck * 0.12))
           )
-        : 0;
+        : ZERO;
       if (isEndless) {
-        save.stones = safeAdd(save.stones, bonusStones, SAFE_RESOURCE_CAP);
-        save.herbs = safeAdd(save.herbs, bonusHerbs, SAFE_RESOURCE_CAP);
+        save.stones = decAdd(save.stones, bonusStones);
+        save.herbs = decAdd(save.herbs, bonusHerbs);
       }
       const bonusTip = isEndless
         ? ` · +${formatNum(bonusStones)}灵石 +${formatNum(bonusHerbs)}灵草`
@@ -1261,7 +1228,7 @@ function handleWaveCleared(
         ch.respawnTimer = 1.0;
         runtime.enemies = [];
         runtime.playerHp = stats.maxHp;
-        runtime.playerShield = 0;
+        runtime.playerShield = ZERO;
         runtime.bossTimer = 60;
         cb.onLog(
           `连刷【${cfg.title}】第 ${ch.repeatCount} 轮完成！获保底${RARITIES[cfg.minDropRarity].name}法宝${bonusTip}（1s 后双王复活）`,
@@ -1277,7 +1244,7 @@ function handleWaveCleared(
         ch.respawnTimer = 1.0;
         runtime.enemies = [];
         runtime.playerHp = stats.maxHp;
-        runtime.playerShield = 0;
+        runtime.playerShield = ZERO;
         runtime.bossTimer = 60;
         const nextCfg = getHuntTrialConfig(ch.stage);
         cb.onLog(`连推洪荒猎场：1s 后自动迎战【${nextCfg.title} · ${nextCfg.name}】`, 'realm');
@@ -1297,7 +1264,7 @@ function handleWaveCleared(
     runtime.activeTowerStage = null;
     const startBoss = shouldStartFloorAtBoss(save, stats, save.floor);
     save.wave = startBoss ? 5 : 1;
-    runtime.playerHp = Math.min(stats.maxHp, runtime.playerHp + Math.round(stats.maxHp * 0.5));
+    runtime.playerHp = decMin(stats.maxHp, decAdd(runtime.playerHp, decRound(decMul(stats.maxHp, 0.5))));
     runtime.enemies = spawnWave(save.floor, startBoss);
     runtime.bossTimer = BOSS_TIME_LIMIT;
     return;
@@ -1317,39 +1284,21 @@ function handleWaveCleared(
         const skipBonusMult = skippedFloors * 0.65;
         const econScale = floorEconScale(midFloor);
         const qiDecay = getFloorQiDecay(save.playerLevel, midFloor);
-        const skipQi = Math.max(
+        const skipQi = decMax(
           1,
-          Math.round(
-            safeMul(
-              safeMul(36, econScale, SAFE_RESOURCE_CAP),
-              safeMul(skipBonusMult, stats.qiGainMult * qiDecay, SAFE_RESOURCE_CAP),
-              SAFE_RESOURCE_CAP
-            )
-          )
+          decRound(decMul(decMul(36, econScale), decMul(skipBonusMult, stats.qiGainMult * qiDecay)))
         );
-        const skipStones = Math.max(
+        const skipStones = decMax(
           1,
-          Math.round(
-            safeMul(
-              safeMul(30, econScale, SAFE_RESOURCE_CAP),
-              safeMul(skipBonusMult, stats.stoneGainMult, SAFE_RESOURCE_CAP),
-              SAFE_RESOURCE_CAP
-            )
-          )
+          decRound(decMul(decMul(30, econScale), decMul(skipBonusMult, stats.stoneGainMult)))
         );
-        const skipHerbs = Math.max(
+        const skipHerbs = decMax(
           1,
-          Math.round(
-            safeMul(
-              safeMul(getFieldMobHerb(midFloor), 6, SAFE_RESOURCE_CAP),
-              safeMul(skipBonusMult, 1 + stats.dropLuck * 0.12, SAFE_RESOURCE_CAP),
-              SAFE_RESOURCE_CAP
-            )
-          )
+          decRound(decMul(decMul(getFieldMobHerb(midFloor), 6), decMul(skipBonusMult, 1 + stats.dropLuck * 0.12)))
         );
-        save.qi = safeAdd(save.qi, skipQi, SAFE_RESOURCE_CAP);
-        save.stones = safeAdd(save.stones, skipStones, SAFE_RESOURCE_CAP);
-        save.herbs = safeAdd(save.herbs, skipHerbs, SAFE_RESOURCE_CAP);
+        save.qi = decAdd(save.qi, skipQi);
+        save.stones = decAdd(save.stones, skipStones);
+        save.herbs = decAdd(save.herbs, skipHerbs);
         save.totalKills += skippedFloors * 4;
         save.totalBossKills += skippedFloors;
         const isAscensionLeap = ascensionLeap > 1 && ascensionLeap >= overkillLeap;
@@ -1370,7 +1319,7 @@ function handleWaveCleared(
       const belowBest = best > 0 && nextFloor < best;
       const skipToBoss = shouldStartFloorAtBoss(save, stats, nextFloor);
       save.wave = skipToBoss ? 5 : 1;
-      runtime.playerHp = Math.min(stats.maxHp, runtime.playerHp + Math.round(stats.maxHp * 0.4));
+      runtime.playerHp = decMin(stats.maxHp, decAdd(runtime.playerHp, decRound(decMul(stats.maxHp, 0.4))));
       runtime.enemies = [];
       if (leap > 1) {
         runtime.floorTransitionMode = 'leap';
@@ -1393,7 +1342,7 @@ function handleWaveCleared(
     }
     // 稳健挂机重复同层：妖王击杀后计 0.5s 过渡节拍，若开启直挑妖王则跳过小怪波次续刷妖王
     save.wave = save.bossRush ? 5 : 1;
-    runtime.playerHp = Math.min(stats.maxHp, runtime.playerHp + Math.round(stats.maxHp * 0.4));
+    runtime.playerHp = decMin(stats.maxHp, decAdd(runtime.playerHp, decRound(decMul(stats.maxHp, 0.4))));
     runtime.enemies = [];
     runtime.floorTransitionTimer = FLOOR_ADVANCE_DELAY;
     runtime.floorTransitionMode = 'repeat';
@@ -1404,7 +1353,7 @@ function handleWaveCleared(
 
   // 普通波次 1→2→3→4→5（妖王）：无论自动冲层还是稳健挂机皆完整产出本层妖王，并保留 0.18s 波次衔接节拍；
   // 兵解飞升后处于「轮回疾行」区间或战力大幅碾压（readiness >= 1.75）时，清完当前波直接切入妖王战
-  runtime.playerHp = Math.min(stats.maxHp, runtime.playerHp + Math.round(stats.maxHp * 0.12));
+  runtime.playerHp = decMin(stats.maxHp, decAdd(runtime.playerHp, decRound(decMul(stats.maxHp, 0.12))));
   const fastClimbWave = save.wave < 5 && isAscensionFastClimbFloor(save, stats, save.floor);
   const overkillSkipWave =
     save.wave < 5 &&
@@ -1436,7 +1385,7 @@ function triggerMetalWaterFlow(
   if (!target) return;
   const playerArmorK = getArmorKMult(getActiveCombatFloor(save, runtime));
   const hit = calculateDamage(
-    safeMul(stats.atk, waveMult, SAFE_STAT_CAP),
+    decMul(stats.atk, waveMult),
     target.def,
     save.playerLevel,
     stats.critChance,
@@ -1468,7 +1417,7 @@ function triggerWaterWoodSpring(
 ): void {
   if (stats.mainRoot !== 'water') return;
   const { primaryVal: healPct } = ELEMENT_SYNERGY_MAP.water.getParams(stats.rootSynergyLv);
-  const heal = Math.max(1, Math.round(stats.maxHp * healPct));
+  const heal = decMax(1, decRound(decMul(stats.maxHp, healPct)));
   applyPlayerHeal(runtime, stats, heal);
   runtime.waterSpringBuff = true;
   cb.onVisual({ type: 'player_recover', label: `水生木 +${formatNum(heal)}`, color: '#63e3a6' });
@@ -1482,15 +1431,12 @@ function triggerEarthMetalCounter(
   stats: ComputedStats,
   cb: TickCallbacks
 ): void {
-  if (stats.mainRoot !== 'earth' || enemy.hp <= 0 || runtime.playerHp <= 0) return;
+  if (stats.mainRoot !== 'earth' || enemy.hp.lte(0) || runtime.playerHp.lte(0)) return;
   const { primaryVal: atkMult, secondaryVal: hpRatio } = ELEMENT_SYNERGY_MAP.earth.getParams(stats.rootSynergyLv);
-  const hpExtra = Math.min(
-    safeMul(stats.atk, 6, SAFE_STAT_CAP),
-    safeMul(stats.maxHp, hpRatio, SAFE_STAT_CAP)
-  );
+  const hpExtra = decMin(decMul(stats.atk, 6), decMul(stats.maxHp, hpRatio));
   const playerArmorK = getArmorKMult(getActiveCombatFloor(save, runtime));
   const hit = calculateDamage(
-    safeAdd(safeMul(stats.atk, atkMult, SAFE_STAT_CAP), hpExtra, SAFE_STAT_CAP),
+    decAdd(decMul(stats.atk, atkMult), hpExtra),
     enemy.def,
     save.playerLevel,
     stats.critChance,
@@ -1549,19 +1495,18 @@ function executeActivePetsAttack(
     const petLv = save.pets[pid];
     const chosen = aliveNow.slice(0, petMeta.aoeTargets);
     if (pid === 'turtle') {
-      const heal = Math.round(stats.maxHp * 0.05 * dmgScale);
+      const heal = decRound(decMul(stats.maxHp, 0.05 * dmgScale));
       applyPlayerHeal(runtime, stats, heal);
     }
     const startGen = runtime.waveGeneration ?? 0;
     chosen.forEach((t, idx) => {
-      if ((runtime.waveGeneration ?? 0) !== startGen || t.hp <= 0) return;
+      if ((runtime.waveGeneration ?? 0) !== startGen || t.hp.lte(0)) return;
       const vuln = t.debuffVulnTimer > 0 ? 0.3 : 0;
-      const petMult = safeMul(
-        safeMul(petMeta.attackMult(softActionScale(petLv)), stats.petPowerMult, SAFE_STAT_CAP),
-        dmgScale * springBoost,
-        SAFE_STAT_CAP
+      const petMult = decMul(
+        decMul(petMeta.attackMult(softActionScale(petLv)), stats.petPowerMult),
+        dmgScale * springBoost
       );
-      const petRaw = safeMul(stats.atk, petMult, SAFE_STAT_CAP);
+      const petRaw = decMul(stats.atk, petMult);
       const petHit = calculateDamage(
         petRaw,
         t.def,
@@ -1573,7 +1518,7 @@ function executeActivePetsAttack(
         playerArmorK
       );
       // 五行相生·木生火：灵兽击中为敌人挂 6s「灼魂木印」
-      if (stats.mainRoot === 'wood' && t.hp > 0) {
+      if (stats.mainRoot === 'wood' && t.hp.gt(0)) {
         t.woodMarkTimer = 6.0;
       }
       const label =
@@ -1604,7 +1549,7 @@ function hitEnemy(
   save: SaveData,
   runtime: RuntimeState,
   stats: ComputedStats,
-  damage: number,
+  damage: DecimalSource,
   isCrit: boolean,
   visualType: VisualEvent['type'],
   label: string | undefined,
@@ -1612,38 +1557,38 @@ function hitEnemy(
   cb: TickCallbacks,
   options?: { allowProcs?: boolean; isSwordHit?: boolean; isPetHit?: boolean; procScale?: number }
 ): void {
-  if (target.hp <= 0) return;
+  if (target.hp.lte(0)) return;
   const startGen = runtime.waveGeneration ?? 0;
   const procScale = options?.procScale ?? 1;
-  let finalDamage = safeNum(damage, 1, SAFE_STAT_CAP);
+  let finalDamage = decMax(1, safeDec(damage, 1));
   let displayLabel = label;
   let displayColor = color;
 
   // 炼体星域【金身镇威】+ 五行相生·火生土【熔岩铸甲】：持有护盾时全伤害增幅
-  if (runtime.playerShield > 0) {
+  if (runtime.playerShield.gt(0)) {
     let shieldAmp = stats.shieldDmgBonus;
     if (stats.mainRoot === 'fire') {
       shieldAmp += ELEMENT_SYNERGY_MAP.fire.getParams(stats.rootSynergyLv).secondaryVal;
     }
     if (shieldAmp > 0) {
-      finalDamage = Math.round(safeMul(finalDamage, 1 + shieldAmp, SAFE_STAT_CAP));
+      finalDamage = decRound(decMul(finalDamage, 1 + shieldAmp));
     }
   }
   // 剑道星域【首领特攻】：对妖王/历练首领专属增伤
   if (target.isBoss && stats.bossDmgBonus > 0) {
-    finalDamage = Math.round(safeMul(finalDamage, 1 + stats.bossDmgBonus, SAFE_STAT_CAP));
+    finalDamage = decRound(decMul(finalDamage, 1 + stats.bossDmgBonus));
   }
   // 剑道星域【剑意叠层】：每层增伤，普攻/连击/剑影叠满 10 层触发「剑意爆发」
   if (stats.swordIntentPerStack > 0) {
     let stacks = runtime.swordIntentStacks ?? 0;
     if (stacks > 0) {
-      finalDamage = Math.round(safeMul(finalDamage, 1 + stacks * stats.swordIntentPerStack, SAFE_STAT_CAP));
+      finalDamage = decRound(decMul(finalDamage, 1 + stacks * stats.swordIntentPerStack));
     }
     if (options?.isSwordHit) {
       stacks += 1;
       if (stacks >= 10) {
         runtime.swordIntentStacks = 0;
-        finalDamage = Math.round(safeMul(finalDamage, 1.9, SAFE_STAT_CAP));
+        finalDamage = decRound(decMul(finalDamage, 1.9));
         displayLabel = `剑意爆发 ${formatNum(finalDamage)}`;
         displayColor = '#58f7d2';
       } else {
@@ -1655,32 +1600,32 @@ function hitEnemy(
   // 斩神百分比真伤（按主攻击/子段触发系数 procScale 缩放，避免高频子段无限白嫖满额上限）
   if (stats.pctHpDmg > 0) {
     const bossFactor = target.isBoss ? 0.28 : 0.75;
-    const pctCap = Math.round(safeMul(stats.atk, (target.isBoss ? 2.5 : 3.5) * procScale, SAFE_STAT_CAP));
-    const pctBonus = Math.min(
+    const pctCap = decRound(decMul(stats.atk, (target.isBoss ? 2.5 : 3.5) * procScale));
+    const pctBonus = decMin(
       pctCap,
-      Math.round(safeMul(target.maxHp, stats.pctHpDmg * bossFactor * procScale, SAFE_STAT_CAP))
+      decRound(decMul(target.maxHp, stats.pctHpDmg * bossFactor * procScale))
     );
-    if (pctBonus > 0) {
-      finalDamage = safeAdd(finalDamage, pctBonus, SAFE_STAT_CAP);
+    if (pctBonus.gt(0)) {
+      finalDamage = decAdd(finalDamage, pctBonus);
     }
   }
 
-  target.hp = Math.max(0, target.hp - finalDamage);
-  runtime.dpsWindowDamage = safeAdd(runtime.dpsWindowDamage, finalDamage, SAFE_STAT_CAP);
+  target.hp = decSub(target.hp, finalDamage);
+  runtime.dpsWindowDamage = decAdd(runtime.dpsWindowDamage, finalDamage);
 
   // 剑道星域【妖王斩杀】：每只妖王血量首次跌破斩杀线时触发一次强力斩杀爆发（防高频子段连爆）
   if (
     target.isBoss &&
     !target.executedOnce &&
-    target.hp > 0 &&
+    target.hp.gt(0) &&
     stats.bossExecutePct > 0 &&
-    target.hp / Math.max(1, target.maxHp) <= stats.bossExecutePct
+    decRatio(target.hp, decMax(1, target.maxHp)) <= stats.bossExecutePct
   ) {
     target.executedOnce = true;
-    const execDmg = Math.min(Math.round(safeMul(stats.atk, 10, SAFE_STAT_CAP)), target.hp);
-    if (execDmg > 0) {
-      target.hp = Math.max(0, target.hp - execDmg);
-      runtime.dpsWindowDamage = safeAdd(runtime.dpsWindowDamage, execDmg, SAFE_STAT_CAP);
+    const execDmg = decMin(decRound(decMul(stats.atk, 10)), target.hp);
+    if (execDmg.gt(0)) {
+      target.hp = decSub(target.hp, execDmg);
+      runtime.dpsWindowDamage = decAdd(runtime.dpsWindowDamage, execDmg);
       cb.onVisual({
         type: 'damage_pop',
         targetSlot: target.slotIndex,
@@ -1693,7 +1638,7 @@ function hitEnemy(
   }
 
   if (stats.lifesteal > 0) {
-    const heal = Math.max(1, Math.round(safeMul(finalDamage, stats.lifesteal, SAFE_STAT_CAP)));
+    const heal = decMax(1, decRound(decMul(finalDamage, stats.lifesteal)));
     applyPlayerHeal(runtime, stats, heal);
   }
 
@@ -1714,7 +1659,7 @@ function hitEnemy(
     (runtime.fireShieldCd ?? 0) <= 0
   ) {
     const { primaryVal: shieldPct } = ELEMENT_SYNERGY_MAP.fire.getParams(stats.rootSynergyLv);
-    const addShield = Math.max(1, Math.round(stats.maxHp * shieldPct));
+    const addShield = decMax(1, decRound(decMul(stats.maxHp, shieldPct)));
     applyPlayerShield(runtime, stats, addShield);
     runtime.fireShieldCd = 0.6;
     cb.onVisual({ type: 'player_recover', label: `火生土 +${formatNum(addShield)}盾`, color: '#f5b85d' });
@@ -1724,7 +1669,7 @@ function hitEnemy(
   const hadWoodMark = (target.woodMarkTimer ?? 0) > 0;
   if (
     !hadWoodMark &&
-    target.hp > 0 &&
+    target.hp.gt(0) &&
     options?.isSwordHit &&
     stats.mainRoot === 'wood' &&
     (save.activePets?.length ?? 0) === 0 &&
@@ -1733,7 +1678,7 @@ function hitEnemy(
     target.woodMarkTimer = 6.0;
   }
 
-  if (target.hp <= 0) {
+  if (target.hp.lte(0)) {
     handleSingleEnemyKill(target, save, runtime, stats, cb);
   }
 
@@ -1751,9 +1696,9 @@ function hitEnemy(
       const playerArmorK = getArmorKMult(getActiveCombatFloor(save, runtime));
       cb.onVisual({ type: 'skill_flame', targetSlots: fireTargets.map((e) => e.slotIndex) });
       fireTargets.forEach((e, idx) => {
-        if ((runtime.waveGeneration ?? 0) !== startGen || e.hp <= 0) return;
+        if ((runtime.waveGeneration ?? 0) !== startGen || e.hp.lte(0)) return;
         const fHit = calculateDamage(
-          safeMul(stats.atk, burstMult, SAFE_STAT_CAP),
+          decMul(stats.atk, burstMult),
           e.def,
           save.playerLevel,
           stats.critChance,
@@ -1793,11 +1738,12 @@ function hitEnemy(
     const arcTargets = getAliveEnemies(runtime.enemies).slice(0, 2);
     if (arcTargets.length > 0) {
       const playerArmorK = getArmorKMult(getActiveCombatFloor(save, runtime));
+      const arcMult = decAdd(0.95, decMul(decSub(stats.skillPowerMult, ONE), 0.6));
       cb.onVisual({ type: 'skill_thunder', targetSlots: arcTargets.map((e) => e.slotIndex) });
       arcTargets.forEach((e, idx) => {
-        if ((runtime.waveGeneration ?? 0) !== startGen || e.hp <= 0) return;
+        if ((runtime.waveGeneration ?? 0) !== startGen || e.hp.lte(0)) return;
         const arcHit = calculateDamage(
-          safeMul(stats.atk, 0.95 + (stats.skillPowerMult - 1) * 0.6, SAFE_STAT_CAP),
+          decMul(stats.atk, arcMult),
           e.def,
           save.playerLevel,
           stats.critChance * 0.5,
@@ -1850,16 +1796,15 @@ export function tryCastSkill(
     const echoTargets = getAliveEnemies(runtime.enemies).slice(0, 3);
     if (echoTargets.length > 0) {
       const playerArmorK = getArmorKMult(getActiveCombatFloor(save, runtime));
-      const echoScale = safeMul(
+      const echoScale = decMul(
         1.35 + softActionScale(save.skills[skillId] ?? 1) * 0.14,
-        stats.skillPowerMult * 0.65,
-        SAFE_STAT_CAP
+        decMul(stats.skillPowerMult, 0.65)
       );
       cb.onVisual({ type: 'skill_star', targetSlots: echoTargets.map((e) => e.slotIndex) });
       echoTargets.forEach((enemy, idx) => {
-        if ((runtime.waveGeneration ?? 0) !== startGen || enemy.hp <= 0) return;
+        if ((runtime.waveGeneration ?? 0) !== startGen || enemy.hp.lte(0)) return;
         const hit = calculateDamage(
-          safeMul(stats.atk, echoScale, SAFE_STAT_CAP),
+          decMul(stats.atk, echoScale),
           enemy.def,
           save.playerLevel,
           stats.critChance,
@@ -1921,15 +1866,15 @@ function executeSkillCastCore(
   const playerArmorK = getArmorKMult(getActiveCombatFloor(save, runtime));
 
   if (skillId === 'sword_slash') {
-    const mult = safeMul(1.65 + level * 0.18, stats.skillPowerMult, SAFE_STAT_CAP);
+    const mult = decMul(1.65 + level * 0.18, stats.skillPowerMult);
     const targets = alive.slice(0, 3);
     cb.onVisual({ type: 'skill_sword', targetSlots: targets.map((e) => e.slotIndex) });
     targets.forEach((enemy, idx) => {
-      if ((runtime.waveGeneration ?? 0) !== castGen || enemy.hp <= 0) return;
+      if ((runtime.waveGeneration ?? 0) !== castGen || enemy.hp.lte(0)) return;
       const ratio = idx === 0 ? 1.0 : 0.55;
       const vuln = enemy.debuffVulnTimer > 0 ? 0.3 : 0;
       const hit = calculateDamage(
-        safeMul(stats.atk, safeMul(mult, ratio, SAFE_STAT_CAP), SAFE_STAT_CAP),
+        decMul(stats.atk, decMul(mult, ratio)),
         enemy.def,
         save.playerLevel,
         Math.min(0.95, stats.critChance + 0.12),
@@ -1955,14 +1900,14 @@ function executeSkillCastCore(
   }
 
   if (skillId === 'sky_thunder') {
-    const mult = safeMul(1.8 + level * 0.22, stats.skillPowerMult, SAFE_STAT_CAP);
+    const mult = decMul(1.8 + level * 0.22, stats.skillPowerMult);
     const targets = alive.slice(0, 3);
     cb.onVisual({ type: 'skill_thunder', targetSlots: targets.map((e) => e.slotIndex) });
     targets.forEach((enemy, idx) => {
-      if ((runtime.waveGeneration ?? 0) !== castGen || enemy.hp <= 0) return;
+      if ((runtime.waveGeneration ?? 0) !== castGen || enemy.hp.lte(0)) return;
       enemy.debuffVulnTimer = 5.0;
       const hit = calculateDamage(
-        safeMul(stats.atk, mult, SAFE_STAT_CAP),
+        decMul(stats.atk, mult),
         enemy.def,
         save.playerLevel,
         stats.critChance,
@@ -1988,8 +1933,8 @@ function executeSkillCastCore(
   }
 
   if (skillId === 'lotus_guard') {
-    const healAmt = Math.round(stats.maxHp * (0.15 + level * 0.014));
-    const shieldAmt = Math.round(stats.maxHp * (0.18 + level * 0.016));
+    const healAmt = decRound(decMul(stats.maxHp, 0.15 + level * 0.014));
+    const shieldAmt = decRound(decMul(stats.maxHp, 0.18 + level * 0.016));
     applyPlayerHeal(runtime, stats, healAmt);
     applyPlayerShield(runtime, stats, shieldAmt);
     cb.onVisual({ type: 'skill_lotus', value: healAmt, label: `回血+${formatNum(healAmt)}` });
@@ -1997,13 +1942,13 @@ function executeSkillCastCore(
   }
 
   if (skillId === 'flame_ring') {
-    const mult = safeMul(1.45 + level * 0.18, stats.skillPowerMult, SAFE_STAT_CAP);
+    const mult = decMul(1.45 + level * 0.18, stats.skillPowerMult);
     cb.onVisual({ type: 'skill_flame', targetSlots: alive.map((e) => e.slotIndex) });
     alive.forEach((enemy, idx) => {
-      if ((runtime.waveGeneration ?? 0) !== castGen || enemy.hp <= 0) return;
+      if ((runtime.waveGeneration ?? 0) !== castGen || enemy.hp.lte(0)) return;
       const vuln = enemy.debuffVulnTimer > 0 ? 0.3 : 0;
       const hit = calculateDamage(
-        safeMul(stats.atk, mult, SAFE_STAT_CAP),
+        decMul(stats.atk, mult),
         enemy.def,
         save.playerLevel,
         stats.critChance,
@@ -2029,13 +1974,13 @@ function executeSkillCastCore(
   }
 
   if (skillId === 'myriad_swords') {
-    const mult = safeMul(2.35 + level * 0.28, stats.skillPowerMult, SAFE_STAT_CAP);
+    const mult = decMul(2.35 + level * 0.28, stats.skillPowerMult);
     cb.onVisual({ type: 'skill_myriad', targetSlots: alive.map((e) => e.slotIndex) });
     alive.forEach((enemy, idx) => {
-      if ((runtime.waveGeneration ?? 0) !== castGen || enemy.hp <= 0) return;
+      if ((runtime.waveGeneration ?? 0) !== castGen || enemy.hp.lte(0)) return;
       const vuln = enemy.debuffVulnTimer > 0 ? 0.3 : 0;
       const hit = calculateDamage(
-        safeMul(stats.atk, mult, SAFE_STAT_CAP),
+        decMul(stats.atk, mult),
         enemy.def,
         save.playerLevel,
         Math.min(0.95, stats.critChance + 0.1),
@@ -2062,10 +2007,10 @@ function executeSkillCastCore(
 
   if (skillId === 'blood_blade') {
     const target = alive[0];
-    const mult = safeMul(3.1 + level * 0.36, stats.skillPowerMult, SAFE_STAT_CAP);
+    const mult = decMul(3.1 + level * 0.36, stats.skillPowerMult);
     const vuln = target.debuffVulnTimer > 0 ? 0.3 : 0;
     const hit = calculateDamage(
-      safeMul(stats.atk, mult, SAFE_STAT_CAP),
+      decMul(stats.atk, mult),
       target.def,
       save.playerLevel,
       Math.min(0.95, stats.critChance + 0.08),
@@ -2074,7 +2019,7 @@ function executeSkillCastCore(
       stats.penetration,
       playerArmorK
     );
-    const vampHeal = Math.max(1, Math.round(hit.damage * 0.45));
+    const vampHeal = decMax(1, decRound(decMul(hit.damage, 0.45)));
     applyPlayerHeal(runtime, stats, vampHeal);
     cb.onVisual({
       type: 'skill_blood',
@@ -2087,15 +2032,15 @@ function executeSkillCastCore(
   }
 
   if (skillId === 'frost_bind') {
-    const mult = safeMul(1.7 + level * 0.22, stats.skillPowerMult, SAFE_STAT_CAP);
+    const mult = decMul(1.7 + level * 0.22, stats.skillPowerMult);
     cb.onVisual({ type: 'skill_frost', targetSlots: alive.map((e) => e.slotIndex) });
     alive.forEach((enemy, idx) => {
-      if ((runtime.waveGeneration ?? 0) !== castGen || enemy.hp <= 0) return;
+      if ((runtime.waveGeneration ?? 0) !== castGen || enemy.hp.lte(0)) return;
       enemy.freezeTimer = 1.8;
       enemy.atkTimer += 1.8;
       const vuln = enemy.debuffVulnTimer > 0 ? 0.3 : 0;
       const hit = calculateDamage(
-        safeMul(stats.atk, mult, SAFE_STAT_CAP),
+        decMul(stats.atk, mult),
         enemy.def,
         save.playerLevel,
         stats.critChance,
@@ -2121,13 +2066,13 @@ function executeSkillCastCore(
   }
 
   if (skillId === 'star_fall') {
-    const mult = safeMul(3.2 + level * 0.38, stats.skillPowerMult, SAFE_STAT_CAP);
+    const mult = decMul(3.2 + level * 0.38, stats.skillPowerMult);
     cb.onVisual({ type: 'skill_star', targetSlots: alive.map((e) => e.slotIndex) });
     alive.forEach((enemy, idx) => {
-      if ((runtime.waveGeneration ?? 0) !== castGen || enemy.hp <= 0) return;
+      if ((runtime.waveGeneration ?? 0) !== castGen || enemy.hp.lte(0)) return;
       const vuln = enemy.debuffVulnTimer > 0 ? 0.3 : 0;
       const hit = calculateDamage(
-        safeMul(stats.atk, mult, SAFE_STAT_CAP),
+        decMul(stats.atk, mult),
         enemy.def,
         save.playerLevel,
         Math.min(0.95, stats.critChance + 0.1),
@@ -2154,10 +2099,10 @@ function executeSkillCastCore(
 
   if (skillId === 'void_cleave') {
     const target = alive[0];
-    const mult = safeMul(5.8 + level * 0.48, stats.skillPowerMult, SAFE_STAT_CAP);
+    const mult = decMul(5.8 + level * 0.48, stats.skillPowerMult);
     const vuln = target.debuffVulnTimer > 0 ? 0.3 : 0;
     const hit = calculateDamage(
-      safeMul(stats.atk, mult, SAFE_STAT_CAP),
+      decMul(stats.atk, mult),
       target.def,
       save.playerLevel,
       Math.min(0.98, stats.critChance + 0.18),
@@ -2177,16 +2122,16 @@ function executeSkillCastCore(
   }
 
   if (skillId === 'nether_flames') {
-    const mult = safeMul(4.0 + level * 0.38, stats.skillPowerMult, SAFE_STAT_CAP);
+    const mult = decMul(4.0 + level * 0.38, stats.skillPowerMult);
     const slots = alive.map((e) => e.slotIndex);
     cb.onVisual({ type: 'skill_flame', targetSlots: slots });
     cb.onVisual({ type: 'skill_thunder', targetSlots: slots.slice(0, 3) });
-    let totalDmg = 0;
+    let totalDmg: Decimal = ZERO;
     alive.forEach((enemy, idx) => {
-      if ((runtime.waveGeneration ?? 0) !== castGen || enemy.hp <= 0) return;
+      if ((runtime.waveGeneration ?? 0) !== castGen || enemy.hp.lte(0)) return;
       enemy.debuffVulnTimer = Math.max(enemy.debuffVulnTimer, 6.0);
       const hit = calculateDamage(
-        safeMul(stats.atk, mult, SAFE_STAT_CAP),
+        decMul(stats.atk, mult),
         enemy.def,
         save.playerLevel,
         stats.critChance,
@@ -2195,7 +2140,7 @@ function executeSkillCastCore(
         stats.penetration,
         playerArmorK
       );
-      totalDmg = safeAdd(totalDmg, hit.damage, SAFE_STAT_CAP);
+      totalDmg = decAdd(totalDmg, hit.damage);
       hitEnemy(
         enemy,
         save,
@@ -2209,26 +2154,26 @@ function executeSkillCastCore(
         cb
       );
     });
-    if (totalDmg > 0) {
-      applyPlayerHeal(runtime, stats, Math.round(totalDmg * 0.2));
+    if (totalDmg.gt(0)) {
+      applyPlayerHeal(runtime, stats, decRound(decMul(totalDmg, 0.2)));
     }
     return true;
   }
 
   if (skillId === 'dao_aegis') {
-    const healAmt = Math.round(stats.maxHp * 0.25);
-    const shieldAmt = Math.round(stats.maxHp * 0.32);
+    const healAmt = decRound(decMul(stats.maxHp, 0.25));
+    const shieldAmt = decRound(decMul(stats.maxHp, 0.32));
     applyPlayerHeal(runtime, stats, healAmt);
     applyPlayerShield(runtime, stats, shieldAmt);
     const slots = alive.map((e) => e.slotIndex);
     cb.onVisual({ type: 'skill_lotus', value: healAmt, label: `护道+${formatNum(healAmt)}` });
     cb.onVisual({ type: 'skill_myriad', targetSlots: slots });
-    const mult = safeMul(3.6 + level * 0.34, stats.skillPowerMult, SAFE_STAT_CAP);
+    const mult = decMul(3.6 + level * 0.34, stats.skillPowerMult);
     alive.forEach((enemy, idx) => {
-      if ((runtime.waveGeneration ?? 0) !== castGen || enemy.hp <= 0) return;
+      if ((runtime.waveGeneration ?? 0) !== castGen || enemy.hp.lte(0)) return;
       const vuln = enemy.debuffVulnTimer > 0 ? 0.3 : 0;
       const hit = calculateDamage(
-        safeMul(stats.atk, mult, SAFE_STAT_CAP),
+        decMul(stats.atk, mult),
         enemy.def,
         save.playerLevel,
         stats.critChance,
@@ -2254,17 +2199,17 @@ function executeSkillCastCore(
   }
 
   if (skillId === 'heaven_tribulation') {
-    const mult = safeMul(5.5 + level * 0.46, stats.skillPowerMult, SAFE_STAT_CAP);
+    const mult = decMul(5.5 + level * 0.46, stats.skillPowerMult);
     const slots = alive.map((e) => e.slotIndex);
     cb.onVisual({ type: 'skill_thunder', targetSlots: slots });
     cb.onVisual({ type: 'skill_frost', targetSlots: slots });
     alive.forEach((enemy, idx) => {
-      if ((runtime.waveGeneration ?? 0) !== castGen || enemy.hp <= 0) return;
+      if ((runtime.waveGeneration ?? 0) !== castGen || enemy.hp.lte(0)) return;
       enemy.freezeTimer = Math.max(enemy.freezeTimer, 1.2);
       enemy.atkTimer += 1.2;
       const vuln = enemy.debuffVulnTimer > 0 ? 0.3 : 0;
       const hit = calculateDamage(
-        safeMul(stats.atk, mult, SAFE_STAT_CAP),
+        decMul(stats.atk, mult),
         enemy.def,
         save.playerLevel,
         Math.min(0.95, stats.critChance + 0.1),
@@ -2290,19 +2235,18 @@ function executeSkillCastCore(
   }
 
   if (skillId === 'beast_roar') {
-    const mult = safeMul(
-      safeMul(4.8 + level * 0.44, stats.skillPowerMult, SAFE_STAT_CAP),
-      Math.min(4.5, stats.petPowerMult),
-      SAFE_STAT_CAP
+    const mult = decMul(
+      decMul(4.8 + level * 0.44, stats.skillPowerMult),
+      decMin(4.5, stats.petPowerMult)
     );
     const slots = alive.map((e) => e.slotIndex);
     runtime.petAtkTimer = 0; // 立即重置灵兽攻冷，触发连携爆发
     cb.onVisual({ type: 'skill_myriad', targetSlots: slots });
     alive.forEach((enemy, idx) => {
-      if ((runtime.waveGeneration ?? 0) !== castGen || enemy.hp <= 0) return;
+      if ((runtime.waveGeneration ?? 0) !== castGen || enemy.hp.lte(0)) return;
       const vuln = enemy.debuffVulnTimer > 0 ? 0.3 : 0;
       const hit = calculateDamage(
-        safeMul(stats.atk, mult, SAFE_STAT_CAP),
+        decMul(stats.atk, mult),
         enemy.def,
         save.playerLevel,
         stats.critChance,
@@ -2328,15 +2272,15 @@ function executeSkillCastCore(
   }
 
   if (skillId === 'primordial_slash') {
-    const mult = safeMul(7.8 + level * 0.65, stats.skillPowerMult, SAFE_STAT_CAP);
+    const mult = decMul(7.8 + level * 0.65, stats.skillPowerMult);
     const slots = alive.map((e) => e.slotIndex);
     cb.onVisual({ type: 'skill_star', targetSlots: slots });
     cb.onVisual({ type: 'skill_myriad', targetSlots: slots });
     alive.forEach((enemy, idx) => {
-      if ((runtime.waveGeneration ?? 0) !== castGen || enemy.hp <= 0) return;
+      if ((runtime.waveGeneration ?? 0) !== castGen || enemy.hp.lte(0)) return;
       const vuln = enemy.debuffVulnTimer > 0 ? 0.3 : 0;
       const hit = calculateDamage(
-        safeMul(stats.atk, mult, SAFE_STAT_CAP),
+        decMul(stats.atk, mult),
         enemy.def,
         save.playerLevel,
         Math.min(0.98, stats.critChance + 0.25),
@@ -2375,7 +2319,7 @@ export function stepCombat(
     runtime.recoveringTimer = Math.max(0, runtime.recoveringTimer - dt);
     if (runtime.recoveringTimer <= 0) {
       runtime.playerHp = stats.maxHp;
-      runtime.playerShield = 0;
+      runtime.playerShield = ZERO;
       const isBoss = save.wave === 5;
       runtime.enemies = spawnWave(save.floor, isBoss);
       runtime.bossTimer = BOSS_TIME_LIMIT;
@@ -2397,7 +2341,7 @@ export function stepCombat(
     if (ch.respawnTimer <= 1e-4) {
       ch.respawnTimer = 0;
       runtime.playerHp = stats.maxHp;
-      runtime.playerShield = 0;
+      runtime.playerShield = ZERO;
       if (ch.mode === 'tower') {
         runtime.enemies = spawnTowerWave(ch.stage);
         runtime.bossTimer = TOWER_TIME_LIMIT;
@@ -2469,7 +2413,7 @@ export function stepCombat(
         save.wave = 1;
         cb.onLog(`${modeLabel}超时未过，退回第 ${save.floor} 层挂机`, 'system');
         runtime.playerHp = stats.maxHp;
-        runtime.playerShield = 0;
+        runtime.playerShield = ZERO;
         runtime.enemies = spawnWave(save.floor, false);
         runtime.bossTimer = BOSS_TIME_LIMIT;
         return;
@@ -2500,7 +2444,7 @@ export function stepCombat(
         );
       }
       runtime.playerHp = stats.maxHp;
-      runtime.playerShield = 0;
+      runtime.playerShield = ZERO;
       runtime.bossTimer = BOSS_TIME_LIMIT;
       runtime.enemies = spawnWave(save.floor, save.wave === 5);
       return;
@@ -2513,7 +2457,7 @@ export function stepCombat(
   runtime.skillAutoCastTimer = Math.max(0, (runtime.skillAutoCastTimer ?? 0) - dt);
   if (runtime.skillAutoCastTimer <= 0) {
     for (const skId of save.equippedSkills) {
-      if (skId === 'lotus_guard' && runtime.playerHp >= stats.maxHp * 0.75) {
+      if (skId === 'lotus_guard' && decRatio(runtime.playerHp, stats.maxHp) >= 0.75) {
         continue;
       }
       if (tryCastSkill(skId, save, runtime, stats, cb)) {
@@ -2552,7 +2496,7 @@ export function stepCombat(
     if (comboTarget && Math.random() < stats.comboChance) {
       const cVuln = comboTarget.debuffVulnTimer > 0 ? 0.3 : 0;
       const comboHit = calculateDamage(
-        safeMul(stats.atk, 0.72, SAFE_STAT_CAP),
+        decMul(stats.atk, 0.72),
         comboTarget.def,
         save.playerLevel,
         stats.critChance,
@@ -2584,7 +2528,7 @@ export function stepCombat(
     if (extraTarget && stats.extraSlashChance > 0 && Math.random() < stats.extraSlashChance) {
       const eVuln = extraTarget.debuffVulnTimer > 0 ? 0.3 : 0;
       const extraHit = calculateDamage(
-        safeMul(stats.atk, 0.85, SAFE_STAT_CAP),
+        decMul(stats.atk, 0.85),
         extraTarget.def,
         save.playerLevel,
         stats.critChance,
@@ -2634,7 +2578,7 @@ export function stepCombat(
   const playerDefKRef = getPlayerDefReferenceK(combatFloor);
   for (const enemy of getAliveEnemies(runtime.enemies)) {
     if ((runtime.waveGeneration ?? 0) !== tickGen) return;
-    if (enemy.hp <= 0) continue;
+    if (enemy.hp.lte(0)) continue;
     enemy.atkTimer -= dt;
     if (enemy.atkTimer <= 0) {
       enemy.atkTimer = enemy.atkInterval;
@@ -2647,7 +2591,7 @@ export function stepCombat(
 
       const isHeavyBossBlow = enemy.isBoss && Math.random() < 0.28;
       const hit = calculateDamage(
-        enemy.atk * (isHeavyBossBlow ? 1.55 : 1),
+        decMul(enemy.atk, isHeavyBossBlow ? 1.55 : 1),
         stats.def,
         enemy.level,
         enemy.isBoss ? 0.15 : 0.06,
@@ -2658,22 +2602,22 @@ export function stepCombat(
         true,
         playerDefKRef
       );
-      let remaining = Math.max(1, Math.round(hit.damage * (1 - stats.dmgReduce)));
+      let remaining = decMax(1, decRound(decMul(hit.damage, 1 - stats.dmgReduce)));
       // 玄武镇岳 4 件：将本次受击部分伤害转化为护盾（先由既有护盾与气血承伤，转化护盾留作后续抵挡）
-      let shieldGainAfterHit = 0;
+      let shieldGainAfterHit: Decimal = ZERO;
       if (stats.setShieldOnHitPct > 0) {
-        shieldGainAfterHit = Math.round(remaining * stats.setShieldOnHitPct);
-        remaining = Math.max(1, remaining - shieldGainAfterHit);
+        shieldGainAfterHit = decRound(decMul(remaining, stats.setShieldOnHitPct));
+        remaining = decMax(1, decSub(remaining, shieldGainAfterHit));
       }
-      if (runtime.playerShield > 0) {
-        const absorbed = Math.min(runtime.playerShield, remaining);
-        runtime.playerShield -= absorbed;
-        remaining -= absorbed;
+      if (runtime.playerShield.gt(0)) {
+        const absorbed = decMin(runtime.playerShield, remaining);
+        runtime.playerShield = decSub(runtime.playerShield, absorbed);
+        remaining = decSub(remaining, absorbed);
       }
-      if (remaining > 0) {
-        runtime.playerHp = Math.max(0, runtime.playerHp - remaining);
+      if (remaining.gt(0)) {
+        runtime.playerHp = decSub(runtime.playerHp, remaining);
       }
-      if (shieldGainAfterHit > 0 && runtime.playerHp > 0) {
+      if (shieldGainAfterHit.gt(0) && runtime.playerHp.gt(0)) {
         applyPlayerShield(runtime, stats, shieldGainAfterHit);
       }
       cb.onVisual({
@@ -2687,13 +2631,13 @@ export function stepCombat(
       // 五行相生·土生金【山岳淬锋】：受击回敬必中破甲金锋反斩
       triggerEarthMetalCounter(enemy, save, runtime, stats, cb);
 
-      if (stats.setReflectPct > 0 && runtime.playerHp > 0 && enemy.hp > 0) {
-        const refDmg = Math.min(
-          Math.round(safeMul(stats.atk, 18, SAFE_STAT_CAP)),
-          Math.max(1, Math.round(safeMul(stats.maxHp, stats.setReflectPct, SAFE_STAT_CAP)))
+      if (stats.setReflectPct > 0 && runtime.playerHp.gt(0) && enemy.hp.gt(0)) {
+        const refDmg = decMin(
+          decRound(decMul(stats.atk, 18)),
+          decMax(1, decRound(decMul(stats.maxHp, stats.setReflectPct)))
         );
-        enemy.hp = Math.max(0, enemy.hp - refDmg);
-        runtime.dpsWindowDamage = safeAdd(runtime.dpsWindowDamage, refDmg, SAFE_STAT_CAP);
+        enemy.hp = decSub(enemy.hp, refDmg);
+        runtime.dpsWindowDamage = decAdd(runtime.dpsWindowDamage, refDmg);
         cb.onVisual({
           type: 'player_slash',
           targetSlot: enemy.slotIndex,
@@ -2701,12 +2645,12 @@ export function stepCombat(
           label: `反震 ${formatNum(refDmg)}`,
           color: '#b684e8',
         });
-        if (enemy.hp <= 0) {
+        if (enemy.hp.lte(0)) {
           handleSingleEnemyKill(enemy, save, runtime, stats, cb);
         }
       }
 
-      if (runtime.playerHp <= 0) {
+      if (runtime.playerHp.lte(0)) {
         if (runtime.activeChallenge || runtime.activeTowerStage !== null) {
           const ch = runtime.activeChallenge;
           const modeLabel = ch
@@ -2767,7 +2711,7 @@ const MIN_OFFLINE_POPUP_SEC = 30;
 let offlineReportSeq = 1;
 
 /** 确定性离线期望小怪模型（按当前秘境怪池均值 + 8% 异变期望计算，彻底消除单次随机变异导致的 2.63× 收益波动） */
-function getExpectedMobStats(floor: number): { maxHp: number; def: number; rewardMult: number } {
+function getExpectedMobStats(floor: number): { maxHp: Decimal; def: Decimal; rewardMult: number } {
   const f = Math.max(1, floor);
   const theme = getSecretRealmTheme(f);
   const hpRamp = getEarlyHpRamp(f);
@@ -2775,6 +2719,7 @@ function getExpectedMobStats(floor: number): { maxHp: number; def: number; rewar
   const hpGap = getEnemyHpGapMult(f);
   const scale = levelScale(f);
   const powerMult = enemyPowerMult(f);
+  const statBase = decMul(powerMult, scale);
   const mobs = theme.mobs;
   let avgHpMult = 1;
   let avgRewardMult = 1;
@@ -2792,14 +2737,8 @@ function getExpectedMobStats(floor: number): { maxHp: number; def: number; rewar
   const mutantHpExpect = (1 - mutantChance) * 1.0 + mutantChance * 1.85;
   const mutantDefExpect = (1 - mutantChance) * 1.0 + mutantChance * 1.15;
   const mutantRewExpect = (1 - mutantChance) * 1.0 + mutantChance * 2.6;
-  const maxHp = Math.min(
-    SAFE_STAT_CAP,
-    Math.round(safeMul(2800 * hpRamp * hpGap * avgHpMult * mutantHpExpect, safeMul(scale, powerMult, SAFE_STAT_CAP), SAFE_STAT_CAP))
-  );
-  const def = Math.min(
-    SAFE_STAT_CAP,
-    Math.round(safeMul(80 * defRamp * mutantDefExpect, safeMul(scale, powerMult, SAFE_STAT_CAP), SAFE_STAT_CAP))
-  );
+  const maxHp = decMax(1, decRound(decMul(statBase, 2800 * hpRamp * hpGap * avgHpMult * mutantHpExpect)));
+  const def = decRound(decMul(statBase, 80 * defRamp * mutantDefExpect));
   return { maxHp, def, rewardMult: avgRewardMult * mutantRewExpect };
 }
 
@@ -2830,13 +2769,13 @@ export function computeAndApplyOfflineProgress(
   let simLv = save.playerLevel;
   let simTrib = save.tribulationStage;
   let simBestTrib = Math.max(save.highestTribulationStage ?? 0, simTrib);
-  let simQi = save.qi;
+  let simQi: Decimal = safeDec(save.qi, 0);
   let tribulationsCleared = 0;
 
   let rawKills = 0;
-  let qiGained = 0;
-  let stonesGained = 0;
-  let herbsGained = 0;
+  let qiGained: Decimal = ZERO;
+  let stonesGained: Decimal = ZERO;
+  let herbsGained: Decimal = ZERO;
 
   const bestiaryMobAccum = new Map<string, number>();
   const simSave: SaveData = {
@@ -2856,24 +2795,24 @@ export function computeAndApplyOfflineProgress(
   for (let c = 0; c < chunks; c += 1) {
     const expectedMob = getExpectedMobStats(simFloor);
     const estDps = estimatePlayerDpsForFloor(simSave, simStats, simFloor, expectedMob.def, expectedMob.maxHp, false);
-    const secPerKill = Math.max(1.8, expectedMob.maxHp / Math.max(1, estDps) + 0.6);
+    const secPerKill = Math.max(1.8, decRatio(expectedMob.maxHp, decMax(1, estDps), 1e12) + 0.6);
     const segKills = (segSec / secPerKill) * 0.82 * simStats.offlineMult;
     rawKills += segKills;
 
     const econScale = floorEconScale(simFloor);
-    const qiPerKill = Math.max(3, safeMul(4.5 * expectedMob.rewardMult, econScale, SAFE_RESOURCE_CAP));
-    const stonePerKill = Math.max(2, safeMul(3.8 * expectedMob.rewardMult, econScale, SAFE_RESOURCE_CAP));
-    const herbPerKill = safeMul(getFieldMobHerb(simFloor), 0.28 * (1 + simStats.dropLuck * 0.12), SAFE_RESOURCE_CAP);
+    const qiPerKill = decMax(3, decMul(4.5 * expectedMob.rewardMult, econScale));
+    const stonePerKill = decMax(2, decMul(3.8 * expectedMob.rewardMult, econScale));
+    const herbPerKill = decMul(getFieldMobHerb(simFloor), 0.28 * (1 + simStats.dropLuck * 0.12));
 
     const decay = getFloorQiDecay(simLv, simFloor);
-    const chunkQi = safeMul(segKills, safeMul(qiPerKill, simStats.qiGainMult * decay, SAFE_RESOURCE_CAP), SAFE_RESOURCE_CAP);
-    const chunkStones = safeMul(segKills, safeMul(stonePerKill, simStats.stoneGainMult, SAFE_RESOURCE_CAP), SAFE_RESOURCE_CAP);
-    const chunkHerbs = safeMul(segKills, herbPerKill, SAFE_RESOURCE_CAP);
+    const chunkQi = decMul(segKills, decMul(qiPerKill, simStats.qiGainMult * decay));
+    const chunkStones = decMul(segKills, decMul(stonePerKill, simStats.stoneGainMult));
+    const chunkHerbs = decMul(segKills, herbPerKill);
 
-    qiGained = safeAdd(qiGained, chunkQi, SAFE_RESOURCE_CAP);
-    simQi = safeAdd(simQi, chunkQi, SAFE_RESOURCE_CAP);
-    stonesGained = safeAdd(stonesGained, chunkStones, SAFE_RESOURCE_CAP);
-    herbsGained = safeAdd(herbsGained, chunkHerbs, SAFE_RESOURCE_CAP);
+    qiGained = decAdd(qiGained, chunkQi);
+    simQi = decAdd(simQi, chunkQi);
+    stonesGained = decAdd(stonesGained, chunkStones);
+    herbsGained = decAdd(herbsGained, chunkHerbs);
 
     const segTheme = getSecretRealmTheme(simFloor);
     if (segTheme.mobs.length > 0) {
@@ -2896,16 +2835,15 @@ export function computeAndApplyOfflineProgress(
         let effectiveReq = req;
         if (simTrib >= simBestTrib) {
           const cfg = getBreakthroughConfig(simLv, 0);
-          effectiveReq = Math.round(
-            safeMul(
+          effectiveReq = decRound(
+            decMul(
               req,
-              1 + cfg.failLossRatio * ((1 - cfg.baseRate) / Math.max(0.2, cfg.baseRate)),
-              SAFE_RESOURCE_CAP
+              1 + cfg.failLossRatio * ((1 - cfg.baseRate) / Math.max(0.2, cfg.baseRate))
             )
           );
         }
-        if (simQi < effectiveReq) break;
-        simQi = Math.max(0, simQi - effectiveReq);
+        if (simQi.lt(effectiveReq)) break;
+        simQi = decSub(simQi, effectiveReq);
         simTrib += 1;
         simLv += 1;
         tribulationsCleared += 1;
@@ -2915,8 +2853,8 @@ export function computeAndApplyOfflineProgress(
         guard += 1;
       } else {
         const req = getQiRequired(simLv, simTrib);
-        if (simQi < req) break;
-        simQi = Math.max(0, simQi - req);
+        if (simQi.lt(req)) break;
+        simQi = decSub(simQi, req);
         simLv += 1;
         progressed = true;
         guard += 1;
@@ -2967,9 +2905,9 @@ export function computeAndApplyOfflineProgress(
   }
 
   const kills = Math.max(1, Math.floor(rawKills));
-  qiGained = Math.min(SAFE_RESOURCE_CAP, Math.max(1, Math.round(qiGained)));
-  stonesGained = Math.min(SAFE_RESOURCE_CAP, Math.max(1, Math.round(stonesGained)));
-  herbsGained = Math.min(SAFE_RESOURCE_CAP, Math.max(0, Math.round(herbsGained)));
+  qiGained = decMax(1, decRound(qiGained));
+  stonesGained = decMax(1, decRound(stonesGained));
+  herbsGained = decRound(herbsGained);
 
   save.playerLevel = simLv;
   save.tribulationStage = simTrib;
@@ -2977,9 +2915,9 @@ export function computeAndApplyOfflineProgress(
   if (tribulationsCleared > 0) {
     save.breakthroughFailStreak = 0;
   }
-  save.qi = Math.min(SAFE_RESOURCE_CAP, Math.max(0, Math.round(simQi)));
-  save.stones = safeAdd(save.stones, stonesGained, SAFE_RESOURCE_CAP);
-  save.herbs = safeAdd(save.herbs, herbsGained, SAFE_RESOURCE_CAP);
+  save.qi = decRound(simQi);
+  save.stones = decAdd(save.stones, stonesGained);
+  save.herbs = decAdd(save.herbs, herbsGained);
   save.totalKills += kills;
 
   // 离线击杀均摊计入途经各秘境的妖兽图鉴进度
@@ -3009,7 +2947,7 @@ export function computeAndApplyOfflineProgress(
 
   const droppedIds = new Set<string>();
   let itemsSalvaged = 0;
-  let salvageStones = 0;
+  let salvageStones: Decimal = ZERO;
 
   for (let i = 0; i < simulatedDrops; i += 1) {
     const item = generateEquipment(save, save.floor, finalStats.dropLuck, {
@@ -3018,29 +2956,25 @@ export function computeAndApplyOfflineProgress(
     const res = addItemToBagOrSalvage(save, item);
     if (res.salvaged) {
       itemsSalvaged += 1;
-      salvageStones = safeAdd(salvageStones, res.stones, SAFE_RESOURCE_CAP);
+      salvageStones = decAdd(salvageStones, res.stones);
     } else {
       droppedIds.add(item.id);
-      if (res.evictedStones && res.evictedStones > 0) {
+      if (res.evictedStones && res.evictedStones.gt(0)) {
         itemsSalvaged += 1;
-        salvageStones = safeAdd(salvageStones, res.evictedStones, SAFE_RESOURCE_CAP);
+        salvageStones = decAdd(salvageStones, res.evictedStones);
       }
     }
   }
 
   // 超出 120 件模拟上限的离线掉落按当前层数与气运折算保底炼化灵石并推进保底计数，杜绝静默吞装
   if (overflowDrops > 0) {
-    const perOverflowStones = safeMul(
+    const perOverflowStones = decMul(
       1.85 * (1 + Math.min(2.5, finalStats.dropLuck * 0.35)),
-      floorEconScale(save.floor),
-      SAFE_RESOURCE_CAP
+      floorEconScale(save.floor)
     );
-    const overflowStones = Math.min(
-      SAFE_RESOURCE_CAP,
-      Math.max(overflowDrops, Math.round(safeMul(overflowDrops, perOverflowStones, SAFE_RESOURCE_CAP)))
-    );
-    save.stones = safeAdd(save.stones, overflowStones, SAFE_RESOURCE_CAP);
-    salvageStones = safeAdd(salvageStones, overflowStones, SAFE_RESOURCE_CAP);
+    const overflowStones = decMax(overflowDrops, decRound(decMul(overflowDrops, perOverflowStones)));
+    save.stones = decAdd(save.stones, overflowStones);
+    salvageStones = decAdd(salvageStones, overflowStones);
     itemsSalvaged += overflowDrops;
     save.totalSalvaged = (save.totalSalvaged ?? 0) + overflowDrops;
     save.pityMid = Math.min(25, (save.pityMid ?? 0) + Math.min(25, Math.ceil(overflowDrops * 0.25)));

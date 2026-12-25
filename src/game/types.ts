@@ -1,3 +1,7 @@
+import type Decimal from 'break_eternity.js';
+
+export type BigNum = Decimal;
+
 export type RarityId = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11;
 
 export type MonsterRarity = 'common' | 'elite' | 'boss' | 'ancient' | 'sovereign';
@@ -207,9 +211,9 @@ export interface ActiveSetStatus {
 }
 
 export interface ComputedStats {
-  maxHp: number;
-  atk: number;
-  def: number;
+  maxHp: BigNum;
+  atk: BigNum;
+  def: BigNum;
   critChance: number;
   critMult: number;
   atkSpeed: number;
@@ -221,21 +225,22 @@ export interface ComputedStats {
   qiGainMult: number;
   stoneGainMult: number;
   dropLuck: number;
-  skillPowerMult: number;
-  petPowerMult: number;
+  skillPowerMult: BigNum;
+  petPowerMult: BigNum;
   finalDmgMult: number;
   cdReduce: number;
   activeSets: ActiveSetStatus[];
-  combatPower: number;
-  // 独立乘区与特权明细
-  realmBreakMult: number;
-  rootMult: number;
-  pillMult: number;
-  petAuraMult: number;
+  combatPower: BigNum;
+  // 独立乘区与特权明细（无限大数，彻底解除 1e30 / 1e60 / 1e120 / 1e240 硬顶）
+  realmBreakMult: BigNum;
+  rootMult: BigNum;
+  pillMult: BigNum;
+  petAuraMult: BigNum;
+  passiveMult: BigNum;
   bestiaryDmgMult: number;
-  talentDmgMult: number;
-  ascensionMult: number;
-  trialDominationMult: number;
+  talentDmgMult: BigNum;
+  ascensionMult: BigNum;
+  trialDominationMult: BigNum;
   overflowDmgMult: number;
   overflowHpMult: number;
   overflowCritBonus: number;
@@ -258,9 +263,9 @@ export interface ComputedStats {
   subRoot: ElementRootId;
   rootSynergyLv: number; // min(主脉, 辅脉) 相生重数
   rootHarmonyMult: number; // 五行圆满均衡倍率
-  // 无尽星图巅峰（混沌道果注入）
+  // 无尽星图巅峰（混沌道果注入，无顶递增）
   chaosInfusionLevel: number;
-  chaosInfusionMult: number;
+  chaosInfusionMult: BigNum;
   // 星图 5 大星域深度战斗联动机制（纯正向质变）
   swordIntentPerStack: number; // 剑意叠层每层增伤（最高 10 层，满层触发剑意爆发）
   bossDmgBonus: number; // 对妖王/首领专属增伤
@@ -291,9 +296,9 @@ export interface SaveData {
   playerLevel: number; // 道行等级 Lv.1 ~ 无限（每 100 级一次大劫突破）
   tribulationStage: number; // 已完成的渡劫次数（0, 1, 2...）
   highestTribulationStage?: number; // 历史最高已渡劫阶（飞升重爬已渡之劫极速必成）
-  qi: number;
-  stones: number;
-  herbs: number;
+  qi: BigNum;
+  stones: BigNum;
+  herbs: BigNum;
   bagCapacity: number;
   totalKills: number;
   totalBossKills: number;
@@ -361,15 +366,15 @@ export interface EnemyState {
   challengeMode?: ChallengeMode; // 所属历练挑战模式
   challengeStage?: number; // 所属历练关卡编号
   level: number;
-  maxHp: number;
-  hp: number;
-  atk: number;
-  def: number;
+  maxHp: BigNum;
+  hp: BigNum;
+  atk: BigNum;
+  def: BigNum;
   atkInterval: number;
   atkTimer: number;
-  qiReward: number;
-  stoneReward: number;
-  herbReward: number;
+  qiReward: BigNum;
+  stoneReward: BigNum;
+  herbReward: BigNum;
   color: string;
   shape: MonsterShape;
   spriteId: MonsterSpriteId;
@@ -399,13 +404,13 @@ export interface OfflineReport {
   levelAfter: number;
   tribulationsCleared?: number;
   kills: number;
-  qiGained: number;
-  stonesGained: number;
-  herbsGained: number;
+  qiGained: BigNum;
+  stonesGained: BigNum;
+  herbsGained: BigNum;
   itemsKept: EquipmentItem[];
   itemsSalvaged: number;
   overflowDropsSalvaged?: number;
-  salvageStones: number;
+  salvageStones: BigNum;
 }
 
 export interface VisualEvent {
@@ -431,7 +436,7 @@ export interface VisualEvent {
     | 'player_recover';
   targetSlot?: number;
   targetSlots?: number[];
-  value?: number;
+  value?: number | BigNum;
   isCrit?: boolean;
   rarity?: RarityId;
   color?: string;
@@ -439,8 +444,8 @@ export interface VisualEvent {
 }
 
 export interface RuntimeState {
-  playerHp: number;
-  playerShield: number;
+  playerHp: BigNum;
+  playerShield: BigNum;
   playerAtkTimer: number;
   petAtkTimer: number;
   skillAutoCastTimer?: number;
@@ -457,8 +462,8 @@ export interface RuntimeState {
   swordIntentStacks?: number; // 剑道星域「剑意」当前层数（0~10）
   waterSpringBuff?: boolean; // 水生木「灵泉加持」：下一次灵兽攻击伤害大幅提升
   fireShieldCd?: number; // 火生土「熔岩铸甲」内置冷却（0.6s）
-  dpsWindowDamage: number;
-  dpsSample: number;
+  dpsWindowDamage: BigNum;
+  dpsSample: BigNum;
   logs: CombatLogEntry[];
   pendingOfflineReport: OfflineReport | null;
 }

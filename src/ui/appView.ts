@@ -55,6 +55,7 @@ import {
 } from '../game/data';
 import type { GameEngine } from '../game/engine';
 import { getSalvageValue } from '../game/loot';
+import { type Decimal, decRatio, ZERO } from '../game/mathSafe';
 import { canEquipItem, createPowerDeltaEvaluator, findBestLoadout } from '../game/stats';
 import { getAvailableTalentPoints } from '../game/talents';
 import type {
@@ -75,7 +76,7 @@ import { AchievementModal } from './achievementModal';
 import { BestiaryModal } from './bestiaryModal';
 import { dismissConfirmModal, showConfirmModal } from './confirmModal';
 import { FloorJumpModal } from './floorJumpModal';
-import { formatDuration, formatModifier, formatNum, formatPct } from './format';
+import { formatDuration, formatModifier, formatMult, formatNum, formatPct } from './format';
 import { TalentTreeModal } from './talentTreeModal';
 import { setElementTooltip } from './tooltip';
 import { TowerModal } from './towerModal';
@@ -1091,10 +1092,10 @@ export class AppView {
     this.bossRushBtnEl.classList.toggle('active', bossRushOn);
     this.bossRushBtnEl.setAttribute('aria-pressed', String(bossRushOn));
 
-    const hpPct = Math.max(0, Math.min(100, (runtime.playerHp / stats.maxHp) * 100));
-    const shieldPct = Math.max(0, Math.min(100, (runtime.playerShield / stats.maxHp) * 100));
+    const hpPct = Math.max(0, Math.min(100, decRatio(runtime.playerHp, stats.maxHp, 1) * 100));
+    const shieldPct = Math.max(0, Math.min(100, decRatio(runtime.playerShield, stats.maxHp, 1) * 100));
     this.playerHpTextEl.textContent =
-      runtime.playerShield > 0
+      runtime.playerShield.gt(0)
         ? `${formatNum(runtime.playerHp)} / ${formatNum(stats.maxHp)} (+${formatNum(runtime.playerShield)})`
         : `${formatNum(runtime.playerHp)} / ${formatNum(stats.maxHp)}`;
     this.playerHpFillEl.style.width = `${hpPct}%`;
@@ -1105,7 +1106,7 @@ export class AppView {
     const canBreak = this.engine.canBreakthrough();
     const breakCfg = getBreakthroughConfig(save.playerLevel, save.breakthroughFailStreak ?? 0);
     const ratePct = Math.round(breakCfg.successRate * 100);
-    const qiPct = Math.min(100, (save.qi / qiReq) * 100);
+    const qiPct = Math.min(100, decRatio(save.qi, qiReq, 1) * 100);
     this.qiTextEl.textContent = `${formatNum(save.qi)} / ${formatNum(qiReq)}`;
     this.qiFillEl.style.width = `${qiPct}%`;
     this.miniHpFillEl.style.width = `${hpPct}%`;
@@ -1146,7 +1147,7 @@ export class AppView {
     this.autoBreakBtn.textContent = save.autoBreakthrough ? '自动:开' : '自动:关';
 
     if (primary) {
-      const eHpPct = Math.max(0, Math.min(100, (primary.hp / primary.maxHp) * 100));
+      const eHpPct = Math.max(0, Math.min(100, decRatio(primary.hp, primary.maxHp, 1) * 100));
       const rMeta = MONSTER_RARITIES[primary.monsterRarity];
       const tag =
         primary.monsterRarity === 'sovereign'
@@ -1243,14 +1244,14 @@ export class AppView {
               const forgeCost = this.engine.getForgeBatchCost(1);
               const nextForgeTxt = `炼宝·${formatNum(forgeCost)}`;
               if (forgeBtn.textContent !== nextForgeTxt) forgeBtn.textContent = nextForgeTxt;
-              const disabled = save.stones < forgeCost;
+              const disabled = save.stones.lt(forgeCost);
               if (forgeBtn.disabled !== disabled) forgeBtn.disabled = disabled;
               setElementTooltip(forgeBtn, `单次炼宝 · 消耗 ${formatNum(forgeCost)} 灵石`);
             }
             const forgeTenBtn = this.sideBodyEl.querySelector<HTMLButtonElement>('[data-act="forge-ten"]');
             if (forgeTenBtn) {
               const forge10Cost = this.engine.getForgeBatchCost(10);
-              const disabled10 = save.stones < forge10Cost;
+              const disabled10 = save.stones.lt(forge10Cost);
               if (forgeTenBtn.disabled !== disabled10) forgeTenBtn.disabled = disabled10;
               setElementTooltip(
                 forgeTenBtn,
@@ -1403,10 +1404,10 @@ export class AppView {
     const { save } = this.engine;
     const fmt = save.numberFormat;
     if (this.activeTab === 'bag') {
-      const canForge = save.stones >= this.engine.getForgeBatchCost(1) ? 1 : 0;
-      const canForge10 = save.stones >= this.engine.getForgeBatchCost(10) ? 1 : 0;
+      const canForge = save.stones.gte(this.engine.getForgeBatchCost(1)) ? 1 : 0;
+      const canForge10 = save.stones.gte(this.engine.getForgeBatchCost(10)) ? 1 : 0;
       const canExpand =
-        save.bagCapacity < MAX_BAG_CAPACITY && save.stones >= getBagExpandCost(save.bagCapacity)
+        save.bagCapacity < MAX_BAG_CAPACITY && save.stones.gte(getBagExpandCost(save.bagCapacity))
           ? 1
           : 0;
       const eqSig = SLOT_ORDER.map((s) => `${save.equipped[s]?.id ?? '-'}:${save.slotEnhance[s]}`).join('|');
@@ -1477,7 +1478,7 @@ export class AppView {
       return `${lv}:${p.count}:${p.canAfford ? 1 : 0}`;
     }).join(',');
     const avgEnh = this.engine.previewAverageEnhance();
-    return `refine#${fmt}#${this.bulkMode}#${avgEnh}#${save.playerLevel}#${save.maxFloor}#${save.totalKills}#${this.engine.stats.combatPower}#${enhSig}`;
+    return `refine#${fmt}#${this.bulkMode}#${avgEnh}#${save.playerLevel}#${save.maxFloor}#${save.totalKills}#${formatNum(this.engine.stats.combatPower)}#${enhSig}`;
   }
 
   private renderSidePanel(): void {
@@ -1511,7 +1512,7 @@ export class AppView {
   private renderBagTab(): void {
     const { save, stats } = this.engine;
     const evalDelta = createPowerDeltaEvaluator(save);
-    const deltaById = new Map<string, number>();
+    const deltaById = new Map<string, Decimal>();
     for (const it of save.bag) {
       deltaById.set(it.id, evalDelta(it));
     }
@@ -1519,7 +1520,7 @@ export class AppView {
     const forgeCost = this.engine.getForgeBatchCost(1);
     const forge10Cost = this.engine.getForgeBatchCost(10);
     const expandCost = getBagExpandCost(save.bagCapacity);
-    const canExpand = save.bagCapacity < MAX_BAG_CAPACITY && save.stones >= expandCost;
+    const canExpand = save.bagCapacity < MAX_BAG_CAPACITY && save.stones.gte(expandCost);
     const lockedCount = save.bag.filter((it) => it.locked).length;
     const bagFull = save.bag.length >= save.bagCapacity;
     const salvageAllPreview = this.engine.getSalvageAllUnlockedPreview();
@@ -1532,7 +1533,7 @@ export class AppView {
     if (loadoutSig !== this.cachedLoadoutSig) {
       this.cachedLoadoutSig = loadoutSig;
       const bestSolved = findBestLoadout(save);
-      this.cachedLoadoutUpgrades = bestSolved.powerDelta > 0 ? bestSolved.changedSlots.length : 0;
+      this.cachedLoadoutUpgrades = bestSolved.powerDelta.gt(0) ? bestSolved.changedSlots.length : 0;
     }
     const upgradesCount = this.cachedLoadoutUpgrades;
 
@@ -1643,10 +1644,10 @@ export class AppView {
     const sortedBag = [...save.bag].sort((a, b) => {
       const ca = canEquipItem(save, a);
       const cb = canEquipItem(save, b);
-      const da = deltaById.get(a.id) ?? 0;
-      const db = deltaById.get(b.id) ?? 0;
-      const rankA = ca && da > 0 ? 2 : da > 0 ? 1 : 0;
-      const rankB = cb && db > 0 ? 2 : db > 0 ? 1 : 0;
+      const da = deltaById.get(a.id) ?? ZERO;
+      const db = deltaById.get(b.id) ?? ZERO;
+      const rankA = ca && da.gt(0) ? 2 : da.gt(0) ? 1 : 0;
+      const rankB = cb && db.gt(0) ? 2 : db.gt(0) ? 1 : 0;
       if (rankA !== rankB) return rankB - rankA;
       return b.power - a.power;
     });
@@ -1663,7 +1664,7 @@ export class AppView {
     const bagHtml =
       pageItems.length === 0
         ? `<div class="empty-bag">行囊空</div>`
-        : pageItems.map((item) => this.renderItemCard(item, deltaById.get(item.id) ?? 0)).join('');
+        : pageItems.map((item) => this.renderItemCard(item, deltaById.get(item.id) ?? ZERO)).join('');
 
     const salCfg = save.autoSalvage;
     const salR = salCfg.maxRarity >= 0 ? RARITIES[salCfg.maxRarity as RarityId] : null;
@@ -1693,10 +1694,10 @@ export class AppView {
           一键换装${upgradesCount > 0 ? `(${upgradesCount})` : ''}
         </button>
         <button class="act-btn" type="button" data-act="salvage-weaker">炼化低战</button>
-        <button class="act-btn gold" type="button" data-act="forge" ${save.stones < forgeCost ? 'disabled' : ''} title="单次炼宝 · 消耗 ${formatNum(forgeCost)} 灵石">
+        <button class="act-btn gold" type="button" data-act="forge" ${save.stones.lt(forgeCost) ? 'disabled' : ''} title="单次炼宝 · 消耗 ${formatNum(forgeCost)} 灵石">
           炼宝·${formatNum(forgeCost)}
         </button>
-        <button class="act-btn gold forge-ten-btn" type="button" data-act="forge-ten" ${save.stones < forge10Cost ? 'disabled' : ''}
+        <button class="act-btn gold forge-ten-btn" type="button" data-act="forge-ten" ${save.stones.lt(forge10Cost) ? 'disabled' : ''}
                 title="十连炼宝（自动适配穿戴等级与自动炼化）· 消耗 ${formatNum(forge10Cost)} 灵石">
           十连×10
         </button>
@@ -1945,17 +1946,17 @@ export class AppView {
     return `${base}icons/equip/eq_${slot}_${variant}.png`;
   }
 
-  private renderItemCard(item: EquipmentItem, delta: number): string {
+  private renderItemCard(item: EquipmentItem, delta: Decimal): string {
     const r = RARITIES[item.rarity];
     const slotMeta = SLOTS[item.slot];
     const equippable = canEquipItem(this.engine.save, item);
     const salvageVal = getSalvageValue(item);
     const iconSrc = this.getEquipmentIconUrl(item);
     const deltaHtml =
-      delta > 0
+      delta.gt(0)
         ? `<span class="delta up mono">▲+${formatNum(delta)}</span>`
-        : delta < 0
-          ? `<span class="delta down mono">▼${formatNum(delta)}</span>`
+        : delta.lt(0)
+          ? `<span class="delta down mono">▼-${formatNum(delta.abs())}</span>`
           : `<span class="delta flat mono">=0</span>`;
 
     const setBadge = item.setId
@@ -2116,7 +2117,7 @@ export class AppView {
     if (this.skillSubTab === 'passive') {
       const avgSteps = this.engine.previewAveragePassives();
       const totalPassiveLv = PASSIVE_SKILL_ORDER.reduce((acc, id) => acc + (save.skills[id] ?? 0), 0);
-      const passTier = getCultivationStaircaseInfo(totalPassiveLv);
+      const passTier = getCultivationStaircaseInfo(totalPassiveLv, 1.04);
       const cardsHtml = PASSIVE_SKILL_ORDER.map((id) =>
         this.renderSkillCard(id, eqCount, maxSlots)
       ).join('');
@@ -2124,7 +2125,7 @@ export class AppView {
         ${subTabsHtml}
         <div class="panel-section-head">
           <div class="panel-head-left">
-            <span class="resonance-badge mono">心法·${passTier.tierName} ×${passTier.mult.toFixed(2)} · 差${passTier.toNext}级破阶</span>
+            <span class="resonance-badge mono">心法·${passTier.tierName} ${formatMult(passTier.mult)} · 差${passTier.toNext}级破阶</span>
             <button class="avg-upg-btn ${avgSteps > 0 ? 'ready' : ''}" type="button" data-act="avg-passives" ${avgSteps <= 0 ? 'disabled' : ''}>
               一键均升被动${avgSteps > 0 ? ` +${avgSteps}` : ''}
             </button>
@@ -2190,12 +2191,12 @@ export class AppView {
     }).join('');
 
     const totalPetLv = PET_ORDER.reduce((acc, id) => acc + (save.pets[id] ?? 0), 0);
-    const petTier = getCultivationStaircaseInfo(totalPetLv);
+    const petTier = getCultivationStaircaseInfo(totalPetLv, 1.05);
     this.sideBodyEl.innerHTML = `
       ${subTabsHtml}
       <div class="panel-section-head">
         <div class="panel-head-left">
-          <span class="resonance-badge mono">出战 ${activePetCount}/${maxPets} · ${petTier.tierName}×${petTier.mult.toFixed(2)} · 差${petTier.toNext}阶破境</span>
+          <span class="resonance-badge mono">出战 ${activePetCount}/${maxPets} · ${petTier.tierName}${formatMult(petTier.mult)} · 差${petTier.toNext}阶破境</span>
           <button class="avg-upg-btn ${avgPets > 0 ? 'ready' : ''}" type="button" data-act="avg-active-pets" ${avgPets <= 0 ? 'disabled' : ''}>
             一键均升上阵${avgPets > 0 ? ` +${avgPets}` : ''}
           </button>
@@ -2216,8 +2217,8 @@ export class AppView {
     const totalRoot = ELEMENT_ROOT_ORDER.reduce((acc, id) => acc + (save.roots[id] ?? 0), 0);
     const unlockedPills = PILL_ORDER.filter((id) => isPillUnlocked(save, id)).length;
     const totalPillsEaten = PILL_ORDER.reduce((acc, id) => acc + (save.pills[id] ?? 0), 0);
-    const rootTier = getCultivationStaircaseInfo(totalRoot);
-    const pillTier = getCultivationStaircaseInfo(totalPillsEaten);
+    const rootTier = getCultivationStaircaseInfo(totalRoot, 1.06);
+    const pillTier = getCultivationStaircaseInfo(totalPillsEaten, 1.05);
 
     const badges = this.engine.getNavigationBadges();
     const subTabsHtml = `
@@ -2289,7 +2290,7 @@ export class AppView {
         ${subTabsHtml}
         <div class="panel-section-head">
           <div class="panel-head-left">
-            <span class="resonance-badge mono">${rootTier.tierName} ×${rootTier.mult.toFixed(2)} · 差${rootTier.toNext}重破阶${
+            <span class="resonance-badge mono">${rootTier.tierName} ${formatMult(rootTier.mult)} · 差${rootTier.toNext}重破阶${
               harmonyMult > 1.001 ? ` · 圆满×${harmonyMult.toFixed(2)}` : ''
             }</span>
             <button class="avg-upg-btn ${avgRoots > 0 ? 'ready' : ''}" type="button" data-act="avg-roots" ${avgRoots <= 0 ? 'disabled' : ''}>
@@ -2353,7 +2354,7 @@ export class AppView {
       <div class="panel-section-head">
         <div class="panel-head-left">
           <span class="mono accent-herb">灵草 ${formatNum(save.herbs)}</span>
-          <span class="resonance-badge mono">丹韵·${pillTier.tierName} ×${pillTier.mult.toFixed(2)} · 差${pillTier.toNext}颗破阶</span>
+          <span class="resonance-badge mono">丹韵·${pillTier.tierName} ${formatMult(pillTier.mult)} · 差${pillTier.toNext}颗破阶</span>
           <button class="avg-upg-btn ${avgPills > 0 ? 'ready' : ''}" type="button" data-act="avg-pills" ${avgPills <= 0 ? 'disabled' : ''}>
             一键均炼${avgPills > 0 ? ` +${avgPills}` : ''}
           </button>
@@ -2372,8 +2373,12 @@ export class AppView {
       const meta = SLOTS[slot];
       const lv = save.slotEnhance[slot] ?? 0;
       const info = getSlotEnhanceInfo(lv);
-      const pctNum = Math.round(info.pctBonus * 100);
-      const pctStr = pctNum >= 10000 ? `${formatNum(pctNum)}%` : `${pctNum}%`;
+      const bonusStr = info.pctBonus.lt(1e4)
+        ? (() => {
+            const pctNum = Math.round(info.pctBonus.toNumber() * 100);
+            return pctNum >= 10000 ? `+${formatNum(pctNum)}%` : `+${pctNum}%`;
+          })()
+        : formatMult(info.mult);
       const plan = calcBulkUpgrade(lv, INFINITE_UPGRADE_CAP, save.stones, this.bulkMode, getSlotEnhanceCost);
       const maxed = plan.count <= 0;
       const label = maxed
@@ -2385,7 +2390,7 @@ export class AppView {
         <div class="refine-row">
           <div class="refine-info">
             <strong>${meta.name} <span class="mono accent-gold">+${lv}</span> <small style="color:var(--ink-muted);font-weight:500">[${info.tierName}]</small></strong>
-            <span class="refine-sub">+${pctStr} · 差${info.toNext}级${info.nextTierName}</span>
+            <span class="refine-sub">${bonusStr} · 差${info.toNext}级${info.nextTierName}</span>
           </div>
           <button class="mini-act-btn ${plan.canAfford ? 'gold' : ''}" type="button" data-act="enhance-slot" data-id="${slot}" ${
             !plan.canAfford ? 'disabled' : ''
@@ -2409,8 +2414,8 @@ export class AppView {
       ['御伤减免', formatPct(stats.dmgReduce)],
       ['气血吸取', formatPct(stats.lifesteal)],
       ['冷却缩减', formatPct(stats.cdReduce)],
-      ['神通威力', `${Math.round(stats.skillPowerMult * 100)}%`],
-      ['灵兽威力', `${Math.round(stats.petPowerMult * 100)}%`],
+      ['神通威力', formatMult(stats.skillPowerMult)],
+      ['灵兽威力', formatMult(stats.petPowerMult)],
       ['悟性修为', `${Math.round(stats.qiGainMult * 100)}%`],
       ['灵石财运', `${Math.round(stats.stoneGainMult * 100)}%`],
       ['气运掉宝', `+${Math.round(stats.dropLuck * 100)}%`],
@@ -2426,16 +2431,18 @@ export class AppView {
 
     const skinBonus = getSkinCollectionBonus(save);
     const multPairs: Array<[string, string]> = [
-      ['大境乘区', `×${stats.realmBreakMult.toFixed(2)}`],
-      ['灵根共鸣', `×${stats.rootMult.toFixed(2)}`],
-      ['丹道增幅', `×${stats.pillMult.toFixed(2)}`],
-      ['灵兽共鸣', `×${stats.petAuraMult.toFixed(2)}`],
+      ['大境乘区', formatMult(stats.realmBreakMult)],
+      ['灵根共鸣', formatMult(stats.rootMult)],
+      ['丹道增幅', formatMult(stats.pillMult)],
+      ['灵兽共鸣', formatMult(stats.petAuraMult)],
+      ['心法独立', formatMult(stats.passiveMult)],
       ['万妖图鉴', `×${stats.bestiaryDmgMult.toFixed(2)}`],
       ['法相收藏', `×${skinBonus.dmgHpMult.toFixed(2)}`],
-      ['道果星图', `×${stats.talentDmgMult.toFixed(2)}`],
+      ['道果星图', formatMult(stats.talentDmgMult)],
+      ['混沌道果', formatMult(stats.chaosInfusionMult)],
       ['套装独立', activeSetMultText],
-      ['历练制霸', `×${stats.trialDominationMult.toFixed(2)}`],
-      ['轮回飞升', `×${stats.ascensionMult.toFixed(2)}`],
+      ['历练制霸', formatMult(stats.trialDominationMult)],
+      ['轮回飞升', formatMult(stats.ascensionMult)],
     ];
 
     const avgEnh = this.engine.previewAverageEnhance();
@@ -2569,7 +2576,7 @@ export class AppView {
       const atCap =
         !leveledUp &&
         isAtTribulationCap(this.engine.save.playerLevel, this.engine.save.tribulationStage);
-      const totalStones = report.stonesGained + report.salvageStones;
+      const totalStones = report.stonesGained.add(report.salvageStones);
       const previewItems = report.itemsKept.slice(0, 6);
       const extraItems = report.itemsKept.length - previewItems.length;
 
@@ -2619,7 +2626,7 @@ export class AppView {
               <div class="off-cell">
                 <span>灵石</span>
                 <strong class="mono accent-gold">+${formatNum(totalStones)}</strong>
-                ${report.salvageStones > 0 ? `<em class="off-sub mono">含炼化 +${formatNum(report.salvageStones)}</em>` : ''}
+                ${report.salvageStones.gt(0) ? `<em class="off-sub mono">含炼化 +${formatNum(report.salvageStones)}</em>` : ''}
               </div>
               <div class="off-cell">
                 <span>灵草</span>
@@ -2755,7 +2762,7 @@ export class AppView {
           <div class="modal-card" data-save-modal>
             <div class="modal-head-row">
               <h2 class="serif">设置</h2>
-              <span class="version-tag mono">V0.5.2</span>
+              <span class="version-tag mono">V0.6.0</span>
             </div>
 
             <div class="setting-row">
@@ -3210,7 +3217,7 @@ export class AppView {
 
   private syncSalvagePopoverCount(): void {
     const cfg = this.engine.save.autoSalvage;
-    const preview = cfg.enabled ? this.engine.previewAutoSalvageBag() : { count: 0, stones: 0 };
+    const preview = cfg.enabled ? this.engine.previewAutoSalvageBag() : { count: 0, stones: ZERO };
     const previewEl = this.popoverHostEl.querySelector<HTMLElement>('[data-pop-preview]');
     if (previewEl) {
       const nextPreview = !cfg.enabled
@@ -3238,7 +3245,7 @@ export class AppView {
     const prevPopoverScroll =
       this.popoverHostEl.querySelector<HTMLElement>('.salvage-popover')?.scrollTop ?? 0;
     const cfg = this.engine.save.autoSalvage;
-    const preview = cfg.enabled ? this.engine.previewAutoSalvageBag() : { count: 0, stones: 0 };
+    const preview = cfg.enabled ? this.engine.previewAutoSalvageBag() : { count: 0, stones: ZERO };
     const rangeHint = this.formatRarityThresholdHint(cfg.maxRarity);
     // 最高可炼品质单选唯一高亮，彻底消除多档同时高亮的误导
     const rarityGridHtml = RARITY_ORDER.map((rId) => {

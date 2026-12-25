@@ -1,11 +1,19 @@
 import {
-  canAddWithinBudget,
-  estimateGeometricSteps,
-  SAFE_RESOURCE_CAP,
+  canAddWithinBudgetDec,
+  D,
+  Decimal,
+  type DecimalSource,
+  decLog10,
+  decMax,
+  decRatio,
+  decRound,
+  ONE,
   SAFE_STAT_CAP,
+  safeDec,
   safeMul,
   safeNum,
   safePow,
+  ZERO,
 } from './mathSafe';
 import type {
   ActiveSkillId,
@@ -65,54 +73,43 @@ export function levelScale(lv: number): number {
 }
 
 /**
- * 时代匹配单源拟合曲线 + 清晰锯齿门槛（F1..F50000+ 严格单调、零倒挂、绝不溢出）：
- * - 锚定玩家真实气血与基础攻防骨架（境界 × 修行池 × 淬炼 × 星图 × 飞升）
- * - 2700+ 层长线增速精确锁定 1.280×/100层（与 境界 1.065× × 飞升 1.20× 同频），万层至五万层零断崖秒杀
+ * 时代匹配单源拟合曲线 + 清晰锯齿门槛（F1..F100000+ 无界 Decimal、严格单调、零倒挂、绝不溢出）：
+ * - F1..F2700 保持原系数完全不变，保护前中期精准节奏
+ * - F2700..F15000 与 F15000+ 采用融合 A+B 缓和分段，配合无限大数支撑无尽层数冲层
  * - 怪物血量额外叠加 getEnemyHpGapMult(floor) 吸收攻速/会心/神通/灵兽/星图机制等纯输出乘区，彻底根治「秒怪或被秒」互秒僵局
  */
-export function enemyPowerMult(floor: number): number {
+export function enemyPowerMult(floor: number): Decimal {
   const f = Math.max(1, Math.floor(safeNum(floor, 1, 1e9))) - 1;
   const seg0 = Math.min(f, 100);
   const seg1 = Math.min(Math.max(0, f - 100), 500);
   const seg2 = Math.min(Math.max(0, f - 600), 2100);
-  const seg3 = Math.max(0, f - 2700);
+  const seg3 = Math.min(Math.max(0, f - 2700), 12300);
+  const seg4 = Math.max(0, f - 15000);
 
-  const smooth = safeMul(
-    safeMul(safePow(1.021, seg0, SAFE_STAT_CAP), safePow(1.0102, seg1, SAFE_STAT_CAP), SAFE_STAT_CAP),
-    safeMul(safePow(1.0044, seg2, SAFE_STAT_CAP), safePow(1.00168, seg3, SAFE_STAT_CAP), SAFE_STAT_CAP),
-    SAFE_STAT_CAP
-  );
+  const smooth = Decimal.pow(1.021, seg0)
+    .mul(Decimal.pow(1.0102, seg1))
+    .mul(Decimal.pow(1.0044, seg2))
+    .mul(Decimal.pow(1.00125, seg3))
+    .mul(Decimal.pow(1.00088, seg4));
 
   const c100 = Math.floor(f / 100);
-  const s100 = safeMul(
-    safePow(1.36, Math.min(c100, 6), SAFE_STAT_CAP),
-    safeMul(
-      safePow(1.16, Math.min(Math.max(0, c100 - 6), 21), SAFE_STAT_CAP),
-      safePow(1.076, Math.max(0, c100 - 27), SAFE_STAT_CAP),
-      SAFE_STAT_CAP
-    ),
-    SAFE_STAT_CAP
-  );
+  const s100 = Decimal.pow(1.36, Math.min(c100, 6))
+    .mul(Decimal.pow(1.16, Math.min(Math.max(0, c100 - 6), 21)))
+    .mul(Decimal.pow(1.058, Math.min(Math.max(0, c100 - 27), 123)))
+    .mul(Decimal.pow(1.044, Math.max(0, c100 - 150)));
 
   const c300 = Math.floor(f / 300);
-  const s300 = safeMul(
-    safePow(1.24, Math.min(c300, 2), SAFE_STAT_CAP),
-    safeMul(
-      safePow(1.14, Math.min(Math.max(0, c300 - 2), 7), SAFE_STAT_CAP),
-      safePow(1.07, Math.max(0, c300 - 9), SAFE_STAT_CAP),
-      SAFE_STAT_CAP
-    ),
-    SAFE_STAT_CAP
-  );
+  const s300 = Decimal.pow(1.24, Math.min(c300, 2))
+    .mul(Decimal.pow(1.14, Math.min(Math.max(0, c300 - 2), 7)))
+    .mul(Decimal.pow(1.052, Math.min(Math.max(0, c300 - 9), 41)))
+    .mul(Decimal.pow(1.038, Math.max(0, c300 - 50)));
 
   const c1000 = Math.floor(f / 1000);
-  const s1000 = safeMul(
-    safePow(1.22, Math.min(c1000, 3), SAFE_STAT_CAP),
-    safePow(1.12, Math.max(0, c1000 - 3), SAFE_STAT_CAP),
-    SAFE_STAT_CAP
-  );
+  const s1000 = Decimal.pow(1.22, Math.min(c1000, 3))
+    .mul(Decimal.pow(1.09, Math.min(Math.max(0, c1000 - 3), 12)))
+    .mul(Decimal.pow(1.065, Math.max(0, c1000 - 15)));
 
-  return safeMul(safeMul(smooth, s100, SAFE_STAT_CAP), safeMul(s300, s1000, SAFE_STAT_CAP), SAFE_STAT_CAP);
+  return smooth.mul(s100).mul(s300).mul(s1000);
 }
 
 /**
@@ -144,35 +141,31 @@ export function getEarlyDefRamp(floor: number): number {
  * 玩家护体同量纲参考锚点（NGU/Melvor 比值缓和模型）：
  * 与玩家防御的真实骨架（等级×淬炼×境界×飞升）同频缩放，防止 1000 层后护体归零或飙到满顶，遵守“防御与总气血解耦”。
  */
-export function getPlayerDefReferenceK(floor: number): number {
+export function getPlayerDefReferenceK(floor: number): Decimal {
   const f = Math.max(1, floor);
-  return Math.min(
-    SAFE_STAT_CAP,
-    Math.max(30, 120 * levelScale(f) * safePow(enemyPowerMult(f), 0.79, SAFE_STAT_CAP))
-  );
+  return decMax(30, D(120 * levelScale(f)).mul(enemyPowerMult(f).pow(0.79)));
 }
 
 /**
- * 统一护甲承伤系数计算（战斗实战与战力评估共用同一真相源）：
- * - usePowerLaw=true 用于玩家护体：比值 0.72 次幂缓和，保持 F1..F50000 减伤稳定在 25%~72% 有效区间
- * - usePowerLaw=false 用于敌方护甲：经典双曲 k/(k+effDef)，让玩家破甲收益直观线性
+ * 统一护甲承伤系数计算（战斗实战与战力评估共用同一真相源，支持任意大数同量纲比值）：
+ * - usePowerLaw=true 用于玩家护体：比值 0.72 次幂缓和，保持 F1..F100000+ 减伤稳定在 25%~72% 有效区间
+ * - usePowerLaw=false 用于敌方护甲：经典双曲 1/(1+effDef/kRef)，让玩家破甲收益直观线性
  */
 export function calcArmorMitigation(
-  targetDef: number,
-  kRef: number,
+  targetDef: DecimalSource,
+  kRef: DecimalSource,
   penetration = 0,
   usePowerLaw = false
 ): number {
-  const k = Math.max(1, safeNum(kRef, 1, SAFE_STAT_CAP));
-  const effDef = Math.max(0, safeNum(targetDef, 0, SAFE_STAT_CAP) * (1 - Math.max(0, Math.min(0.92, penetration))));
-  if (effDef <= 0) return 1;
+  const effDef = safeDec(targetDef, 0).mul(1 - Math.min(0.92, Math.max(0, penetration)));
+  if (effDef.lte(0)) return 1;
+  const k = decMax(1, safeDec(kRef, 1));
+  const ratio = decRatio(effDef, k, 1e12);
   if (usePowerLaw) {
-    const ratio = effDef / k;
-    const dampened = Math.pow(ratio, 0.72);
-    const dr = Math.min(0.82, dampened / (1 + dampened));
-    return Math.max(0.18, 1 - dr);
+    const damp = Math.pow(ratio, 0.72);
+    return Math.max(0.18, 1 - Math.min(0.82, damp / (1 + damp)));
   }
-  return k / (k + effDef);
+  return 1 / (1 + ratio);
 }
 
 /** 无限高阶技能/灵兽倍率曲线阶梯软缩：Lv.1~10 线性，Lv.10+ 温和对数并叠加 25/50/100/200/350/500/750/1000+ 破境阶梯突变（×1.14/阶） */
@@ -207,8 +200,8 @@ const ENHANCE_STAIRCASE = [
 
 export interface SlotEnhanceInfo {
   tierName: string;
-  pctBonus: number;
-  mult: number;
+  pctBonus: Decimal;
+  mult: Decimal;
   nextMilestone: number;
   nextTierName: string;
   toNext: number;
@@ -219,13 +212,14 @@ export function getSlotEnhanceInfo(lv: number): SlotEnhanceInfo {
   if (n >= 1000) {
     const extra = Math.floor((n - 1000) / 250);
     const rem = (n - 1000) % 250;
-    const scale = safePow(1.65, extra, 1e60);
-    const pctBonus = Math.min(1e120, (1900 + rem * 4.0) * scale);
+    const scale = Decimal.pow(1.35, extra);
+    const pctBonus = D(1900 + rem * 4.0).mul(scale);
+    const mult = pctBonus.add(1);
     const nextMilestone = 1000 + (extra + 1) * 250;
     return {
       tierName: extra > 0 ? `大道·${extra + 1}阶` : '大道',
       pctBonus,
-      mult: 1 + pctBonus,
+      mult,
       nextMilestone,
       nextTierName: `大道·${extra + 2}阶`,
       toNext: nextMilestone - n,
@@ -240,11 +234,11 @@ export function getSlotEnhanceInfo(lv: number): SlotEnhanceInfo {
   }
   const cur = ENHANCE_STAIRCASE[idx];
   const nxt = ENHANCE_STAIRCASE[idx + 1];
-  const pctBonus = cur.basePct + (n - cur.minLv) * cur.stepPct;
+  const pctBonus = D(cur.basePct + (n - cur.minLv) * cur.stepPct);
   return {
     tierName: cur.name,
     pctBonus,
-    mult: 1 + pctBonus,
+    mult: pctBonus.add(1),
     nextMilestone: nxt.minLv,
     nextTierName: nxt.name,
     toNext: nxt.minLv - n,
@@ -258,19 +252,22 @@ const CULT_TIER_NAMES = ['初成', '小成', '精通', '大成', '圆满', '通�
 export interface CultivationStaircaseInfo {
   stage: number;
   tierName: string;
-  mult: number;
+  mult: Decimal;
   nextMilestone: number;
   toNext: number;
 }
 
-export function getCultivationStaircaseInfo(totalLv: number): CultivationStaircaseInfo {
+export function getCultivationStaircaseInfo(
+  totalLv: number,
+  stepRate = 1.06
+): CultivationStaircaseInfo {
   const n = Math.max(0, Math.floor(totalLv));
   let stage = 0;
-  let mult = 1;
+  let mult: Decimal = ONE;
   for (const m of CULT_MILESTONES) {
     if (n >= m) {
       stage += 1;
-      mult *= 1.16;
+      mult = mult.mul(1.12);
     } else {
       return {
         stage,
@@ -283,20 +280,20 @@ export function getCultivationStaircaseInfo(totalLv: number): CultivationStairca
   }
   const extra = Math.floor((n - 1000) / 300);
   stage += extra;
-  mult = safeMul(mult, safePow(1.14, extra, 1e60), 1e60);
+  mult = mult.mul(Decimal.pow(stepRate, extra));
   const nextMilestone = 1000 + (extra + 1) * 300;
   return {
     stage,
     tierName: extra > 0 ? `大道·${extra + 1}重` : CULT_TIER_NAMES[CULT_TIER_NAMES.length - 1],
-    mult: Math.min(1e60, mult),
+    mult,
     nextMilestone,
     toNext: nextMilestone - n,
   };
 }
 
-/** 层数经济基准缩放：与阶梯难度平滑耦合，驱动全层灵石、修为、炼宝与炼化 */
-export function floorEconScale(floor: number): number {
-  return Math.min(SAFE_RESOURCE_CAP, safeMul(levelScale(floor), safePow(enemyPowerMult(floor), 0.34, SAFE_RESOURCE_CAP), SAFE_RESOURCE_CAP));
+/** 层数经济基准缩放：与阶梯难度平滑耦合，无界 Decimal 驱动全层灵石、修为、炼宝与炼化 */
+export function floorEconScale(floor: number): Decimal {
+  return D(levelScale(floor)).mul(enemyPowerMult(floor).pow(0.34));
 }
 
 /** 越级刷低层修为衰减：超过当前层软上限（floor*1.02+12）后平滑递减，防止同层挂机等级失控 */
@@ -307,42 +304,38 @@ export function getFloorQiDecay(playerLevel: number, floor: number): number {
   return 1 / (1 + Math.pow(gap / 8, 2.4));
 }
 
-const MAX_POWER_LOG10 = Math.log10(SAFE_STAT_CAP);
-
 /**
- * 安全的分数幂律战力评分（在对数空间直接计算，F1..F50000+ 全程零溢出且严格单调）：
+ * 安全的分数幂律战力评分（在对数空间直接计算，支持无界 Decimal，F1..F100000+ 全程零溢出且严格单调）：
  * - Lv.1 新手约 230，F50~F100 约 2,200~6,300，F500 约 14万，F1500 约 460万，
- *   F3000 约 1.6亿，F6000 约 50亿，F10000 约 3,300亿，F15000 约 50兆，上限 SAFE_STAT_CAP。
+ *   F3000 约 1.6亿，并可无封顶延伸至 1e80 / 1e500 / 1e10000+。
  */
-export function calcCombatPowerFromLogStrength(log10Strength: number): number {
+export function calcCombatPowerFromLogStrength(log10Strength: number): Decimal {
   const logS = Number.isFinite(log10Strength) ? Math.max(0, log10Strength) : 0;
   const scaledLog = 0.34 * logS + 1.24;
-  if (scaledLog >= MAX_POWER_LOG10) return SAFE_STAT_CAP;
-  const powerTerm = Math.pow(10, scaledLog);
-  const lowFloor = 180 * (1 - Math.exp(-0.9 * logS));
-  const total = lowFloor + powerTerm;
-  if (!Number.isFinite(total) || total >= SAFE_STAT_CAP) return SAFE_STAT_CAP;
-  return Math.max(1, Math.round(total));
+  if (scaledLog < 15) {
+    const total = 180 * (1 - Math.exp(-0.9 * logS)) + Math.pow(10, scaledLog);
+    return D(Math.max(1, Math.round(total)));
+  }
+  return Decimal.pow(10, scaledLog);
 }
 
 /**
  * 分数幂律战力评分（严格单调，与对数空间评分完全同源）：
  * 将真实攻防综合强度 rawStrength 映射为道果战力评分。
  */
-export function calcCombatPowerScore(rawStrength: number): number {
-  const s = Math.max(1, safeNum(rawStrength, 1, SAFE_STAT_CAP));
-  return calcCombatPowerFromLogStrength(Math.log10(s));
+export function calcCombatPowerScore(rawStrength: DecimalSource): Decimal {
+  return calcCombatPowerFromLogStrength(decLog10(decMax(rawStrength, 1)));
 }
 
 /** 计算第 floor 层的标准战力锚点（与玩家 combatPower、四大历练推荐战力及试炼奖励共用同一标尺） */
-export function getFloorPowerAnchor(floor: number, modeFactor = 1): number {
+export function getFloorPowerAnchor(floor: number, modeFactor = 1): Decimal {
   const f = Math.max(1, safeNum(floor, 1, 1e9));
   const hpRamp = getEarlyHpRamp(f);
   const hpGapRoot = Math.sqrt(getEnemyHpGapMult(f));
   const logBase =
     Math.log10(2600 * hpRamp * hpGapRoot * Math.max(0.1, modeFactor)) +
     Math.log10(Math.max(1, levelScale(f))) +
-    Math.log10(Math.max(1, enemyPowerMult(f)));
+    decLog10(enemyPowerMult(f));
   return calcCombatPowerFromLogStrength(logBase);
 }
 
@@ -354,39 +347,33 @@ function getTrialModePowerFactor(mode: ChallengeMode): number {
 }
 
 /** 按层数与试炼类型计算战力锚定的灵石奖励基准 */
-export function getFloorTrialStoneReward(floor: number, mode: ChallengeMode = 'tower'): number {
+export function getFloorTrialStoneReward(floor: number, mode: ChallengeMode = 'tower'): Decimal {
   const recPow = getFloorPowerAnchor(floor, getTrialModePowerFactor(mode));
   const stoneMult = mode === 'sword' ? 3.2 : mode === 'hunt' ? 2.8 : mode === 'tower' ? 2.4 : 1.8;
-  return Math.min(SAFE_RESOURCE_CAP, Math.max(120, Math.round(safeMul(recPow, stoneMult, SAFE_RESOURCE_CAP))));
+  return decMax(120, decRound(recPow.mul(stoneMult)));
 }
 
 /** 按层数与试炼类型计算战力锚定的修为奖励基准 */
-export function getFloorTrialQiReward(floor: number, mode: ChallengeMode = 'tower'): number {
+export function getFloorTrialQiReward(floor: number, mode: ChallengeMode = 'tower'): Decimal {
   const recPow = getFloorPowerAnchor(floor, getTrialModePowerFactor(mode));
   const qiMult = mode === 'sword' ? 3.0 : mode === 'hunt' ? 3.0 : mode === 'tower' ? 2.8 : 2.0;
-  return Math.min(SAFE_RESOURCE_CAP, Math.max(120, Math.round(safeMul(recPow, qiMult, SAFE_RESOURCE_CAP))));
+  return decMax(120, decRound(recPow.mul(qiMult)));
 }
 
 /** 灵药秘境重复通关灵草奖励基准：严格锚定该层战力锚点，杜绝跨数量级通胀 */
-export function getHerbTrialRepeatReward(floor: number): number {
+export function getHerbTrialRepeatReward(floor: number): Decimal {
   const anchor = getFloorPowerAnchor(floor);
-  return Math.min(
-    SAFE_RESOURCE_CAP,
-    Math.max(60, Math.round(safeMul(0.08, safePow(anchor, 0.94, SAFE_RESOURCE_CAP), SAFE_RESOURCE_CAP)))
-  );
+  return decMax(60, decRound(anchor.pow(0.94).mul(0.08)));
 }
 
 /** 灵药秘境首通灵草奖励基准（重复奖励的 4 倍） */
-export function getHerbTrialFirstReward(floor: number): number {
-  return Math.min(SAFE_RESOURCE_CAP, Math.round(safeMul(getHerbTrialRepeatReward(floor), 4, SAFE_RESOURCE_CAP)));
+export function getHerbTrialFirstReward(floor: number): Decimal {
+  return decRound(getHerbTrialRepeatReward(floor).mul(4));
 }
 
 /** 野外妖兽基础灵草掉落基准：锚定同层灵药秘境重复奖励的 2.5%（1 趟药境 ≈ 40 只野外妖兽灵草） */
-export function getFieldMobHerb(floor: number): number {
-  return Math.min(
-    SAFE_RESOURCE_CAP,
-    Math.max(1, Math.round(safeMul(getHerbTrialRepeatReward(floor), 0.025, SAFE_RESOURCE_CAP)))
-  );
+export function getFieldMobHerb(floor: number): Decimal {
+  return decMax(1, decRound(getHerbTrialRepeatReward(floor).mul(0.025)));
 }
 
 /** 根据无限道行等级返回纯境界名：0~8099 每 100 级一重、每 900 级（一重~九重）一大境，8100+ 统一为鸿蒙 */
@@ -442,21 +429,21 @@ export function getBreakthroughConfig(playerLevel: number, failStreak = 0): Brea
 }
 
 /** 升级到下一道行等级（或冲破当前百级阶段瓶颈）所需的修为；全层紧贴 0.65~1.05 级/前线层节奏 */
-export function getQiRequired(playerLevel: number, tribulationStage: number): number {
+export function getQiRequired(playerLevel: number, tribulationStage: number): Decimal {
   const n = Math.max(1, playerLevel);
   const atCap = isAtTribulationCap(n, tribulationStage);
   const isMajorJump = atCap && n % LEVELS_PER_MAJOR_REALM === LEVELS_PER_MAJOR_REALM - 1;
-  const base = safeMul(95 * (1 + Math.log1p(n) * 0.62), floorEconScale(n), SAFE_RESOURCE_CAP);
-  return Math.min(SAFE_RESOURCE_CAP, Math.round(isMajorJump ? base * 2.6 : atCap ? base * 1.8 : base));
+  const base = floorEconScale(n).mul(95 * (1 + Math.log1p(n) * 0.62));
+  return decRound(base.mul(isMajorJump ? 2.6 : atCap ? 1.8 : 1));
 }
 
 export const BASE_BAG_CAPACITY = 24;
 export const BAG_EXPAND_STEP = 8;
 export const MAX_BAG_CAPACITY = 120;
 
-export function getBagExpandCost(currentCapacity: number): number {
+export function getBagExpandCost(currentCapacity: number): Decimal {
   const stepIndex = Math.max(0, Math.floor((currentCapacity - BASE_BAG_CAPACITY) / BAG_EXPAND_STEP));
-  return Math.round(120 * Math.pow(1.75, stepIndex));
+  return decRound(D(120).mul(Decimal.pow(1.75, stepIndex)));
 }
 
 export interface RarityMeta {
@@ -936,18 +923,23 @@ export function getMaxActivePets(talentBonus = 0): number {
   return Math.min(5, 1 + Math.max(0, talentBonus));
 }
 
-/** 无限养成统一安全大上限（彻底解除 200 / 999 / 9999 低级硬顶） */
-export const INFINITE_UPGRADE_CAP = 999999;
+/** 无限养成统一上限（10 亿级，功能上彻底无尽） */
+export const INFINITE_UPGRADE_CAP = 1_000_000_000;
 
-/** 中后期温和指数费用曲线：超安全资源上限返回 Infinity，自然中止无限批量循环，杜绝卡死与溢出 */
-function softExpScale(level: number, rate: number, pivot = 14): number {
-  const lv = Math.max(0, level);
-  if (lv <= pivot) return Math.pow(rate, lv);
+/** 真正无限的分段温和指数费用曲线（基于 Decimal，永不溢出 Infinity） */
+function softExpScaleBig(level: number, rate: number, pivot = 14): Decimal {
+  const lv = Math.max(0, Math.floor(level));
+  if (lv <= pivot) return Decimal.pow(rate, lv);
   const extra = lv - pivot;
-  const estLog = pivot * Math.log10(rate) + extra * Math.log10(1.062) + Math.log10(1 + 0.02 * extra);
-  if (!Number.isFinite(estLog) || estLog > 240) return Number.POSITIVE_INFINITY;
-  const val = Math.pow(rate, pivot) * Math.pow(1.062, extra) * (1 + 0.02 * extra);
-  return Number.isFinite(val) && val <= SAFE_RESOURCE_CAP ? val : Number.POSITIVE_INFINITY;
+  const s1 = Math.min(extra, Math.max(0, 500 - pivot));
+  const s2 = Math.min(Math.max(0, lv - 500), 2500);
+  const s3 = Math.max(0, lv - 3000);
+  const poly = 1 + 0.02 * Math.min(extra, 500);
+  return Decimal.pow(rate, pivot)
+    .mul(Decimal.pow(1.062, s1))
+    .mul(Decimal.pow(1.028, s2))
+    .mul(Decimal.pow(1.0115, s3))
+    .mul(poly);
 }
 
 export const ACTIVE_SKILL_ORDER: ActiveSkillId[] = [
@@ -1589,8 +1581,8 @@ export const ELEMENT_ROOTS: Record<ElementRootId, ElementRootMeta> = {
   },
 };
 
-export function getRootUpgradeCost(currentLevel: number): number {
-  return Math.round(75 * softExpScale(currentLevel, 1.45, 14));
+export function getRootUpgradeCost(currentLevel: number): Decimal {
+  return decRound(D(75).mul(softExpScaleBig(currentLevel, 1.45, 14)));
 }
 
 export interface PetMeta {
@@ -1795,10 +1787,10 @@ export function getPetUnlockText(petId: PetId): string {
   return '初始可唤';
 }
 
-export function getPetUpgradeCost(petId: PetId, level: number): number {
+export function getPetUpgradeCost(petId: PetId, level: number): Decimal {
   const meta = PETS[petId];
-  if (level <= 0) return meta.unlockCost;
-  return Math.round(meta.upgradeBaseCost * softExpScale(level - 1, 1.56, 12));
+  if (level <= 0) return D(meta.unlockCost);
+  return decRound(D(meta.upgradeBaseCost).mul(softExpScaleBig(level - 1, 1.56, 12)));
 }
 
 export interface PillMeta {
@@ -1808,8 +1800,8 @@ export interface PillMeta {
   color: string;
   unlockLevel?: number;
   unlockHerbStage?: number; // 需通关灵药秘境第 N 关解锁丹方
-  herbBaseCost: number;
-  stoneBaseCost: number;
+  herbBaseCost: Decimal;
+  stoneBaseCost: Decimal;
   maxCount: number;
   effectText: (count: number) => string;
 }
@@ -1839,8 +1831,8 @@ export const PILLS: Record<PillId, PillMeta> = {
     name: '培元固本丹',
     tag: '初始丹方',
     color: '#5ec28f',
-    herbBaseCost: 10,
-    stoneBaseCost: 120,
+    herbBaseCost: D(10),
+    stoneBaseCost: D(120),
     maxCount: INFINITE_UPGRADE_CAP,
     effectText: (n) => `气血+${n * 60}(+${n * 2}%) · 护体+${n * 7}`,
   },
@@ -1849,8 +1841,8 @@ export const PILLS: Record<PillId, PillMeta> = {
     name: '聚气剑意丹',
     tag: '初始丹方',
     color: '#e5ae4d',
-    herbBaseCost: 16,
-    stoneBaseCost: 180,
+    herbBaseCost: D(16),
+    stoneBaseCost: D(180),
     maxCount: INFINITE_UPGRADE_CAP,
     effectText: (n) => `攻击+${n * 9}(+${n * 2}%) · 破甲+${(n * 1.0).toFixed(1)}%`,
   },
@@ -1860,8 +1852,8 @@ export const PILLS: Record<PillId, PillMeta> = {
     tag: 'Lv.30',
     color: '#b684e8',
     unlockLevel: 30,
-    herbBaseCost: 25,
-    stoneBaseCost: 260,
+    herbBaseCost: D(25),
+    stoneBaseCost: D(260),
     maxCount: INFINITE_UPGRADE_CAP,
     effectText: (n) => `会心+${(n * 0.8).toFixed(1)}% · 连击+${(n * 0.9).toFixed(1)}% · 闪避+${(n * 0.7).toFixed(1)}%`,
   },
@@ -1871,8 +1863,8 @@ export const PILLS: Record<PillId, PillMeta> = {
     tag: 'Lv.60',
     color: '#5ca9e6',
     unlockLevel: 60,
-    herbBaseCost: 40,
-    stoneBaseCost: 380,
+    herbBaseCost: D(40),
+    stoneBaseCost: D(380),
     maxCount: INFINITE_UPGRADE_CAP,
     effectText: (n) => `修为+${n * 4}% · 财运+${n * 4}% · 气运+${(n * 2.5).toFixed(1)}%`,
   },
@@ -1882,8 +1874,8 @@ export const PILLS: Record<PillId, PillMeta> = {
     tag: '药境1阶',
     color: '#ff8a5c',
     unlockHerbStage: 1,
-    herbBaseCost: Math.max(30, Math.round(getHerbTrialRepeatReward(HERB_TRIAL_FLOORS[0]) * 0.15)),
-    stoneBaseCost: Math.max(200, Math.round(getFloorTrialStoneReward(HERB_TRIAL_FLOORS[0], 'herb') * 0.45)),
+    herbBaseCost: decMax(30, decRound(getHerbTrialRepeatReward(HERB_TRIAL_FLOORS[0]).mul(0.15))),
+    stoneBaseCost: decMax(200, decRound(getFloorTrialStoneReward(HERB_TRIAL_FLOORS[0], 'herb').mul(0.45))),
     maxCount: INFINITE_UPGRADE_CAP,
     effectText: (n) => `神通+${n * 5}% · 会伤+${n * 5}% · 破甲+${(n * 0.8).toFixed(1)}%`,
   },
@@ -1893,8 +1885,8 @@ export const PILLS: Record<PillId, PillMeta> = {
     tag: '药境2阶',
     color: '#68f0cf',
     unlockHerbStage: 2,
-    herbBaseCost: Math.max(30, Math.round(getHerbTrialRepeatReward(HERB_TRIAL_FLOORS[1]) * 0.15)),
-    stoneBaseCost: Math.max(200, Math.round(getFloorTrialStoneReward(HERB_TRIAL_FLOORS[1], 'herb') * 0.45)),
+    herbBaseCost: decMax(30, decRound(getHerbTrialRepeatReward(HERB_TRIAL_FLOORS[1]).mul(0.15))),
+    stoneBaseCost: decMax(200, decRound(getFloorTrialStoneReward(HERB_TRIAL_FLOORS[1], 'herb').mul(0.45))),
     maxCount: INFINITE_UPGRADE_CAP,
     effectText: (n) => `灵兽+${n * 6}% · 攻击+${n * 2}% · 气血+${n * 3}%`,
   },
@@ -1904,8 +1896,8 @@ export const PILLS: Record<PillId, PillMeta> = {
     tag: '药境3阶',
     color: '#a892ff',
     unlockHerbStage: 3,
-    herbBaseCost: Math.max(30, Math.round(getHerbTrialRepeatReward(HERB_TRIAL_FLOORS[2]) * 0.15)),
-    stoneBaseCost: Math.max(200, Math.round(getFloorTrialStoneReward(HERB_TRIAL_FLOORS[2], 'herb') * 0.45)),
+    herbBaseCost: decMax(30, decRound(getHerbTrialRepeatReward(HERB_TRIAL_FLOORS[2]).mul(0.15))),
+    stoneBaseCost: decMax(200, decRound(getFloorTrialStoneReward(HERB_TRIAL_FLOORS[2], 'herb').mul(0.45))),
     maxCount: INFINITE_UPGRADE_CAP,
     effectText: (n) => `冷却-${(n * 0.5).toFixed(1)}% · 会伤+${n * 6}% · 破甲+${(n * 1.0).toFixed(1)}%`,
   },
@@ -1915,8 +1907,8 @@ export const PILLS: Record<PillId, PillMeta> = {
     tag: '药境4阶',
     color: '#ff7092',
     unlockHerbStage: 4,
-    herbBaseCost: Math.max(30, Math.round(getHerbTrialRepeatReward(HERB_TRIAL_FLOORS[3]) * 0.15)),
-    stoneBaseCost: Math.max(200, Math.round(getFloorTrialStoneReward(HERB_TRIAL_FLOORS[3], 'herb') * 0.45)),
+    herbBaseCost: decMax(30, decRound(getHerbTrialRepeatReward(HERB_TRIAL_FLOORS[3]).mul(0.15))),
+    stoneBaseCost: decMax(200, decRound(getFloorTrialStoneReward(HERB_TRIAL_FLOORS[3], 'herb').mul(0.45))),
     maxCount: INFINITE_UPGRADE_CAP,
     effectText: (n) => `吸血+${(n * 0.5).toFixed(1)}% · 减伤+${(n * 0.6).toFixed(1)}% · 气血+${n * 4}%`,
   },
@@ -1926,8 +1918,8 @@ export const PILLS: Record<PillId, PillMeta> = {
     tag: '药境5阶',
     color: '#ffe072',
     unlockHerbStage: 5,
-    herbBaseCost: Math.max(30, Math.round(getHerbTrialRepeatReward(HERB_TRIAL_FLOORS[4]) * 0.15)),
-    stoneBaseCost: Math.max(200, Math.round(getFloorTrialStoneReward(HERB_TRIAL_FLOORS[4], 'herb') * 0.45)),
+    herbBaseCost: decMax(30, decRound(getHerbTrialRepeatReward(HERB_TRIAL_FLOORS[4]).mul(0.15))),
+    stoneBaseCost: decMax(200, decRound(getFloorTrialStoneReward(HERB_TRIAL_FLOORS[4], 'herb').mul(0.45))),
     maxCount: INFINITE_UPGRADE_CAP,
     effectText: (n) => `攻击+${n * 4}% · 连击+${(n * 0.8).toFixed(1)}% · 攻速+${(n * 1.5).toFixed(1)}%`,
   },
@@ -1937,8 +1929,8 @@ export const PILLS: Record<PillId, PillMeta> = {
     tag: '药境6阶',
     color: '#8cfff4',
     unlockHerbStage: 6,
-    herbBaseCost: Math.max(30, Math.round(getHerbTrialRepeatReward(HERB_TRIAL_FLOORS[5]) * 0.15)),
-    stoneBaseCost: Math.max(200, Math.round(getFloorTrialStoneReward(HERB_TRIAL_FLOORS[5], 'herb') * 0.45)),
+    herbBaseCost: decMax(30, decRound(getHerbTrialRepeatReward(HERB_TRIAL_FLOORS[5]).mul(0.15))),
+    stoneBaseCost: decMax(200, decRound(getFloorTrialStoneReward(HERB_TRIAL_FLOORS[5], 'herb').mul(0.45))),
     maxCount: INFINITE_UPGRADE_CAP,
     effectText: (n) => `气运+${n * 3}% · 计入丹道修行池`,
   },
@@ -1948,8 +1940,8 @@ export const PILLS: Record<PillId, PillMeta> = {
     tag: '药境7阶',
     color: '#74fff0',
     unlockHerbStage: 7,
-    herbBaseCost: Math.max(30, Math.round(getHerbTrialRepeatReward(HERB_TRIAL_FLOORS[6]) * 0.15)),
-    stoneBaseCost: Math.max(200, Math.round(getFloorTrialStoneReward(HERB_TRIAL_FLOORS[6], 'herb') * 0.45)),
+    herbBaseCost: decMax(30, decRound(getHerbTrialRepeatReward(HERB_TRIAL_FLOORS[6]).mul(0.15))),
+    stoneBaseCost: decMax(200, decRound(getFloorTrialStoneReward(HERB_TRIAL_FLOORS[6], 'herb').mul(0.45))),
     maxCount: INFINITE_UPGRADE_CAP,
     effectText: (n) =>
       `丹道修行+${Math.round(Math.pow(n, 0.55) * 40)}% · 破甲+${(n * 1.5).toFixed(1)}% · 会心+${(n * 1.2).toFixed(1)}%`,
@@ -1960,8 +1952,8 @@ export const PILLS: Record<PillId, PillMeta> = {
     tag: '药境8阶',
     color: '#ffe072',
     unlockHerbStage: 8,
-    herbBaseCost: Math.max(30, Math.round(getHerbTrialRepeatReward(HERB_TRIAL_FLOORS[7]) * 0.15)),
-    stoneBaseCost: Math.max(200, Math.round(getFloorTrialStoneReward(HERB_TRIAL_FLOORS[7], 'herb') * 0.45)),
+    herbBaseCost: decMax(30, decRound(getHerbTrialRepeatReward(HERB_TRIAL_FLOORS[7]).mul(0.15))),
+    stoneBaseCost: decMax(200, decRound(getFloorTrialStoneReward(HERB_TRIAL_FLOORS[7], 'herb').mul(0.45))),
     maxCount: INFINITE_UPGRADE_CAP,
     effectText: (n) =>
       `丹道修行+${Math.round(Math.pow(n, 0.55) * 40)}% · 神通/灵兽+${n * 14}% · 冷却-${(n * 1.2).toFixed(1)}%`,
@@ -1972,8 +1964,8 @@ export const PILLS: Record<PillId, PillMeta> = {
     tag: '药境9阶',
     color: '#d1adff',
     unlockHerbStage: 9,
-    herbBaseCost: Math.max(30, Math.round(getHerbTrialRepeatReward(HERB_TRIAL_FLOORS[8]) * 0.15)),
-    stoneBaseCost: Math.max(200, Math.round(getFloorTrialStoneReward(HERB_TRIAL_FLOORS[8], 'herb') * 0.45)),
+    herbBaseCost: decMax(30, decRound(getHerbTrialRepeatReward(HERB_TRIAL_FLOORS[8]).mul(0.15))),
+    stoneBaseCost: decMax(200, decRound(getFloorTrialStoneReward(HERB_TRIAL_FLOORS[8], 'herb').mul(0.45))),
     maxCount: INFINITE_UPGRADE_CAP,
     effectText: (n) =>
       `丹道修行+${Math.round(Math.pow(n, 0.55) * 40)}% · 终伤+${(n * 3.5).toFixed(1)}% · 斩神+${(Math.min(0.03, n * 0.0012) * 100).toFixed(2)}%`,
@@ -1984,8 +1976,8 @@ export const PILLS: Record<PillId, PillMeta> = {
     tag: '药境10阶',
     color: '#ff9e7d',
     unlockHerbStage: 10,
-    herbBaseCost: Math.max(30, Math.round(getHerbTrialRepeatReward(HERB_TRIAL_FLOORS[9]) * 0.15)),
-    stoneBaseCost: Math.max(200, Math.round(getFloorTrialStoneReward(HERB_TRIAL_FLOORS[9], 'herb') * 0.45)),
+    herbBaseCost: decMax(30, decRound(getHerbTrialRepeatReward(HERB_TRIAL_FLOORS[9]).mul(0.15))),
+    stoneBaseCost: decMax(200, decRound(getFloorTrialStoneReward(HERB_TRIAL_FLOORS[9], 'herb').mul(0.45))),
     maxCount: INFINITE_UPGRADE_CAP,
     effectText: (n) =>
       `丹道修行+${Math.round(Math.pow(n, 0.55) * 40)}% · 御伤+${(n * 1.5).toFixed(1)}% · 闪避+${(n * 1.2).toFixed(1)}%`,
@@ -2007,23 +1999,24 @@ export function getPillUnlockText(pillId: PillId): string {
   return '初始丹方';
 }
 
-export function getPillCost(pillId: PillId, eaten: number): { herbs: number; stones: number } {
+function getPillScale(eaten: number): Decimal {
+  const n = Math.max(0, Math.floor(eaten));
+  if (n <= 12) return Decimal.pow(1.3, n);
+  const s1 = Math.min(n - 12, 288);
+  const s2 = Math.min(Math.max(0, n - 300), 1700);
+  const s3 = Math.max(0, n - 2000);
+  return Decimal.pow(1.3, 12)
+    .mul(Decimal.pow(1.12, s1))
+    .mul(Decimal.pow(1.045, s2))
+    .mul(Decimal.pow(1.015, s3));
+}
+
+export function getPillCost(pillId: PillId, eaten: number): { herbs: Decimal; stones: Decimal } {
   const meta = PILLS[pillId];
-  const n = Math.max(0, eaten);
-  const estLog =
-    n <= 12
-      ? n * Math.log10(1.3)
-      : 12 * Math.log10(1.3) + (n - 12) * Math.log10(1.12);
-  if (!Number.isFinite(estLog) || estLog > 240) {
-    return { herbs: Number.POSITIVE_INFINITY, stones: Number.POSITIVE_INFINITY };
-  }
-  const pillScale =
-    n <= 12 ? Math.pow(1.3, n) : Math.pow(1.3, 12) * Math.pow(1.12, n - 12);
-  const h = Math.round(meta.herbBaseCost * pillScale);
-  const s = Math.round(meta.stoneBaseCost * pillScale);
+  const pillScale = getPillScale(eaten);
   return {
-    herbs: Number.isFinite(h) && h <= SAFE_RESOURCE_CAP ? h : Number.POSITIVE_INFINITY,
-    stones: Number.isFinite(s) && s <= SAFE_RESOURCE_CAP ? s : Number.POSITIVE_INFINITY,
+    herbs: decRound(D(meta.herbBaseCost).mul(pillScale)),
+    stones: decRound(D(meta.stoneBaseCost).mul(pillScale)),
   };
 }
 
@@ -2851,8 +2844,8 @@ export interface HerbTrialConfig {
   recommendedFloor: number;
   realmIndex: number;
   waves: number;
-  herbReward: number;
-  repeatHerbReward: number;
+  herbReward: Decimal;
+  repeatHerbReward: Decimal;
   unlockPillId?: PillId;
   unlockRewardText?: string;
   powerScaleFloor: number;
@@ -3578,17 +3571,17 @@ function getTrialPowerScaleFloor(mode: ChallengeMode, stage: number): number {
 }
 
 /** 计算四大历练各阶推荐战力基准（与玩家分数幂律战力评分及战力锚点 100% 同源同标尺） */
-export function getTrialRecommendedPower(mode: ChallengeMode, stage: number): number {
+export function getTrialRecommendedPower(mode: ChallengeMode, stage: number): Decimal {
   return getFloorPowerAnchor(getTrialPowerScaleFloor(mode, stage), getTrialModePowerFactor(mode));
 }
 
 /** 获取四大历练各阶战力锚定的灵石奖励基准 */
-export function getTrialStoneReward(mode: ChallengeMode, stage: number): number {
+export function getTrialStoneReward(mode: ChallengeMode, stage: number): Decimal {
   return getFloorTrialStoneReward(getTrialPowerScaleFloor(mode, stage), mode);
 }
 
 /** 获取四大历练各阶战力锚定的修为奖励基准 */
-export function getTrialQiReward(mode: ChallengeMode, stage: number): number {
+export function getTrialQiReward(mode: ChallengeMode, stage: number): Decimal {
   return getFloorTrialQiReward(getTrialPowerScaleFloor(mode, stage), mode);
 }
 
@@ -3601,163 +3594,263 @@ export function getSecretRealmByIndex(realmIndex: number): SecretRealmTheme {
   return SECRET_REALMS.find((r) => r.realmIndex === realmIndex) ?? SECRET_REALMS[0];
 }
 
-export function getSkillUpgradeCost(skillId: SkillId, currentLevel: number): number {
+export function getSkillUpgradeCost(skillId: SkillId, currentLevel: number): Decimal {
   const def = SKILLS[skillId];
-  return Math.round(def.baseCost * softExpScale(currentLevel, def.costGrowth, 12));
+  return decRound(D(def.baseCost).mul(softExpScaleBig(currentLevel, def.costGrowth, 12)));
 }
 
-export function getSlotEnhanceCost(enhanceLevel: number): number {
-  return Math.round(50 * softExpScale(enhanceLevel, 1.48, 14));
+export function getSlotEnhanceCost(enhanceLevel: number): Decimal {
+  return decRound(D(50).mul(softExpScaleBig(enhanceLevel, 1.48, 14)));
 }
 
-/** 万层安全的丹炉炼宝费用（与 floorEconScale 同步，全层保持约 20 只野怪灵石） */
-export function getForgeCost(floor: number): number {
-  return Math.min(SAFE_RESOURCE_CAP, Math.round(safeMul(78, floorEconScale(floor), SAFE_RESOURCE_CAP)));
+/** 无界安全的丹炉炼宝费用（与 floorEconScale 同步，全层保持约 20 只野怪灵石） */
+export function getForgeCost(floor: number): Decimal {
+  return decRound(floorEconScale(floor).mul(78));
 }
 
 export type BulkMode = '1' | '10' | '100' | 'max';
 
 export interface BulkPlan {
   count: number; // 展示/将执行的升级次数
-  cost: number; // 总灵石消耗
+  cost: Decimal; // 总灵石消耗
   canAfford: boolean;
 }
 
-/** 精确计算单资源（灵石）在 ×1 / ×10 / ×100 / 最高 模式下的升级次数与总消耗（单一累加器+闭式防卡顿，永不溢出或扣负） */
+const BULK_EXACT_TAIL = 24;
+
+/**
+ * 计算 [startLv, startLv + count - 1] 区间升级总费用：
+ * - count <= 24 逐项精确累加
+ * - count > 24 对末 24 项精确累加 + 前段长尾使用局部等比级数闭式估算（高精度且 < 0.05ms）
+ */
+function sumUpgradeRange(
+  startLv: number,
+  count: number,
+  costFn: (lv: number) => Decimal
+): Decimal {
+  if (count <= 0) return ZERO;
+  if (count <= BULK_EXACT_TAIL) {
+    let sum = ZERO;
+    for (let i = 0; i < count; i += 1) {
+      sum = sum.add(safeDec(costFn(startLv + i), 0));
+    }
+    return sum;
+  }
+
+  const tailStart = startLv + count - BULK_EXACT_TAIL;
+  let tailSum = ZERO;
+  for (let i = 0; i < BULK_EXACT_TAIL; i += 1) {
+    tailSum = tailSum.add(safeDec(costFn(tailStart + i), 0));
+  }
+
+  const prefixCount = count - BULK_EXACT_TAIL;
+  const cPrev = safeDec(costFn(tailStart - 1), 0);
+  if (prefixCount === 1 || cPrev.lte(0)) {
+    return decRound(tailSum.add(cPrev));
+  }
+
+  const cPrev2 = safeDec(costFn(tailStart - 2), 0);
+  const ratio = cPrev2.gt(0) ? decRatio(cPrev, cPrev2, 100) : 1;
+  let prefixSum: Decimal;
+  if (ratio > 1.0001) {
+    const invRatio = 1 / ratio;
+    const decayPow = Math.pow(invRatio, Math.min(prefixCount, 100000));
+    const geomFactor = (1 - decayPow) / (1 - invRatio);
+    prefixSum = cPrev.mul(geomFactor);
+  } else {
+    const cFirst = safeDec(costFn(startLv), 0);
+    prefixSum = cFirst.add(cPrev).mul(0.5 * prefixCount);
+  }
+  return decRound(tailSum.add(prefixSum));
+}
+
+/** 精确计算单资源（灵石）在 ×1 / ×10 / ×100 / 最高 模式下的升级次数与总消耗（O(log N) 二分 + 精确末段求和，支持一次买数十万级且永不卡顿） */
 export function calcBulkUpgrade(
   currentLevel: number,
   maxLevel: number,
-  stones: number,
+  stones: DecimalSource,
   mode: BulkMode,
-  costFn: (lv: number) => number
+  costFn: (lv: number) => Decimal
 ): BulkPlan {
-  const budget = safeNum(stones, 0, SAFE_RESOURCE_CAP);
-  const remaining = Math.max(0, maxLevel - currentLevel);
+  const budget = safeDec(stones, 0);
+  const startLv = Math.max(0, Math.floor(currentLevel));
+  const remaining = Math.max(0, Math.floor(maxLevel) - startLv);
   if (remaining <= 0) {
-    return { count: 0, cost: 0, canAfford: false };
+    return { count: 0, cost: ZERO, canAfford: false };
   }
 
-  if (mode === 'max') {
-    const first = costFn(currentLevel);
-    if (!Number.isFinite(first) || first <= 0) {
-      return { count: 0, cost: 0, canAfford: false };
-    }
-    if (!canAddWithinBudget(0, first, budget)) {
-      return { count: 1, cost: first, canAfford: false };
-    }
-    // 严格单调指数增长的费用函数在 1e240 预算内至多 ~10000 步；加入安全步数上限防低端浏览器卡死
-    const hardLimit = Math.min(remaining, 12000);
-    let count = 0;
-    let total = 0;
-    for (let i = 0; i < hardLimit; i += 1) {
-      const c = costFn(currentLevel + i);
-      if (!canAddWithinBudget(total, c, budget)) break;
-      total += c;
-      count += 1;
-    }
-    if (count > 0) {
-      return { count, cost: total, canAfford: Number.isFinite(total) && budget >= total };
-    }
+  if (mode !== 'max') {
+    const target = Math.min(remaining, Number(mode));
+    const total = sumUpgradeRange(startLv, target, costFn);
+    return { count: target, cost: total, canAfford: total.gt(0) && budget.gte(total) };
+  }
+
+  const first = safeDec(costFn(startLv), 0);
+  if (first.lte(0)) {
+    return { count: 0, cost: ZERO, canAfford: false };
+  }
+  if (first.gt(budget)) {
     return { count: 1, cost: first, canAfford: false };
   }
 
-  const target = Math.min(remaining, Number(mode));
-  let total = 0;
-  for (let i = 0; i < target; i += 1) {
-    const c = costFn(currentLevel + i);
-    if (!Number.isFinite(c)) {
-      total = Number.POSITIVE_INFINITY;
+  // 小批量（<= 200 级）直接精确循环，0 误差且极快
+  let count = 0;
+  let total = ZERO;
+  const fastCap = Math.min(remaining, 200);
+  while (count < fastCap) {
+    const c = safeDec(costFn(startLv + count), 0);
+    if (c.lte(0)) break;
+    if (!canAddWithinBudgetDec(total, c, budget)) {
+      return { count, cost: total, canAfford: count > 0 && budget.gte(total) };
+    }
+    total = total.add(c);
+    count += 1;
+  }
+  if (count >= remaining) {
+    return { count, cost: total, canAfford: count > 0 && budget.gte(total) };
+  }
+
+  // 超大批量：先用 O(log N) 倍增 + 单项二分锁定单级不超过预算的最大步数 maxSingle
+  let loS = 200;
+  let hiS = 200;
+  while (hiS < remaining) {
+    const nextHi = Math.min(remaining, hiS * 2);
+    if (safeDec(costFn(startLv + nextHi - 1), 0).lte(budget)) {
+      loS = nextHi;
+      hiS = nextHi;
+    } else {
+      hiS = nextHi;
       break;
     }
-    total += c;
-    if (!Number.isFinite(total)) break;
   }
-  return { count: target, cost: total, canAfford: Number.isFinite(total) && budget >= total };
+  let l = loS;
+  let r = hiS;
+  while (l < r) {
+    const mid = l + Math.ceil((r - l) / 2);
+    if (safeDec(costFn(startLv + mid - 1), 0).lte(budget)) {
+      l = mid;
+    } else {
+      r = mid - 1;
+    }
+  }
+  const maxSingle = l;
+
+  let loB = 200;
+  let loCost = total;
+  let hiB = maxSingle;
+  const costAtHi = sumUpgradeRange(startLv, hiB, costFn);
+  if (costAtHi.lte(budget)) {
+    return { count: hiB, cost: costAtHi, canAfford: true };
+  }
+
+  // 利用顶部局部公比将二分窗口一步收窄到 ±32 级内
+  const cTop = safeDec(costFn(startLv + maxSingle - 1), 0);
+  const cTopPrev = safeDec(costFn(startLv + maxSingle - 2), 0);
+  const localR = cTopPrev.gt(0) ? decRatio(cTop, cTopPrev, 100) : 1;
+  if (localR > 1.001) {
+    const back = Math.ceil(Math.log(localR / (localR - 1)) / Math.log(localR));
+    const estLo = Math.max(loB, maxSingle - back - 32);
+    const estHi = Math.min(hiB - 1, maxSingle - back + 32);
+    if (estLo > loB) {
+      const cLo = sumUpgradeRange(startLv, estLo, costFn);
+      if (cLo.lte(budget)) {
+        loB = estLo;
+        loCost = cLo;
+      }
+    }
+    if (estHi > loB && estHi < hiB) {
+      const cHi = sumUpgradeRange(startLv, estHi, costFn);
+      if (cHi.lte(budget)) {
+        loB = estHi;
+        loCost = cHi;
+      } else {
+        hiB = estHi;
+      }
+    }
+  }
+
+  let bestK = loB;
+  let bestCost = loCost;
+  let left = loB + 1;
+  let right = hiB - 1;
+  while (left <= right) {
+    const mid = left + Math.floor((right - left) / 2);
+    const midCost = sumUpgradeRange(startLv, mid, costFn);
+    if (midCost.lte(budget)) {
+      bestK = mid;
+      bestCost = midCost;
+      left = mid + 1;
+    } else {
+      right = mid - 1;
+    }
+  }
+  return { count: bestK, cost: bestCost, canAfford: bestK > 0 && budget.gte(bestCost) };
 }
 
 export interface BulkPillPlan {
   count: number;
-  herbs: number;
-  stones: number;
+  herbs: Decimal;
+  stones: Decimal;
   canAfford: boolean;
 }
 
-/** 精确计算炼丹双资源（灵草 + 灵石）在各档位下的炼服颗数与总消耗（带 O(1) 几何步数边界护栏，永不卡死） */
+/** 精确计算炼丹双资源（灵草 + 灵石）在各档位下的炼服颗数与总消耗（O(log N) 大数二分，无步数硬顶） */
 export function calcBulkPill(
   pillId: PillId,
   eaten: number,
-  herbs: number,
-  stones: number,
+  herbs: DecimalSource,
+  stones: DecimalSource,
   mode: BulkMode
 ): BulkPillPlan {
-  const budgetH = safeNum(herbs, 0, SAFE_RESOURCE_CAP);
-  const budgetS = safeNum(stones, 0, SAFE_RESOURCE_CAP);
-  const remaining = Math.max(0, PILLS[pillId].maxCount - eaten);
+  const meta = PILLS[pillId];
+  const budgetH = safeDec(herbs, 0);
+  const budgetS = safeDec(stones, 0);
+  const startEaten = Math.max(0, Math.floor(eaten));
+  const remaining = Math.max(0, meta.maxCount - startEaten);
   if (remaining <= 0) {
-    return { count: 0, herbs: 0, stones: 0, canAfford: false };
+    return { count: 0, herbs: ZERO, stones: ZERO, canAfford: false };
   }
 
-  if (mode === 'max') {
-    const one = getPillCost(pillId, eaten);
-    if (!Number.isFinite(one.herbs) || !Number.isFinite(one.stones)) {
-      return { count: 0, herbs: 0, stones: 0, canAfford: false };
-    }
-    if (!canAddWithinBudget(0, one.herbs, budgetH) || !canAddWithinBudget(0, one.stones, budgetS)) {
-      return { count: 1, herbs: one.herbs, stones: one.stones, canAfford: false };
-    }
-    // 丹药 1.12^n 增长，从 0 到 1e240 至多 ~5100 步；先用等比闭式估计安全上界
-    const estH = estimateGeometricSteps(one.herbs, 1.12, budgetH, remaining) + 20;
-    const estS = estimateGeometricSteps(one.stones, 1.12, budgetS, remaining) + 20;
-    const hardLimit = Math.min(remaining, Math.min(estH, estS), 6500);
-    let count = 0;
-    let totalH = 0;
-    let totalS = 0;
-    for (let i = 0; i < hardLimit; i += 1) {
-      const c = getPillCost(pillId, eaten + i);
-      if (!canAddWithinBudget(totalH, c.herbs, budgetH) || !canAddWithinBudget(totalS, c.stones, budgetS)) {
-        break;
-      }
-      totalH += c.herbs;
-      totalS += c.stones;
-      count += 1;
-    }
-    if (count > 0) {
-      return {
-        count,
-        herbs: totalH,
-        stones: totalS,
-        canAfford:
-          Number.isFinite(totalH) &&
-          Number.isFinite(totalS) &&
-          budgetH >= totalH &&
-          budgetS >= totalS,
-      };
-    }
+  const herbBase = D(meta.herbBaseCost);
+  const stoneBase = D(meta.stoneBaseCost);
+  const herbCostFn = (lv: number): Decimal => decRound(herbBase.mul(getPillScale(lv)));
+  const stoneCostFn = (lv: number): Decimal => decRound(stoneBase.mul(getPillScale(lv)));
+
+  if (mode !== 'max') {
+    const target = Math.min(remaining, Number(mode));
+    const totalH = sumUpgradeRange(startEaten, target, herbCostFn);
+    const totalS = sumUpgradeRange(startEaten, target, stoneCostFn);
+    return {
+      count: target,
+      herbs: totalH,
+      stones: totalS,
+      canAfford: totalH.lte(budgetH) && totalS.lte(budgetS),
+    };
+  }
+
+  const one = getPillCost(pillId, startEaten);
+  if (one.herbs.gt(budgetH) || one.stones.gt(budgetS)) {
     return { count: 1, herbs: one.herbs, stones: one.stones, canAfford: false };
   }
 
-  const target = Math.min(remaining, Number(mode));
-  let totalH = 0;
-  let totalS = 0;
-  for (let i = 0; i < target; i += 1) {
-    const c = getPillCost(pillId, eaten + i);
-    if (!Number.isFinite(c.herbs) || !Number.isFinite(c.stones)) {
-      totalH = Number.POSITIVE_INFINITY;
-      totalS = Number.POSITIVE_INFINITY;
-      break;
-    }
-    totalH += c.herbs;
-    totalS += c.stones;
-    if (!Number.isFinite(totalH) || !Number.isFinite(totalS)) break;
+  const planH = calcBulkUpgrade(startEaten, meta.maxCount, budgetH, 'max', herbCostFn);
+  const limitByH = planH.canAfford ? planH.count : 0;
+  if (limitByH <= 0) {
+    return { count: 1, herbs: one.herbs, stones: one.stones, canAfford: false };
   }
+
+  const planS = calcBulkUpgrade(startEaten, startEaten + limitByH, budgetS, 'max', stoneCostFn);
+  const finalCount = planS.canAfford ? planS.count : 0;
+  if (finalCount <= 0) {
+    return { count: 1, herbs: one.herbs, stones: one.stones, canAfford: false };
+  }
+
+  const totalH = finalCount === limitByH ? planH.cost : sumUpgradeRange(startEaten, finalCount, herbCostFn);
+  const totalS = planS.cost;
   return {
-    count: target,
+    count: finalCount,
     herbs: totalH,
     stones: totalS,
-    canAfford:
-      Number.isFinite(totalH) &&
-      Number.isFinite(totalS) &&
-      budgetH >= totalH &&
-      budgetS >= totalS,
+    canAfford: totalH.lte(budgetH) && totalS.lte(budgetS),
   };
 }

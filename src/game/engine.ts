@@ -1,4 +1,4 @@
-import { formatDuration, formatNum, setNumberFormatMode } from '../ui/format';
+import { formatDuration, formatMult, formatNum, setNumberFormatMode } from '../ui/format';
 import { evaluateAchievementsAndSkins, getPlayerSkin, PLAYER_SKINS } from './achievements';
 import { SoundSynth } from './audio';
 import {
@@ -69,12 +69,17 @@ import {
 } from './data';
 import { createStarterWeapon, generateEquipment, getSalvageValue } from './loot';
 import {
-  canAddWithinBudget,
-  SAFE_RESOURCE_CAP,
-  safeAdd,
-  safeMul,
-  safeNum,
-  safeSub,
+  canAddWithinBudgetDec,
+  decAdd,
+  decMax,
+  decMin,
+  decRatio,
+  decRound,
+  decSub,
+  ONE,
+  safeDec,
+  ZERO,
+  type Decimal,
 } from './mathSafe';
 import { findRedeemCode, normalizeRedeemCode } from './redeemCodes';
 import {
@@ -163,14 +168,14 @@ export class GameEngine {
   private disguised = false;
   private stoneAvgCache = new Map<
     string,
-    { stateSig: string; val: number; minBudget: number; nextBudget: number }
+    { stateSig: string; val: number; minBudget: Decimal; nextBudget: Decimal | null }
   >();
   private pillAvgCache: {
     stateSig: string;
     val: number;
-    minHerbs: number;
-    minStones: number;
-    nextReqs: Array<[number, number]>;
+    minHerbs: Decimal;
+    minStones: Decimal;
+    nextReqs: Array<[Decimal, Decimal]>;
   } | null = null;
   private bagUpgradesCache: { sig: string; count: number } | null = null;
 
@@ -185,7 +190,7 @@ export class GameEngine {
 
     this.runtime = {
       playerHp: this.stats.maxHp,
-      playerShield: 0,
+      playerShield: ZERO,
       playerAtkTimer: 0.4,
       petAtkTimer: 1.5,
       skillCooldowns: Object.fromEntries(SKILL_ORDER.map((id) => [id, 0])) as Record<
@@ -199,8 +204,8 @@ export class GameEngine {
       floorTransitionTimer: 0,
       waveGeneration: 1,
       bossTimer: BOSS_TIME_LIMIT,
-      dpsWindowDamage: 0,
-      dpsSample: 0,
+      dpsWindowDamage: ZERO,
+      dpsSample: ZERO,
       logs: [],
       pendingOfflineReport: offlineReport,
     };
@@ -354,7 +359,10 @@ export class GameEngine {
     this.checkAchievements(false);
     report.levelAfter = this.save.playerLevel;
     this.stats = computePlayerStats(this.save);
-    this.runtime.playerHp = Math.min(this.stats.maxHp, Math.max(this.runtime.playerHp, Math.round(this.stats.maxHp * 0.85)));
+    this.runtime.playerHp = decMin(
+      this.stats.maxHp,
+      decMax(this.runtime.playerHp, decRound(this.stats.maxHp.mul(0.85)))
+    );
 
     const prev = this.runtime.pendingOfflineReport;
     if (prev) {
@@ -374,14 +382,14 @@ export class GameEngine {
         levelAfter: report.levelAfter,
         tribulationsCleared: (prev.tribulationsCleared ?? 0) + (report.tribulationsCleared ?? 0),
         kills: prev.kills + report.kills,
-        qiGained: safeAdd(prev.qiGained, report.qiGained, SAFE_RESOURCE_CAP),
-        stonesGained: safeAdd(prev.stonesGained, report.stonesGained, SAFE_RESOURCE_CAP),
-        herbsGained: safeAdd(prev.herbsGained, report.herbsGained, SAFE_RESOURCE_CAP),
+        qiGained: decAdd(prev.qiGained, report.qiGained),
+        stonesGained: decAdd(prev.stonesGained, report.stonesGained),
+        herbsGained: decAdd(prev.herbsGained, report.herbsGained),
         itemsKept: mergedItems,
         itemsSalvaged: prev.itemsSalvaged + report.itemsSalvaged,
         overflowDropsSalvaged:
           (prev.overflowDropsSalvaged ?? 0) + (report.overflowDropsSalvaged ?? 0),
-        salvageStones: safeAdd(prev.salvageStones, report.salvageStones, SAFE_RESOURCE_CAP),
+        salvageStones: decAdd(prev.salvageStones, report.salvageStones),
       };
     } else {
       this.runtime.pendingOfflineReport = report;
@@ -512,8 +520,8 @@ export class GameEngine {
     let guard = 0;
     while (guard < 200 && !isAtTribulationCap(this.save.playerLevel, this.save.tribulationStage)) {
       const req = getQiRequired(this.save.playerLevel, this.save.tribulationStage);
-      if (this.save.qi < req) break;
-      this.save.qi = safeSub(this.save.qi, req);
+      if (this.save.qi.lt(req)) break;
+      this.save.qi = decSub(this.save.qi, req);
       this.save.playerLevel += 1;
       leveled = true;
       guard += 1;
@@ -522,7 +530,10 @@ export class GameEngine {
       this.unlockEligibleSkills();
       this.stats = computePlayerStats(this.save);
       if (this.runtime) {
-        this.runtime.playerHp = Math.min(this.stats.maxHp, this.runtime.playerHp + Math.round(this.stats.maxHp * 0.2));
+        this.runtime.playerHp = decMin(
+          this.stats.maxHp,
+          decAdd(this.runtime.playerHp, decRound(this.stats.maxHp.mul(0.2)))
+        );
       }
       if (emitLogs) {
         this.pushLog(`晋升 ${getRealmDisplay(this.save.playerLevel)}`, 'realm');
@@ -580,10 +591,11 @@ export class GameEngine {
 
     this.dpsTimer += dt;
     if (this.dpsTimer >= 1.5) {
-      const instant = this.runtime.dpsWindowDamage / this.dpsTimer;
-      this.runtime.dpsSample =
-        this.runtime.dpsSample === 0 ? instant : this.runtime.dpsSample * 0.65 + instant * 0.35;
-      this.runtime.dpsWindowDamage = 0;
+      const instant = this.runtime.dpsWindowDamage.div(this.dpsTimer);
+      this.runtime.dpsSample = this.runtime.dpsSample.eq(0)
+        ? instant
+        : this.runtime.dpsSample.mul(0.65).add(instant.mul(0.35));
+      this.runtime.dpsWindowDamage = ZERO;
       this.dpsTimer = 0;
     }
 
@@ -603,8 +615,18 @@ export class GameEngine {
   }
 
   private recomputeStatsPreserveHp(): void {
+    const oldMaxHp = this.stats.maxHp;
+    const prevHp = this.runtime.playerHp;
+    const hpRatio = oldMaxHp.gt(0)
+      ? Math.max(0, Math.min(1, decRatio(prevHp, oldMaxHp, 1)))
+      : 1;
     this.stats = computePlayerStats(this.save);
-    this.runtime.playerHp = Math.min(this.runtime.playerHp, this.stats.maxHp);
+    if (prevHp.lte(0)) {
+      this.runtime.playerHp = ZERO;
+    } else {
+      const scaled = decRound(this.stats.maxHp.mul(hpRatio));
+      this.runtime.playerHp = decMin(this.stats.maxHp, scaled.gt(0) ? scaled : prevHp);
+    }
   }
 
   private checkAchievements(silent = false): void {
@@ -631,7 +653,7 @@ export class GameEngine {
 
     let bagUpgrades = 0;
     if (this.save.bag.length > 0) {
-      const bagSig = `${this.save.playerLevel}|${this.stats.combatPower}|${SLOT_ORDER.map((s) => this.save.equipped[s]?.id ?? '').join(',')}|${this.save.bag.map((it) => it.id).join(',')}`;
+      const bagSig = `${this.save.playerLevel}|${this.stats.combatPower.toString()}|${SLOT_ORDER.map((s) => this.save.equipped[s]?.id ?? '').join(',')}|${this.save.bag.map((it) => it.id).join(',')}`;
       if (this.bagUpgradesCache && this.bagUpgradesCache.sig === bagSig) {
         bagUpgrades = this.bagUpgradesCache.count;
       } else {
@@ -639,7 +661,7 @@ export class GameEngine {
         if (wearable.length > 0) {
           const evalDelta = createPowerDeltaEvaluator(this.save);
           for (const it of wearable) {
-            if (evalDelta(it) > 0) bagUpgrades += 1;
+            if (evalDelta(it).gt(0)) bagUpgrades += 1;
           }
         }
         this.bagUpgradesCache = { sig: bagSig, count: bagUpgrades };
@@ -652,7 +674,7 @@ export class GameEngine {
     for (const id of ACTIVE_SKILL_ORDER) {
       if (!isSkillUnlocked(this.save, id)) continue;
       const lv = this.save.skills[id] ?? 0;
-      if (lv < SKILLS[id].maxLevel && stones >= getSkillUpgradeCost(id, lv)) {
+      if (lv < SKILLS[id].maxLevel && stones.gte(getSkillUpgradeCost(id, lv))) {
         activeReady = true;
         break;
       }
@@ -662,7 +684,7 @@ export class GameEngine {
     for (const id of PASSIVE_SKILL_ORDER) {
       if (!isSkillUnlocked(this.save, id)) continue;
       const lv = this.save.skills[id] ?? 0;
-      if (lv < SKILLS[id].maxLevel && stones >= getSkillUpgradeCost(id, lv)) {
+      if (lv < SKILLS[id].maxLevel && stones.gte(getSkillUpgradeCost(id, lv))) {
         passiveReady = true;
         break;
       }
@@ -672,7 +694,7 @@ export class GameEngine {
     for (const id of PET_ORDER) {
       if (!isPetUnlocked(this.save, id)) continue;
       const lv = this.save.pets[id] ?? 0;
-      if (lv < INFINITE_UPGRADE_CAP && stones >= getPetUpgradeCost(id, lv)) {
+      if (lv < INFINITE_UPGRADE_CAP && stones.gte(getPetUpgradeCost(id, lv))) {
         petsReady = true;
         break;
       }
@@ -682,7 +704,7 @@ export class GameEngine {
     let rootsReady = false;
     for (const id of ELEMENT_ROOT_ORDER) {
       const lv = this.save.roots[id] ?? 0;
-      if (lv < INFINITE_UPGRADE_CAP && stones >= getRootUpgradeCost(lv)) {
+      if (lv < INFINITE_UPGRADE_CAP && stones.gte(getRootUpgradeCost(lv))) {
         rootsReady = true;
         break;
       }
@@ -694,7 +716,7 @@ export class GameEngine {
       const eaten = this.save.pills[id] ?? 0;
       if (eaten >= PILLS[id].maxCount) continue;
       const cost = getPillCost(id, eaten);
-      if (herbs >= cost.herbs && stones >= cost.stones) {
+      if (herbs.gte(cost.herbs) && stones.gte(cost.stones)) {
         pillsReady = true;
         break;
       }
@@ -704,7 +726,7 @@ export class GameEngine {
     let enhanceReady = false;
     for (const slot of SLOT_ORDER) {
       const lv = this.save.slotEnhance[slot] ?? 0;
-      if (lv < INFINITE_UPGRADE_CAP && stones >= getSlotEnhanceCost(lv)) {
+      if (lv < INFINITE_UPGRADE_CAP && stones.gte(getSlotEnhanceCost(lv))) {
         enhanceReady = true;
         break;
       }
@@ -716,10 +738,14 @@ export class GameEngine {
     const nextSword = (this.save.swordCleared ?? 0) + 1;
     const nextHunt = (this.save.huntCleared ?? 0) + 1;
     const trialsReady =
-      (nextTower <= TOWER_STAGES.length && cp >= getTrialRecommendedPower('tower', nextTower) * 0.95) ||
-      (nextHerb <= HERB_TRIALS.length && cp >= getTrialRecommendedPower('herb', nextHerb) * 0.95) ||
-      (nextSword <= SWORD_TRIALS.length && cp >= getTrialRecommendedPower('sword', nextSword) * 0.95) ||
-      (nextHunt <= HUNT_TRIALS.length && cp >= getTrialRecommendedPower('hunt', nextHunt) * 0.95);
+      (nextTower <= TOWER_STAGES.length &&
+        decRatio(cp, getTrialRecommendedPower('tower', nextTower)) >= 0.95) ||
+      (nextHerb <= HERB_TRIALS.length &&
+        decRatio(cp, getTrialRecommendedPower('herb', nextHerb)) >= 0.95) ||
+      (nextSword <= SWORD_TRIALS.length &&
+        decRatio(cp, getTrialRecommendedPower('sword', nextSword)) >= 0.95) ||
+      (nextHunt <= HUNT_TRIALS.length &&
+        decRatio(cp, getTrialRecommendedPower('hunt', nextHunt)) >= 0.95);
 
     const pv = calcAscensionPreview(this.save);
     const ascensionReady = pv.canAscend && pv.pointsGain > 0;
@@ -785,11 +811,11 @@ export class GameEngine {
 
     const rewards: string[] = [];
     if (def.stones && def.stones > 0) {
-      this.save.stones = safeAdd(this.save.stones, def.stones, SAFE_RESOURCE_CAP);
+      this.save.stones = decAdd(this.save.stones, def.stones);
       rewards.push(`灵石 +${formatNum(def.stones)}`);
     }
     if (def.herbs && def.herbs > 0) {
-      this.save.herbs = safeAdd(this.save.herbs, def.herbs, SAFE_RESOURCE_CAP);
+      this.save.herbs = decAdd(this.save.herbs, def.herbs);
       rewards.push(`灵草 +${formatNum(def.herbs)}`);
     }
     if (def.talentPoints && def.talentPoints > 0) {
@@ -865,8 +891,8 @@ export class GameEngine {
     let succeeded = 0;
     let alreadyClaimed = 0;
     const invalidTokens: string[] = [];
-    let totalStones = 0;
-    let totalHerbs = 0;
+    let totalStones: Decimal = ZERO;
+    let totalHerbs: Decimal = ZERO;
     let totalTalentPoints = 0;
     const unlockedSkinNames: string[] = [];
 
@@ -885,12 +911,12 @@ export class GameEngine {
       }
       seenCanonical.add(def.code);
       if (def.stones && def.stones > 0) {
-        this.save.stones = safeAdd(this.save.stones, def.stones, SAFE_RESOURCE_CAP);
-        totalStones = safeAdd(totalStones, def.stones, SAFE_RESOURCE_CAP);
+        this.save.stones = decAdd(this.save.stones, def.stones);
+        totalStones = decAdd(totalStones, def.stones);
       }
       if (def.herbs && def.herbs > 0) {
-        this.save.herbs = safeAdd(this.save.herbs, def.herbs, SAFE_RESOURCE_CAP);
-        totalHerbs = safeAdd(totalHerbs, def.herbs, SAFE_RESOURCE_CAP);
+        this.save.herbs = decAdd(this.save.herbs, def.herbs);
+        totalHerbs = decAdd(totalHerbs, def.herbs);
       }
       if (def.talentPoints && def.talentPoints > 0) {
         this.save.ascensionPoints = (this.save.ascensionPoints ?? 0) + def.talentPoints;
@@ -913,8 +939,8 @@ export class GameEngine {
     }
 
     const rewardParts: string[] = [];
-    if (totalStones > 0) rewardParts.push(`灵石 +${formatNum(totalStones)}`);
-    if (totalHerbs > 0) rewardParts.push(`灵草 +${formatNum(totalHerbs)}`);
+    if (totalStones.gt(0)) rewardParts.push(`灵石 +${formatNum(totalStones)}`);
+    if (totalHerbs.gt(0)) rewardParts.push(`灵草 +${formatNum(totalHerbs)}`);
     if (totalTalentPoints > 0) rewardParts.push(`星图道果 +${formatNum(totalTalentPoints)}`);
     if (unlockedSkinNames.length > 0) rewardParts.push(`限定法相【${unlockedSkinNames.join('、')}】`);
 
@@ -959,7 +985,7 @@ export class GameEngine {
 
   canBreakthrough(): boolean {
     if (!isAtTribulationCap(this.save.playerLevel, this.save.tribulationStage)) return false;
-    return this.save.qi >= getQiRequired(this.save.playerLevel, this.save.tribulationStage);
+    return this.save.qi.gte(getQiRequired(this.save.playerLevel, this.save.tribulationStage));
   }
 
   toggleAutoBreakthrough(): void {
@@ -979,8 +1005,8 @@ export class GameEngine {
     const successRate = isAlreadyCleared ? 1 : cfg.successRate;
 
     if (Math.random() >= successRate) {
-      const loss = Math.max(1, Math.round(cost * cfg.failLossRatio));
-      this.save.qi = safeSub(this.save.qi, loss);
+      const loss = decMax(ONE, decRound(cost.mul(cfg.failLossRatio)));
+      this.save.qi = decSub(this.save.qi, loss);
       this.save.breakthroughFailStreak = streak + 1;
       const nextRatePct = Math.round(
         getBreakthroughConfig(this.save.playerLevel, this.save.breakthroughFailStreak).successRate * 100
@@ -994,7 +1020,7 @@ export class GameEngine {
     }
 
     const prevLevel = this.save.playerLevel;
-    this.save.qi = safeSub(this.save.qi, cost);
+    this.save.qi = decSub(this.save.qi, cost);
     this.save.breakthroughFailStreak = 0;
     this.save.playerLevel += 1;
     this.save.tribulationStage = Math.max(
@@ -1108,7 +1134,7 @@ export class GameEngine {
     this.runtime.playerAtkTimer = 0.4;
     this.runtime.petAtkTimer = 1.2;
     this.runtime.skillAutoCastTimer = 0;
-    this.runtime.playerShield = 0;
+    this.runtime.playerShield = ZERO;
     this.runtime.recoveringTimer = 0;
     this.runtime.floorTransitionTimer = 0;
     this.runtime.floorTransitionMode = undefined;
@@ -1116,15 +1142,15 @@ export class GameEngine {
     this.runtime.swordIntentStacks = 0;
     this.runtime.waterSpringBuff = false;
     this.runtime.fireShieldCd = 0;
-    this.runtime.dpsWindowDamage = 0;
-    this.runtime.dpsSample = 0;
+    this.runtime.dpsWindowDamage = ZERO;
+    this.runtime.dpsSample = ZERO;
     this.runtime.waveGeneration = (this.runtime.waveGeneration ?? 0) + 1;
   }
 
   equipBestAll(): number {
     const solved = findBestLoadout(this.save);
     const swapped = solved.changedSlots.length;
-    if (swapped === 0 || solved.powerDelta <= 0) {
+    if (swapped === 0 || solved.powerDelta.lte(0)) {
       return 0;
     }
 
@@ -1151,7 +1177,7 @@ export class GameEngine {
 
     this.recomputeStatsPreserveHp();
     let autoSalvaged = 0;
-    let salvagedStones = 0;
+    let salvagedStones: Decimal = ZERO;
     if (this.save.autoSalvage.salvageReplacedOnEquip !== false) {
       const cleanupEvalDelta = createPowerDeltaEvaluator(this.save);
       const keepSets = Boolean(this.save.autoSalvage.keepSets);
@@ -1164,7 +1190,7 @@ export class GameEngine {
         }
         const delta = cleanupEvalDelta(it);
         if (
-          delta <= 0 &&
+          delta.lte(0) &&
           !(
             keepSets &&
             !(this.save.autoSalvage.enabled && this.save.autoSalvage.salvageLowerPower) &&
@@ -1173,8 +1199,8 @@ export class GameEngine {
           )
         ) {
           const val = getSalvageValue(it);
-          this.save.stones = safeAdd(this.save.stones, val, SAFE_RESOURCE_CAP);
-          salvagedStones = safeAdd(salvagedStones, val, SAFE_RESOURCE_CAP);
+          this.save.stones = decAdd(this.save.stones, val);
+          salvagedStones = decAdd(salvagedStones, val);
           autoSalvaged += 1;
           this.save.totalSalvaged = (this.save.totalSalvaged ?? 0) + 1;
         } else {
@@ -1237,8 +1263,8 @@ export class GameEngine {
   expandBag(): boolean {
     if (this.save.bagCapacity >= MAX_BAG_CAPACITY) return false;
     const cost = getBagExpandCost(this.save.bagCapacity);
-    if (this.save.stones < cost) return false;
-    this.save.stones = safeSub(this.save.stones, cost);
+    if (this.save.stones.lt(cost)) return false;
+    this.save.stones = decSub(this.save.stones, cost);
     this.save.bagCapacity = Math.min(MAX_BAG_CAPACITY, this.save.bagCapacity + BAG_EXPAND_STEP);
     this.pushLog(`行囊扩至 ${this.save.bagCapacity} 格`, 'realm');
     this.scheduleSave();
@@ -1252,16 +1278,16 @@ export class GameEngine {
     if (this.save.bag[idx].locked) return;
     const item = this.save.bag.splice(idx, 1)[0];
     const stones = getSalvageValue(item);
-    this.save.stones = safeAdd(this.save.stones, stones, SAFE_RESOURCE_CAP);
+    this.save.stones = decAdd(this.save.stones, stones);
     this.save.totalSalvaged = (this.save.totalSalvaged ?? 0) + 1;
     this.checkAchievements(false);
     this.scheduleSave();
     this.emitState();
   }
 
-  salvageWeakerAll(): { count: number; stones: number } {
+  salvageWeakerAll(): { count: number; stones: Decimal } {
     let count = 0;
-    let stones = 0;
+    let stones: Decimal = ZERO;
     const evalDelta = createPowerDeltaEvaluator(this.save);
     const keepSets = Boolean(this.save.autoSalvage.keepSets);
     const minSetKeepLv = Math.max(1, this.save.floor - 60);
@@ -1276,16 +1302,16 @@ export class GameEngine {
         continue;
       }
       const delta = evalDelta(item);
-      if (delta <= 0) {
+      if (delta.lte(0)) {
         count += 1;
-        stones = safeAdd(stones, getSalvageValue(item), SAFE_RESOURCE_CAP);
+        stones = decAdd(stones, getSalvageValue(item));
       } else {
         kept.push(item);
       }
     }
     if (count > 0) {
       this.save.bag = kept;
-      this.save.stones = safeAdd(this.save.stones, stones, SAFE_RESOURCE_CAP);
+      this.save.stones = decAdd(this.save.stones, stones);
       this.save.totalSalvaged = (this.save.totalSalvaged ?? 0) + count;
       this.pushLog(`炼化 ${count} 件 +${formatNum(stones)}灵石`, 'normal');
       this.checkAchievements(false);
@@ -1300,7 +1326,7 @@ export class GameEngine {
     const ids = new Set<string>();
     if (this.save.bag.length === 0) return ids;
     const solved = findBestLoadout(this.save);
-    if (solved.changedSlots.length > 0 && solved.powerDelta > 0) {
+    if (solved.changedSlots.length > 0 && solved.powerDelta.gt(0)) {
       for (const slot of solved.changedSlots) {
         const target = solved.loadout[slot];
         if (target) ids.add(target.id);
@@ -1315,13 +1341,13 @@ export class GameEngine {
     upgradeCount: number;
     protectedUpgradeCount: number;
     setCount: number;
-    stones: number;
+    stones: Decimal;
   } {
     let count = 0;
     let upgradeCount = 0;
     let protectedUpgradeCount = 0;
     let setCount = 0;
-    let stones = 0;
+    let stones: Decimal = ZERO;
     let hasUnlocked = false;
     for (const it of this.save.bag) {
       if (!it.locked) {
@@ -1330,7 +1356,7 @@ export class GameEngine {
       }
     }
     if (!hasUnlocked) {
-      return { count: 0, upgradeCount: 0, protectedUpgradeCount: 0, setCount: 0, stones: 0 };
+      return { count: 0, upgradeCount: 0, protectedUpgradeCount: 0, setCount: 0, stones: ZERO };
     }
     const bestLoadoutBagIds = this.getBestLoadoutBagIds();
     const toSalvage: EquipmentItem[] = [];
@@ -1343,22 +1369,22 @@ export class GameEngine {
       toSalvage.push(it);
     }
     if (toSalvage.length === 0) {
-      return { count: 0, upgradeCount: 0, protectedUpgradeCount, setCount: 0, stones: 0 };
+      return { count: 0, upgradeCount: 0, protectedUpgradeCount, setCount: 0, stones: ZERO };
     }
     const evalDelta = createPowerDeltaEvaluator(this.save);
     for (const it of toSalvage) {
       count += 1;
-      if (evalDelta(it) > 0) upgradeCount += 1;
+      if (evalDelta(it).gt(0)) upgradeCount += 1;
       if (it.setId) setCount += 1;
-      stones = safeAdd(stones, getSalvageValue(it), SAFE_RESOURCE_CAP);
+      stones = decAdd(stones, getSalvageValue(it));
     }
     return { count, upgradeCount, protectedUpgradeCount, setCount, stones };
   }
 
   /** 炼化行囊内全部未锁定且非「一键换装」候选的装备（严格保留所有已锁定与可一键换装的装备） */
-  salvageAllUnlocked(): { count: number; stones: number; protectedUpgradeCount: number } {
+  salvageAllUnlocked(): { count: number; stones: Decimal; protectedUpgradeCount: number } {
     let count = 0;
-    let stones = 0;
+    let stones: Decimal = ZERO;
     let protectedUpgradeCount = 0;
     const bestLoadoutBagIds = this.getBestLoadoutBagIds();
     const kept: EquipmentItem[] = [];
@@ -1370,12 +1396,12 @@ export class GameEngine {
         protectedUpgradeCount += 1;
       } else {
         count += 1;
-        stones = safeAdd(stones, getSalvageValue(item), SAFE_RESOURCE_CAP);
+        stones = decAdd(stones, getSalvageValue(item));
       }
     }
     if (count > 0) {
       this.save.bag = kept;
-      this.save.stones = safeAdd(this.save.stones, stones, SAFE_RESOURCE_CAP);
+      this.save.stones = decAdd(this.save.stones, stones);
       this.save.totalSalvaged = (this.save.totalSalvaged ?? 0) + count;
       this.pushLog(
         protectedUpgradeCount > 0
@@ -1429,16 +1455,16 @@ export class GameEngine {
     this.emitState();
   }
 
-  previewAutoSalvageBag(): { count: number; stones: number } {
+  previewAutoSalvageBag(): { count: number; stones: Decimal } {
     const res = previewAutoSalvage(this.save);
     return { count: res.count, stones: res.stones };
   }
 
-  applyAutoSalvageToBag(): { count: number; stones: number } {
+  applyAutoSalvageToBag(): { count: number; stones: Decimal } {
     const res = previewAutoSalvage(this.save);
-    if (res.count <= 0) return { count: 0, stones: 0 };
+    if (res.count <= 0) return { count: 0, stones: ZERO };
     this.save.bag = this.save.bag.filter((item) => !res.matchedIds.has(item.id));
-    this.save.stones = safeAdd(this.save.stones, res.stones, SAFE_RESOURCE_CAP);
+    this.save.stones = decAdd(this.save.stones, res.stones);
     this.save.totalSalvaged = (this.save.totalSalvaged ?? 0) + res.count;
     this.pushLog(`按自动炼化规则清理 ${res.count} 件 +${formatNum(res.stones)}灵石`, 'normal');
     this.checkAchievements(false);
@@ -1451,7 +1477,7 @@ export class GameEngine {
     const lv = this.save.slotEnhance[slot] ?? 0;
     const plan = calcBulkUpgrade(lv, INFINITE_UPGRADE_CAP, this.save.stones, mode, getSlotEnhanceCost);
     if (!plan.canAfford || plan.count <= 0) return false;
-    this.save.stones = safeSub(this.save.stones, plan.cost);
+    this.save.stones = decSub(this.save.stones, plan.cost);
     this.save.slotEnhance[slot] = lv + plan.count;
     this.recomputeStatsPreserveHp();
     this.pushLog(`${SLOTS[slot].name}淬炼 +${lv + plan.count}`, 'realm');
@@ -1472,10 +1498,10 @@ export class GameEngine {
     this.emitState();
   }
 
-  getForgeBatchCost(count = 1): number {
+  getForgeBatchCost(count = 1): Decimal {
     const safeCount = Math.max(1, Math.min(50, Math.floor(count)));
     const rawForgeFloor = Math.max(this.save.floor, this.save.maxFloor);
-    return safeMul(getForgeCost(rawForgeFloor), safeCount, SAFE_RESOURCE_CAP);
+    return getForgeCost(rawForgeFloor).mul(safeCount);
   }
 
   forgeEquipment(count = 1): number {
@@ -1487,12 +1513,12 @@ export class GameEngine {
     let forgedCount = 0;
     let keptCount = 0;
     let salvagedCount = 0;
-    let salvagedStones = 0;
+    let salvagedStones: Decimal = ZERO;
     let bestItem: EquipmentItem | null = null;
 
     for (let i = 0; i < safeCount; i += 1) {
-      if (this.save.stones < singleCost) break;
-      this.save.stones = safeSub(this.save.stones, singleCost);
+      if (this.save.stones.lt(singleCost)) break;
+      this.save.stones = decSub(this.save.stones, singleCost);
       this.save.totalForged = (this.save.totalForged ?? 0) + 1;
       const item = generateEquipment(
         this.save,
@@ -1511,7 +1537,7 @@ export class GameEngine {
       forgedCount += 1;
       if (res.salvaged) {
         salvagedCount += 1;
-        salvagedStones = safeAdd(salvagedStones, res.stones, SAFE_RESOURCE_CAP);
+        salvagedStones = decAdd(salvagedStones, res.stones);
       } else {
         keptCount += 1;
       }
@@ -1567,7 +1593,7 @@ export class GameEngine {
       getSkillUpgradeCost(skillId, l)
     );
     if (!plan.canAfford || plan.count <= 0) return false;
-    this.save.stones = safeSub(this.save.stones, plan.cost);
+    this.save.stones = decSub(this.save.stones, plan.cost);
     this.save.skills[skillId] = lv + plan.count;
     if (
       lv === 0 &&
@@ -1589,7 +1615,7 @@ export class GameEngine {
     const lv = this.save.roots[rootId] ?? 0;
     const plan = calcBulkUpgrade(lv, INFINITE_UPGRADE_CAP, this.save.stones, mode, getRootUpgradeCost);
     if (!plan.canAfford || plan.count <= 0) return false;
-    this.save.stones = safeSub(this.save.stones, plan.cost);
+    this.save.stones = decSub(this.save.stones, plan.cost);
     this.save.roots[rootId] = lv + plan.count;
     this.recomputeStatsPreserveHp();
     this.pushLog(`${ELEMENT_ROOTS[rootId].name} → ${lv + plan.count}重`, 'realm');
@@ -1617,7 +1643,7 @@ export class GameEngine {
       getPetUpgradeCost(petId, l)
     );
     if (!plan.canAfford || plan.count <= 0) return false;
-    this.save.stones = safeSub(this.save.stones, plan.cost);
+    this.save.stones = decSub(this.save.stones, plan.cost);
     this.save.pets[petId] = lv + plan.count;
     if (this.save.activePets.length === 0) {
       this.save.activePets = [petId];
@@ -1828,7 +1854,7 @@ export class GameEngine {
     this.save.chaosInfusion = curLv + plan.levels;
     this.recomputeStatsPreserveHp();
     this.pushLog(
-      `混沌道果注入 +${plan.levels} 阶（共 ${this.save.chaosInfusion} 阶，独立攻血 ×${this.stats.chaosInfusionMult.toFixed(2)}）`,
+      `混沌道果注入 +${plan.levels} 阶（共 ${this.save.chaosInfusion} 阶，独立攻血 ${formatMult(this.stats.chaosInfusionMult)}）`,
       'realm'
     );
     this.scheduleSave();
@@ -1885,7 +1911,7 @@ export class GameEngine {
     this.save.maxFloor = 1;
     this.save.wave = 1;
     this.save.playerLevel = 1;
-    this.save.qi = 0;
+    this.save.qi = ZERO;
     this.save.tribulationStage = 0;
     this.save.breakthroughFailStreak = 0;
     this.save.autoBreakthrough = true;
@@ -1931,8 +1957,8 @@ export class GameEngine {
     this.runtime.playerHp = this.stats.maxHp;
     this.pushLog(
       startFloor > 1
-        ? `第 ${this.save.ascensionCount} 次兵解飞升！获 +${preview.pointsGain} 道果，轮回乘区 ×${preview.nextAscensionMult.toFixed(2)} · 轮回起步直达第 ${startFloor} 层（传承 Lv.${this.save.playerLevel}，单次最高跃 +${leapCap} 层）`
-        : `第 ${this.save.ascensionCount} 次兵解飞升！获 +${preview.pointsGain} 道果，轮回乘区 ×${preview.nextAscensionMult.toFixed(2)} · 轮回疾行单次最高跃 +${leapCap} 层`,
+        ? `第 ${this.save.ascensionCount} 次兵解飞升！获 +${preview.pointsGain} 道果，轮回乘区 ${formatMult(preview.nextAscensionMult)} · 轮回起步直达第 ${startFloor} 层（传承 Lv.${this.save.playerLevel}，单次最高跃 +${leapCap} 层）`
+        : `第 ${this.save.ascensionCount} 次兵解飞升！获 +${preview.pointsGain} 道果，轮回乘区 ${formatMult(preview.nextAscensionMult)} · 轮回疾行单次最高跃 +${leapCap} 层`,
       'realm'
     );
     this.checkAchievements(false);
@@ -1949,8 +1975,8 @@ export class GameEngine {
     const eaten = this.save.pills[pillId] ?? 0;
     const plan = calcBulkPill(pillId, eaten, this.save.herbs, this.save.stones, mode);
     if (!plan.canAfford || plan.count <= 0) return false;
-    this.save.herbs = safeSub(this.save.herbs, plan.herbs);
-    this.save.stones = safeSub(this.save.stones, plan.stones);
+    this.save.herbs = decSub(this.save.herbs, plan.herbs);
+    this.save.stones = decSub(this.save.stones, plan.stones);
     this.save.pills[pillId] = eaten + plan.count;
     this.recomputeStatsPreserveHp();
     this.pushLog(`炼服【${meta.name}】×${plan.count} (${eaten + plan.count})`, 'realm');
@@ -1959,115 +1985,312 @@ export class GameEngine {
     return true;
   }
 
-  // ===== 六大养成模块：无上限一键平均升级（单一累加器严格防大数浮点漂移扣负 + 步数护栏防低端浏览器卡顿） =====
+  // ===== 六大养成模块：无上限一键平均升级（O(N log L) 大数二分跳阶 + 尾段精确求和，单次买数十万级 < 1ms） =====
+
+  private sumCostRangeDec(
+    startLv: number,
+    count: number,
+    costFn: (lv: number) => Decimal
+  ): Decimal {
+    const EXACT_TAIL = 12;
+    if (count <= 0) return ZERO;
+    if (count <= EXACT_TAIL) {
+      let sum = ZERO;
+      for (let i = 0; i < count; i += 1) {
+        sum = sum.add(safeDec(costFn(startLv + i), 0));
+      }
+      return sum;
+    }
+
+    const tailStart = startLv + count - EXACT_TAIL;
+    let tailSum = ZERO;
+    for (let i = 0; i < EXACT_TAIL; i += 1) {
+      tailSum = tailSum.add(safeDec(costFn(tailStart + i), 0));
+    }
+
+    const prefixCount = count - EXACT_TAIL;
+    const cPrev = safeDec(costFn(tailStart - 1), 0);
+    if (prefixCount === 1 || cPrev.lte(0)) {
+      return decRound(tailSum.add(cPrev));
+    }
+
+    const cPrev2 = safeDec(costFn(tailStart - 2), 0);
+    const ratio = cPrev2.gt(0) ? decRatio(cPrev, cPrev2, 100) : 1;
+    let prefixSum: Decimal;
+    if (ratio > 1.0001) {
+      const invRatio = 1 / ratio;
+      const decayPow = Math.pow(invRatio, Math.min(prefixCount, 100000));
+      prefixSum = cPrev.mul((1 - decayPow) / (1 - invRatio));
+    } else {
+      const cFirst = safeDec(costFn(startLv), 0);
+      prefixSum = cFirst.add(cPrev).mul(0.5 * prefixCount);
+    }
+    return decRound(tailSum.add(prefixSum));
+  }
+
+  private sumPillCostRangeDec(
+    pillId: PillId,
+    startLv: number,
+    count: number
+  ): { herbs: Decimal; stones: Decimal } {
+    const EXACT_TAIL = 12;
+    if (count <= 0) return { herbs: ZERO, stones: ZERO };
+    if (count <= EXACT_TAIL) {
+      let sumH = ZERO;
+      let sumS = ZERO;
+      for (let i = 0; i < count; i += 1) {
+        const c = getPillCost(pillId, startLv + i);
+        sumH = sumH.add(safeDec(c.herbs, 0));
+        sumS = sumS.add(safeDec(c.stones, 0));
+      }
+      return { herbs: sumH, stones: sumS };
+    }
+
+    const tailStart = startLv + count - EXACT_TAIL;
+    let tailH = ZERO;
+    let tailS = ZERO;
+    for (let i = 0; i < EXACT_TAIL; i += 1) {
+      const c = getPillCost(pillId, tailStart + i);
+      tailH = tailH.add(safeDec(c.herbs, 0));
+      tailS = tailS.add(safeDec(c.stones, 0));
+    }
+
+    const prefixCount = count - EXACT_TAIL;
+    const prev = getPillCost(pillId, tailStart - 1);
+    const prevH = safeDec(prev.herbs, 0);
+    const prevS = safeDec(prev.stones, 0);
+    if (prefixCount === 1) {
+      return { herbs: decRound(tailH.add(prevH)), stones: decRound(tailS.add(prevS)) };
+    }
+
+    const prev2 = getPillCost(pillId, tailStart - 2);
+    const prev2H = safeDec(prev2.herbs, 0);
+    const prev2S = safeDec(prev2.stones, 0);
+    const ratioH = prev2H.gt(0) ? decRatio(prevH, prev2H, 100) : 1;
+    const ratioS = prev2S.gt(0) ? decRatio(prevS, prev2S, 100) : 1;
+    const estimatePrefix = (cPrev: Decimal, ratio: number, cFirst: Decimal): Decimal => {
+      if (cPrev.lte(0)) return ZERO;
+      if (ratio > 1.0001) {
+        const invRatio = 1 / ratio;
+        const decayPow = Math.pow(invRatio, Math.min(prefixCount, 100000));
+        return cPrev.mul((1 - decayPow) / (1 - invRatio));
+      }
+      return cFirst.add(cPrev).mul(0.5 * prefixCount);
+    };
+    const first = getPillCost(pillId, startLv);
+    return {
+      herbs: decRound(tailH.add(estimatePrefix(prevH, ratioH, safeDec(first.herbs, 0)))),
+      stones: decRound(tailS.add(estimatePrefix(prevS, ratioS, safeDec(first.stones, 0)))),
+    };
+  }
 
   private simulateStoneAverage<T extends string>(
     targets: T[],
     getLv: (id: T) => number,
     getMax: (id: T) => number,
-    getCost: (id: T, lv: number) => number
-  ): { totalSteps: number; totalCost: number; nextBudget: number; nextLevels: Map<T, number> } {
+    getCost: (id: T, lv: number) => Decimal
+  ): { totalSteps: number; totalCost: Decimal; nextBudget: Decimal | null; nextLevels: Map<T, number> } {
     const n = targets.length;
     const nextLevels = new Map<T, number>();
-    if (n === 0) return { totalSteps: 0, totalCost: 0, nextBudget: Infinity, nextLevels };
+    if (n === 0) return { totalSteps: 0, totalCost: ZERO, nextBudget: null, nextLevels };
 
-    const budget = safeNum(this.save.stones, 0, SAFE_RESOURCE_CAP);
+    const budget = safeDec(this.save.stones, 0);
     const lvs = new Array<number>(n);
     const maxLvs = new Array<number>(n);
-    const costs = new Array<number>(n);
+    const costs = new Array<Decimal | null>(n);
+    let active: number[] = [];
+
     for (let i = 0; i < n; i += 1) {
       const id = targets[i];
       const lv = getLv(id);
       const maxLv = getMax(id);
       lvs[i] = lv;
       maxLvs[i] = maxLv;
-      costs[i] = lv < maxLv ? getCost(id, lv) : Infinity;
+      if (lv < maxLv) {
+        costs[i] = safeDec(getCost(id, lv), 0);
+        active.push(i);
+      } else {
+        costs[i] = null;
+      }
     }
 
     let totalSteps = 0;
-    let totalCost = 0;
-    let minRejectedBudget = Infinity;
-    const MAX_ROUNDS = 40000;
-    let rounds = 0;
+    let totalCost: Decimal = ZERO;
+    let minRejectedBudget: Decimal | null = null;
+    const recordRejected = (req: Decimal): void => {
+      if (req.lte(budget)) return;
+      if (minRejectedBudget === null || req.lt(minRejectedBudget)) {
+        minRejectedBudget = req;
+      }
+    };
 
-    // 仅维护单一累加器 totalCost（绝不维护双变量 stonesLeft -= c 产生 53-bit ULP 漂移负余额）
-    while (rounds < MAX_ROUNDS) {
-      rounds += 1;
+    const maxOuterRounds = n * n + 64;
+    let outerRounds = 0;
+
+    while (outerRounds < maxOuterRounds && active.length > 0) {
+      outerRounds += 1;
+
+      const nextActive: number[] = [];
       let minLv = Infinity;
-      for (let i = 0; i < n; i += 1) {
+      for (const i of active) {
         const c = costs[i];
-        if (lvs[i] < maxLvs[i] && Number.isFinite(c) && c > 0) {
-          if (canAddWithinBudget(totalCost, c, budget)) {
-            if (lvs[i] < minLv) minLv = lvs[i];
+        if (lvs[i] >= maxLvs[i] || c === null || c.lte(0)) continue;
+        if (canAddWithinBudgetDec(totalCost, c, budget)) {
+          nextActive.push(i);
+          if (lvs[i] < minLv) minLv = lvs[i];
+        } else {
+          recordRejected(totalCost.add(c));
+        }
+      }
+      active = nextActive;
+      if (active.length === 0 || minLv === Infinity) break;
+
+      let stepOneCost: Decimal = ZERO;
+      const minGroup: number[] = [];
+      for (const i of active) {
+        if (lvs[i] === minLv) {
+          const c = costs[i]!;
+          stepOneCost = stepOneCost.add(c);
+          minGroup.push(i);
+        }
+      }
+
+      if (canAddWithinBudgetDec(totalCost, stepOneCost, budget)) {
+        // O(log L) 倍增 + 二分定位所有活跃目标可统一提升的最高均升水位 lo
+        let maxCap = minLv + 1;
+        for (const i of active) {
+          if (maxLvs[i] > maxCap) maxCap = maxLvs[i];
+        }
+
+        const evalTargetLevel = (
+          targetLv: number
+        ): { affordable: boolean; deltaCost: Decimal; deltaSteps: number } => {
+          let dc: Decimal = ZERO;
+          let ds = 0;
+          for (const i of active) {
+            const cur = lvs[i];
+            const cap = maxLvs[i];
+            const goal = targetLv < cap ? targetLv : cap;
+            if (goal <= cur) continue;
+            const steps = goal - cur;
+            // O(1) 末级预检：单级已超剩余预算则直接剪枝
+            if (steps > 1) {
+              const lastCost = safeDec(getCost(targets[i], goal - 1), 0);
+              if (!canAddWithinBudgetDec(totalCost, dc.add(lastCost), budget)) {
+                return { affordable: false, deltaCost: ZERO, deltaSteps: 0 };
+              }
+            }
+            const segCost =
+              steps === 1
+                ? costs[i]!
+                : this.sumCostRangeDec(cur, steps, (lv) => getCost(targets[i], lv));
+            dc = dc.add(segCost);
+            ds += steps;
+            if (!canAddWithinBudgetDec(totalCost, dc, budget)) {
+              return { affordable: false, deltaCost: ZERO, deltaSteps: 0 };
+            }
+          }
+          return { affordable: true, deltaCost: dc, deltaSteps: ds };
+        };
+
+        let lo = minLv + 1;
+        let loRes = {
+          affordable: true,
+          deltaCost: stepOneCost,
+          deltaSteps: minGroup.length,
+        };
+        let step = 1;
+        let hi = lo;
+        while (lo + step < maxCap) {
+          const probe = Math.min(maxCap, lo + step);
+          const res = evalTargetLevel(probe);
+          if (res.affordable) {
+            lo = probe;
+            loRes = res;
+            step *= 2;
           } else {
-            const req = totalCost + c;
-            if (req < minRejectedBudget) minRejectedBudget = req;
+            hi = probe;
+            break;
           }
         }
-      }
-      if (minLv === Infinity) break;
-
-      let roundCost = 0;
-      const roundIdx: number[] = [];
-      for (let i = 0; i < n; i += 1) {
-        if (lvs[i] === minLv && lvs[i] < maxLvs[i]) {
-          const c = costs[i];
-          if (canAddWithinBudget(totalCost, c, budget)) {
-            roundCost += c;
-            roundIdx.push(i);
+        if (hi === lo && lo < maxCap) {
+          const capRes = evalTargetLevel(maxCap);
+          if (capRes.affordable) {
+            lo = maxCap;
+            loRes = capRes;
+            hi = maxCap;
+          } else {
+            hi = maxCap;
           }
         }
-      }
-
-      if (roundIdx.length > 1) {
-        if (canAddWithinBudget(totalCost, roundCost, budget)) {
-          totalCost += roundCost;
-          totalSteps += roundIdx.length;
-          for (const i of roundIdx) {
-            const nl = lvs[i] + 1;
-            lvs[i] = nl;
-            costs[i] = nl < maxLvs[i] ? getCost(targets[i], nl) : Infinity;
+        let left = lo + 1;
+        let right = hi - 1;
+        while (left <= right) {
+          const mid = left + Math.floor((right - left) / 2);
+          const res = evalTargetLevel(mid);
+          if (res.affordable) {
+            lo = mid;
+            loRes = res;
+            left = mid + 1;
+          } else {
+            right = mid - 1;
           }
-          continue;
         }
-        if (Number.isFinite(roundCost) && roundCost > 0) {
-          const req = totalCost + roundCost;
-          if (req < minRejectedBudget) minRejectedBudget = req;
+
+        totalCost = totalCost.add(loRes.deltaCost);
+        totalSteps += loRes.deltaSteps;
+        for (const i of active) {
+          const goal = lo < maxLvs[i] ? lo : maxLvs[i];
+          if (goal > lvs[i]) {
+            lvs[i] = goal;
+            costs[i] = goal < maxLvs[i] ? safeDec(getCost(targets[i], goal), 0) : null;
+          }
         }
+        continue;
       }
 
+      recordRejected(totalCost.add(stepOneCost));
       let bestIdx = -1;
-      let bestCost = Infinity;
-      for (const i of roundIdx) {
-        if (costs[i] < bestCost && canAddWithinBudget(totalCost, costs[i], budget)) {
-          bestCost = costs[i];
+      let bestCost: Decimal | null = null;
+      for (const i of minGroup) {
+        const c = costs[i]!;
+        if ((bestCost === null || c.lt(bestCost)) && canAddWithinBudgetDec(totalCost, c, budget)) {
+          bestCost = c;
           bestIdx = i;
         }
       }
-      if (bestIdx < 0) break;
-      totalCost += bestCost;
+      if (bestIdx < 0 || bestCost === null) break;
+      totalCost = totalCost.add(bestCost);
       totalSteps += 1;
       const nl = lvs[bestIdx] + 1;
       lvs[bestIdx] = nl;
-      costs[bestIdx] = nl < maxLvs[bestIdx] ? getCost(targets[bestIdx], nl) : Infinity;
+      costs[bestIdx] = nl < maxLvs[bestIdx] ? safeDec(getCost(targets[bestIdx], nl), 0) : null;
     }
-
-    const nextBudget = rounds < MAX_ROUNDS ? minRejectedBudget : Infinity;
 
     for (let i = 0; i < n; i += 1) {
       nextLevels.set(targets[i], lvs[i]);
     }
-    return { totalSteps, totalCost: Math.min(budget, totalCost), nextBudget, nextLevels };
+    return {
+      totalSteps,
+      totalCost: decMin(budget, totalCost),
+      nextBudget: minRejectedBudget,
+      nextLevels,
+    };
   }
 
   private getCachedStoneAvgPreview(
     key: string,
     stateSig: string,
-    compute: () => { totalSteps: number; totalCost: number; nextBudget: number }
+    compute: () => { totalSteps: number; totalCost: Decimal; nextBudget: Decimal | null }
   ): number {
-    const budget = safeNum(this.save.stones, 0, SAFE_RESOURCE_CAP);
+    const budget = safeDec(this.save.stones, 0);
     const hit = this.stoneAvgCache.get(key);
-    if (hit && hit.stateSig === stateSig && budget >= hit.minBudget && budget < hit.nextBudget) {
+    if (
+      hit &&
+      hit.stateSig === stateSig &&
+      budget.gte(hit.minBudget) &&
+      (hit.nextBudget === null || budget.lt(hit.nextBudget))
+    ) {
       return hit.val;
     }
     const sim = compute();
@@ -2102,7 +2325,7 @@ export class GameEngine {
       (id, lv) => getSkillUpgradeCost(id, lv)
     );
     if (sim.totalSteps <= 0) return 0;
-    this.save.stones = safeSub(this.save.stones, sim.totalCost);
+    this.save.stones = decSub(this.save.stones, sim.totalCost);
     for (const [id, lv] of sim.nextLevels) {
       this.save.skills[id] = lv;
     }
@@ -2135,7 +2358,7 @@ export class GameEngine {
       (id, lv) => getSkillUpgradeCost(id, lv)
     );
     if (sim.totalSteps <= 0) return 0;
-    this.save.stones = safeSub(this.save.stones, sim.totalCost);
+    this.save.stones = decSub(this.save.stones, sim.totalCost);
     for (const [id, lv] of sim.nextLevels) {
       this.save.skills[id] = lv;
     }
@@ -2168,7 +2391,7 @@ export class GameEngine {
       (id, lv) => getPetUpgradeCost(id, lv)
     );
     if (sim.totalSteps <= 0) return 0;
-    this.save.stones = safeSub(this.save.stones, sim.totalCost);
+    this.save.stones = decSub(this.save.stones, sim.totalCost);
     for (const [id, lv] of sim.nextLevels) {
       this.save.pets[id] = lv;
     }
@@ -2201,7 +2424,7 @@ export class GameEngine {
       (id, lv) => getPetUpgradeCost(id, lv)
     );
     if (sim.totalSteps <= 0) return 0;
-    this.save.stones = safeSub(this.save.stones, sim.totalCost);
+    this.save.stones = decSub(this.save.stones, sim.totalCost);
     for (const [id, lv] of sim.nextLevels) {
       const prevLv = this.save.pets[id] ?? 0;
       this.save.pets[id] = lv;
@@ -2242,7 +2465,7 @@ export class GameEngine {
       (_id, lv) => getRootUpgradeCost(lv)
     );
     if (sim.totalSteps <= 0) return 0;
-    this.save.stones = safeSub(this.save.stones, sim.totalCost);
+    this.save.stones = decSub(this.save.stones, sim.totalCost);
     for (const [id, lv] of sim.nextLevels) {
       this.save.roots[id] = lv;
     }
@@ -2255,23 +2478,27 @@ export class GameEngine {
 
   private simulatePillAverage(): {
     totalSteps: number;
-    totalHerbs: number;
-    totalStones: number;
-    nextReqs: Array<[number, number]>;
+    totalHerbs: Decimal;
+    totalStones: Decimal;
+    nextReqs: Array<[Decimal, Decimal]>;
     nextCounts: Map<PillId, number>;
   } {
     const unlocked = PILL_ORDER.filter((id) => isPillUnlocked(this.save, id));
     const n = unlocked.length;
     const nextCounts = new Map<PillId, number>();
     for (const id of PILL_ORDER) nextCounts.set(id, this.save.pills[id] ?? 0);
-    if (n === 0) return { totalSteps: 0, totalHerbs: 0, totalStones: 0, nextReqs: [], nextCounts };
+    if (n === 0) {
+      return { totalSteps: 0, totalHerbs: ZERO, totalStones: ZERO, nextReqs: [], nextCounts };
+    }
 
-    const budgetH = safeNum(this.save.herbs, 0, SAFE_RESOURCE_CAP);
-    const budgetS = safeNum(this.save.stones, 0, SAFE_RESOURCE_CAP);
+    const budgetH = safeDec(this.save.herbs, 0);
+    const budgetS = safeDec(this.save.stones, 0);
     const cnts = new Array<number>(n);
     const maxCnts = new Array<number>(n);
-    const herbCosts = new Array<number>(n);
-    const stoneCosts = new Array<number>(n);
+    const herbCosts = new Array<Decimal | null>(n);
+    const stoneCosts = new Array<Decimal | null>(n);
+    let active: number[] = [];
+
     for (let i = 0; i < n; i += 1) {
       const id = unlocked[i];
       const cur = this.save.pills[id] ?? 0;
@@ -2280,119 +2507,207 @@ export class GameEngine {
       maxCnts[i] = mx;
       if (cur < mx) {
         const c = getPillCost(id, cur);
-        herbCosts[i] = c.herbs;
-        stoneCosts[i] = c.stones;
+        herbCosts[i] = safeDec(c.herbs, 0);
+        stoneCosts[i] = safeDec(c.stones, 0);
+        active.push(i);
       } else {
-        herbCosts[i] = Infinity;
-        stoneCosts[i] = Infinity;
+        herbCosts[i] = null;
+        stoneCosts[i] = null;
       }
     }
 
     let totalSteps = 0;
-    let totalHerbs = 0;
-    let totalStones = 0;
-    const nextReqs: Array<[number, number]> = [];
-    const recordRejected = (rh: number, rs: number): void => {
-      if (!Number.isFinite(rh) || !Number.isFinite(rs)) return;
+    let totalHerbs: Decimal = ZERO;
+    let totalStones: Decimal = ZERO;
+    const nextReqs: Array<[Decimal, Decimal]> = [];
+    const recordRejected = (rh: Decimal, rs: Decimal): void => {
+      if (rh.lte(budgetH) && rs.lte(budgetS)) return;
       for (let k = nextReqs.length - 1; k >= 0; k -= 1) {
         const [eh, es] = nextReqs[k];
-        if (eh <= rh && es <= rs) return;
-        if (rh <= eh && rs <= es) nextReqs.splice(k, 1);
+        if (eh.lte(rh) && es.lte(rs)) return;
+        if (rh.lte(eh) && rs.lte(es)) nextReqs.splice(k, 1);
       }
       nextReqs.push([rh, rs]);
     };
-    const MAX_ROUNDS = 40000;
-    let rounds = 0;
 
-    while (rounds < MAX_ROUNDS) {
-      rounds += 1;
+    const maxOuterRounds = n * n + 64;
+    let outerRounds = 0;
+
+    while (outerRounds < maxOuterRounds && active.length > 0) {
+      outerRounds += 1;
+
+      const nextActive: number[] = [];
       let minCnt = Infinity;
-      for (let i = 0; i < n; i += 1) {
+      for (const i of active) {
         const hc = herbCosts[i];
         const sc = stoneCosts[i];
-        if (cnts[i] < maxCnts[i] && Number.isFinite(hc) && Number.isFinite(sc) && hc > 0 && sc > 0) {
-          if (
-            canAddWithinBudget(totalHerbs, hc, budgetH) &&
-            canAddWithinBudget(totalStones, sc, budgetS)
-          ) {
-            if (cnts[i] < minCnt) minCnt = cnts[i];
-          } else {
-            recordRejected(totalHerbs + hc, totalStones + sc);
-          }
-        }
-      }
-      if (minCnt === Infinity) break;
-
-      let roundH = 0;
-      let roundS = 0;
-      const roundIdx: number[] = [];
-      for (let i = 0; i < n; i += 1) {
-        if (cnts[i] === minCnt && cnts[i] < maxCnts[i]) {
-          const hc = herbCosts[i];
-          const sc = stoneCosts[i];
-          if (
-            canAddWithinBudget(totalHerbs, hc, budgetH) &&
-            canAddWithinBudget(totalStones, sc, budgetS)
-          ) {
-            roundH += hc;
-            roundS += sc;
-            roundIdx.push(i);
-          }
-        }
-      }
-
-      if (roundIdx.length > 1) {
-        if (
-          canAddWithinBudget(totalHerbs, roundH, budgetH) &&
-          canAddWithinBudget(totalStones, roundS, budgetS)
-        ) {
-          totalHerbs += roundH;
-          totalStones += roundS;
-          totalSteps += roundIdx.length;
-          for (const i of roundIdx) {
-            const nc = cnts[i] + 1;
-            cnts[i] = nc;
-            if (nc < maxCnts[i]) {
-              const c = getPillCost(unlocked[i], nc);
-              herbCosts[i] = c.herbs;
-              stoneCosts[i] = c.stones;
-            } else {
-              herbCosts[i] = Infinity;
-              stoneCosts[i] = Infinity;
-            }
-          }
+        if (cnts[i] >= maxCnts[i] || hc === null || sc === null || hc.lte(0) || sc.lte(0)) {
           continue;
         }
-        if (Number.isFinite(roundH) && Number.isFinite(roundS) && roundH > 0 && roundS > 0) {
-          recordRejected(totalHerbs + roundH, totalStones + roundS);
+        if (
+          canAddWithinBudgetDec(totalHerbs, hc, budgetH) &&
+          canAddWithinBudgetDec(totalStones, sc, budgetS)
+        ) {
+          nextActive.push(i);
+          if (cnts[i] < minCnt) minCnt = cnts[i];
+        } else {
+          recordRejected(totalHerbs.add(hc), totalStones.add(sc));
+        }
+      }
+      active = nextActive;
+      if (active.length === 0 || minCnt === Infinity) break;
+
+      let roundH: Decimal = ZERO;
+      let roundS: Decimal = ZERO;
+      const minGroup: number[] = [];
+      for (const i of active) {
+        if (cnts[i] === minCnt) {
+          roundH = roundH.add(herbCosts[i]!);
+          roundS = roundS.add(stoneCosts[i]!);
+          minGroup.push(i);
         }
       }
 
+      if (
+        canAddWithinBudgetDec(totalHerbs, roundH, budgetH) &&
+        canAddWithinBudgetDec(totalStones, roundS, budgetS)
+      ) {
+        let maxCap = minCnt + 1;
+        for (const i of active) {
+          if (maxCnts[i] > maxCap) maxCap = maxCnts[i];
+        }
+
+        const evalTargetLevel = (
+          targetLv: number
+        ): { affordable: boolean; deltaH: Decimal; deltaS: Decimal; deltaSteps: number } => {
+          let dh: Decimal = ZERO;
+          let ds: Decimal = ZERO;
+          let stepsSum = 0;
+          for (const i of active) {
+            const cur = cnts[i];
+            const cap = maxCnts[i];
+            const goal = targetLv < cap ? targetLv : cap;
+            if (goal <= cur) continue;
+            const steps = goal - cur;
+            if (steps > 1) {
+              const lastC = getPillCost(unlocked[i], goal - 1);
+              if (
+                !canAddWithinBudgetDec(totalHerbs, dh.add(safeDec(lastC.herbs, 0)), budgetH) ||
+                !canAddWithinBudgetDec(totalStones, ds.add(safeDec(lastC.stones, 0)), budgetS)
+              ) {
+                return { affordable: false, deltaH: ZERO, deltaS: ZERO, deltaSteps: 0 };
+              }
+            }
+            const seg =
+              steps === 1
+                ? { herbs: herbCosts[i]!, stones: stoneCosts[i]! }
+                : this.sumPillCostRangeDec(unlocked[i], cur, steps);
+            dh = dh.add(seg.herbs);
+            ds = ds.add(seg.stones);
+            stepsSum += steps;
+            if (
+              !canAddWithinBudgetDec(totalHerbs, dh, budgetH) ||
+              !canAddWithinBudgetDec(totalStones, ds, budgetS)
+            ) {
+              return { affordable: false, deltaH: ZERO, deltaS: ZERO, deltaSteps: 0 };
+            }
+          }
+          return { affordable: true, deltaH: dh, deltaS: ds, deltaSteps: stepsSum };
+        };
+
+        let lo = minCnt + 1;
+        let loRes = {
+          affordable: true,
+          deltaH: roundH,
+          deltaS: roundS,
+          deltaSteps: minGroup.length,
+        };
+        let step = 1;
+        let hi = lo;
+        while (lo + step < maxCap) {
+          const probe = Math.min(maxCap, lo + step);
+          const res = evalTargetLevel(probe);
+          if (res.affordable) {
+            lo = probe;
+            loRes = res;
+            step *= 2;
+          } else {
+            hi = probe;
+            break;
+          }
+        }
+        if (hi === lo && lo < maxCap) {
+          const capRes = evalTargetLevel(maxCap);
+          if (capRes.affordable) {
+            lo = maxCap;
+            loRes = capRes;
+            hi = maxCap;
+          } else {
+            hi = maxCap;
+          }
+        }
+        let left = lo + 1;
+        let right = hi - 1;
+        while (left <= right) {
+          const mid = left + Math.floor((right - left) / 2);
+          const res = evalTargetLevel(mid);
+          if (res.affordable) {
+            lo = mid;
+            loRes = res;
+            left = mid + 1;
+          } else {
+            right = mid - 1;
+          }
+        }
+
+        totalHerbs = totalHerbs.add(loRes.deltaH);
+        totalStones = totalStones.add(loRes.deltaS);
+        totalSteps += loRes.deltaSteps;
+        for (const i of active) {
+          const goal = lo < maxCnts[i] ? lo : maxCnts[i];
+          if (goal > cnts[i]) {
+            cnts[i] = goal;
+            if (goal < maxCnts[i]) {
+              const c = getPillCost(unlocked[i], goal);
+              herbCosts[i] = safeDec(c.herbs, 0);
+              stoneCosts[i] = safeDec(c.stones, 0);
+            } else {
+              herbCosts[i] = null;
+              stoneCosts[i] = null;
+            }
+          }
+        }
+        continue;
+      }
+
+      recordRejected(totalHerbs.add(roundH), totalStones.add(roundS));
       let bestIdx = -1;
-      let bestStoneCost = Infinity;
-      for (const i of roundIdx) {
+      let bestStoneCost: Decimal | null = null;
+      for (const i of minGroup) {
+        const hc = herbCosts[i]!;
+        const sc = stoneCosts[i]!;
         if (
-          stoneCosts[i] < bestStoneCost &&
-          canAddWithinBudget(totalHerbs, herbCosts[i], budgetH) &&
-          canAddWithinBudget(totalStones, stoneCosts[i], budgetS)
+          (bestStoneCost === null || sc.lt(bestStoneCost)) &&
+          canAddWithinBudgetDec(totalHerbs, hc, budgetH) &&
+          canAddWithinBudgetDec(totalStones, sc, budgetS)
         ) {
-          bestStoneCost = stoneCosts[i];
+          bestStoneCost = sc;
           bestIdx = i;
         }
       }
       if (bestIdx < 0) break;
-      totalHerbs += herbCosts[bestIdx];
-      totalStones += stoneCosts[bestIdx];
+      totalHerbs = totalHerbs.add(herbCosts[bestIdx]!);
+      totalStones = totalStones.add(stoneCosts[bestIdx]!);
       totalSteps += 1;
       const nc = cnts[bestIdx] + 1;
       cnts[bestIdx] = nc;
       if (nc < maxCnts[bestIdx]) {
         const c = getPillCost(unlocked[bestIdx], nc);
-        herbCosts[bestIdx] = c.herbs;
-        stoneCosts[bestIdx] = c.stones;
+        herbCosts[bestIdx] = safeDec(c.herbs, 0);
+        stoneCosts[bestIdx] = safeDec(c.stones, 0);
       } else {
-        herbCosts[bestIdx] = Infinity;
-        stoneCosts[bestIdx] = Infinity;
+        herbCosts[bestIdx] = null;
+        stoneCosts[bestIdx] = null;
       }
     }
 
@@ -2401,25 +2716,25 @@ export class GameEngine {
     }
     return {
       totalSteps,
-      totalHerbs: Math.min(budgetH, totalHerbs),
-      totalStones: Math.min(budgetS, totalStones),
-      nextReqs: rounds < MAX_ROUNDS ? nextReqs : [],
+      totalHerbs: decMin(budgetH, totalHerbs),
+      totalStones: decMin(budgetS, totalStones),
+      nextReqs,
       nextCounts,
     };
   }
 
   previewAveragePills(): number {
-    const herbs = safeNum(this.save.herbs, 0, SAFE_RESOURCE_CAP);
-    const stones = safeNum(this.save.stones, 0, SAFE_RESOURCE_CAP);
+    const herbs = safeDec(this.save.herbs, 0);
+    const stones = safeDec(this.save.stones, 0);
     const unlocked = PILL_ORDER.filter((id) => isPillUnlocked(this.save, id));
     const stateSig = unlocked.map((id) => `${id}:${this.save.pills[id] ?? 0}`).join(',');
     const hit = this.pillAvgCache;
     if (
       hit &&
       hit.stateSig === stateSig &&
-      herbs >= hit.minHerbs &&
-      stones >= hit.minStones &&
-      hit.nextReqs.every(([rh, rs]) => herbs < rh || stones < rs)
+      herbs.gte(hit.minHerbs) &&
+      stones.gte(hit.minStones) &&
+      hit.nextReqs.every(([rh, rs]) => herbs.lt(rh) || stones.lt(rs))
     ) {
       return hit.val;
     }
@@ -2437,8 +2752,8 @@ export class GameEngine {
   brewPillsAverage(): number {
     const sim = this.simulatePillAverage();
     if (sim.totalSteps <= 0) return 0;
-    this.save.herbs = safeSub(this.save.herbs, sim.totalHerbs);
-    this.save.stones = safeSub(this.save.stones, sim.totalStones);
+    this.save.herbs = decSub(this.save.herbs, sim.totalHerbs);
+    this.save.stones = decSub(this.save.stones, sim.totalStones);
     for (const [id, cnt] of sim.nextCounts) {
       this.save.pills[id] = cnt;
     }
@@ -2469,7 +2784,7 @@ export class GameEngine {
       (_slot, lv) => getSlotEnhanceCost(lv)
     );
     if (sim.totalSteps <= 0) return 0;
-    this.save.stones = safeSub(this.save.stones, sim.totalCost);
+    this.save.stones = decSub(this.save.stones, sim.totalCost);
     for (const [slot, lv] of sim.nextLevels) {
       this.save.slotEnhance[slot] = lv;
     }
