@@ -633,8 +633,10 @@ export interface GearSetMeta {
   color: string;
   bonus2Text: string;
   bonus4Text: string;
+  bonus6Text: string;
   mods2: StatModifier[];
   mods4: StatModifier[];
+  mods6: StatModifier[];
 }
 
 export const GEAR_SET_ORDER: GearSetId[] = [
@@ -656,12 +658,17 @@ export const GEAR_SETS: Record<GearSetId, GearSetMeta> = {
     color: '#5ed6ac',
     bonus2Text: '连击+12% 攻速+15% 终伤+10%',
     bonus4Text: '会伤+45% · 独立终伤×1.40 · 斩神真伤+1.8%',
+    bonus6Text: '连击+15% 攻速+20% · 独立终伤再×1.65 · 额外剑影+15% · 斩神+2.4%',
     mods2: [
       { stat: 'comboChance', kind: 'flat', value: 0.12 },
       { stat: 'atkSpeed', kind: 'pct', value: 0.15 },
       { stat: 'finalDmgPct', kind: 'flat', value: 0.1 },
     ],
     mods4: [{ stat: 'critMult', kind: 'flat', value: 0.45 }],
+    mods6: [
+      { stat: 'comboChance', kind: 'flat', value: 0.15 },
+      { stat: 'atkSpeed', kind: 'pct', value: 0.2 },
+    ],
   },
   jiuxiao: {
     id: 'jiuxiao',
@@ -670,12 +677,17 @@ export const GEAR_SETS: Record<GearSetId, GearSetMeta> = {
     color: '#6bb8f0',
     bonus2Text: '破甲+16% 神通+25% 终伤+8%',
     bonus4Text: '会心+12% · 独立神通×1.45 · 返冷+15% · 斩神+2.2%',
+    bonus6Text: '破甲+18% 会伤+55% · 独立神通再×1.75 · 返冷+12% · 斩神+2.8%',
     mods2: [
       { stat: 'penetration', kind: 'flat', value: 0.16 },
       { stat: 'skillPowerPct', kind: 'flat', value: 0.25 },
       { stat: 'finalDmgPct', kind: 'flat', value: 0.08 },
     ],
     mods4: [{ stat: 'critChance', kind: 'flat', value: 0.12 }],
+    mods6: [
+      { stat: 'penetration', kind: 'flat', value: 0.18 },
+      { stat: 'critMult', kind: 'flat', value: 0.55 },
+    ],
   },
   xuanwu: {
     id: 'xuanwu',
@@ -684,12 +696,17 @@ export const GEAR_SETS: Record<GearSetId, GearSetMeta> = {
     color: '#b684e8',
     bonus2Text: '减伤+14% 闪避+12% 气血+25%',
     bonus4Text: '吸血+8% · 独立气血护体×1.45 · 受击25%转盾 · 反震4%',
+    bonus6Text: '减伤+16% 气血+40% · 独立气血护体再×1.75 · 独立终伤×1.35 · 反震+6%',
     mods2: [
       { stat: 'dmgReduce', kind: 'flat', value: 0.14 },
       { stat: 'dodgeChance', kind: 'flat', value: 0.12 },
       { stat: 'maxHp', kind: 'pct', value: 0.25 },
     ],
     mods4: [{ stat: 'lifesteal', kind: 'flat', value: 0.08 }],
+    mods6: [
+      { stat: 'dmgReduce', kind: 'flat', value: 0.16 },
+      { stat: 'maxHp', kind: 'pct', value: 0.4 },
+    ],
   },
   taixu: {
     id: 'taixu',
@@ -698,12 +715,14 @@ export const GEAR_SETS: Record<GearSetId, GearSetMeta> = {
     color: '#e5ae4d',
     bonus2Text: '修为+30% 财运+25% 气运+25%',
     bonus4Text: '气运+30% · 独立灵兽×1.50 · 修为灵石增幅+40% · 斩神+1.6%',
+    bonus6Text: '气运+45% · 独立灵兽再×1.85 · 独立攻血×1.30 · 修为灵石再+60% · 斩神+2.0%',
     mods2: [
       { stat: 'qiGainPct', kind: 'flat', value: 0.3 },
       { stat: 'stoneGainPct', kind: 'flat', value: 0.25 },
       { stat: 'dropLuck', kind: 'flat', value: 0.25 },
     ],
     mods4: [{ stat: 'dropLuck', kind: 'flat', value: 0.3 }],
+    mods6: [{ stat: 'dropLuck', kind: 'flat', value: 0.45 }],
   },
   chiyan: {
     id: 'chiyan',
@@ -712,12 +731,17 @@ export const GEAR_SETS: Record<GearSetId, GearSetMeta> = {
     color: '#f07452',
     bonus2Text: '会心+10% 会伤+35% 破甲+12%',
     bonus4Text: '终伤+14% · 独立终伤×1.38 · 斩神真伤+2.0%',
+    bonus6Text: '会心+16% 会伤+65% · 独立终伤再×1.68 · 斩神真伤+2.6%',
     mods2: [
       { stat: 'critChance', kind: 'flat', value: 0.1 },
       { stat: 'critMult', kind: 'flat', value: 0.35 },
       { stat: 'penetration', kind: 'flat', value: 0.12 },
     ],
     mods4: [{ stat: 'finalDmgPct', kind: 'flat', value: 0.14 }],
+    mods6: [
+      { stat: 'critChance', kind: 'flat', value: 0.16 },
+      { stat: 'critMult', kind: 'flat', value: 0.65 },
+    ],
   },
   youming: {
     id: 'youming',
@@ -726,12 +750,17 @@ export const GEAR_SETS: Record<GearSetId, GearSetMeta> = {
     color: '#e05b8e',
     bonus2Text: '吸血+10% 气血+22% 终伤+10%',
     bonus4Text: '减伤+10% · 独立攻血×1.28 · 斩神真伤+1.8%',
+    bonus6Text: '吸血+12% 终伤+20% · 独立攻血再×1.55 · 斩神真伤+2.5%',
     mods2: [
       { stat: 'lifesteal', kind: 'flat', value: 0.1 },
       { stat: 'maxHp', kind: 'pct', value: 0.22 },
       { stat: 'finalDmgPct', kind: 'flat', value: 0.1 },
     ],
     mods4: [{ stat: 'dmgReduce', kind: 'flat', value: 0.1 }],
+    mods6: [
+      { stat: 'lifesteal', kind: 'flat', value: 0.12 },
+      { stat: 'finalDmgPct', kind: 'flat', value: 0.2 },
+    ],
   },
   xuanbing: {
     id: 'xuanbing',
@@ -740,12 +769,17 @@ export const GEAR_SETS: Record<GearSetId, GearSetMeta> = {
     color: '#68e1e8',
     bonus2Text: '攻速+18% 闪避+12% 连击+10%',
     bonus4Text: '神通+30% · 独立神通×1.40 · 独立终伤×1.18 · 返冷+18%',
+    bonus6Text: '闪避+16% 攻速+22% · 独立神通再×1.65 · 独立终伤再×1.35 · 返冷+14%',
     mods2: [
       { stat: 'atkSpeed', kind: 'pct', value: 0.18 },
       { stat: 'dodgeChance', kind: 'flat', value: 0.12 },
       { stat: 'comboChance', kind: 'flat', value: 0.1 },
     ],
     mods4: [{ stat: 'skillPowerPct', kind: 'flat', value: 0.3 }],
+    mods6: [
+      { stat: 'dodgeChance', kind: 'flat', value: 0.16 },
+      { stat: 'atkSpeed', kind: 'pct', value: 0.22 },
+    ],
   },
   hongmeng: {
     id: 'hongmeng',
@@ -754,6 +788,7 @@ export const GEAR_SETS: Record<GearSetId, GearSetMeta> = {
     color: '#ffe07d',
     bonus2Text: '攻击+18% 气血+18% 护体+18% 气运+20%',
     bonus4Text: '终伤+12% · 独立攻血×1.26 · 灵兽神通×1.24 · 修为灵石+30%',
+    bonus6Text: '终伤+18% 气运+35% · 独立攻血再×1.48 · 灵兽神通再×1.45 · 修为灵石再+45% · 斩神+2.0%',
     mods2: [
       { stat: 'atk', kind: 'pct', value: 0.18 },
       { stat: 'maxHp', kind: 'pct', value: 0.18 },
@@ -761,6 +796,10 @@ export const GEAR_SETS: Record<GearSetId, GearSetMeta> = {
       { stat: 'dropLuck', kind: 'flat', value: 0.2 },
     ],
     mods4: [{ stat: 'finalDmgPct', kind: 'flat', value: 0.12 }],
+    mods6: [
+      { stat: 'finalDmgPct', kind: 'flat', value: 0.18 },
+      { stat: 'dropLuck', kind: 'flat', value: 0.35 },
+    ],
   },
 };
 

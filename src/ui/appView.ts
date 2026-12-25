@@ -1338,9 +1338,10 @@ export class AppView {
               const col = GEAR_SETS[s.id].color;
               return `
                 <div class="bag-set-line">
-                  <strong style="color:${col}">${s.name} ${s.count}/4</strong>
+                  <strong style="color:${col}">${s.name} ${s.count}/6</strong>
                   <span class="${s.tier2Active ? 'set-on' : 'set-off'}">${s.tier2Active ? '✓' : '○'}2件 ${s.bonus2Text}</span>
                   <span class="${s.tier4Active ? 'set-on' : 'set-off'}">${s.tier4Active ? '✓' : '○'}4件 ${s.bonus4Text}</span>
+                  <span class="${s.tier6Active ? 'set-on' : 'set-off'}">${s.tier6Active ? '✓' : '○'}6件 ${s.bonus6Text}</span>
                 </div>
               `;
             })
@@ -2665,10 +2666,10 @@ export class AppView {
       const meta = GEAR_SETS[setId];
       const active = currentWish === setId;
       const worn = equippedCounts.get(setId) ?? 0;
-      const wornTag = worn > 0 ? `<span class="wish-worn-tag mono">已穿 ${worn}/4</span>` : '';
+      const wornTag = worn > 0 ? `<span class="wish-worn-tag mono">已穿 ${worn}/6</span>` : '';
       return `
         <button class="wish-option ${active ? 'active' : ''}" type="button" data-pop-act="pick-wish-set" data-val="${setId}"
-                style="--set-col:${meta.color}">
+                style="--set-col:${meta.color}" title="2件：${meta.bonus2Text}&#10;4件：${meta.bonus4Text}&#10;6件：${meta.bonus6Text}">
           <span class="wish-opt-icon">
             <img src="${base}icons/equip/set_${setId}.png" alt="${meta.name}" />
           </span>
@@ -2677,7 +2678,8 @@ export class AppView {
               <strong style="color:${meta.color}">${meta.name}</strong>
               ${wornTag}
             </span>
-            <span class="wish-opt-desc">2件 ${meta.bonus2Text} · 4件 ${meta.bonus4Text}</span>
+            <span class="wish-opt-desc">2件 ${meta.bonus2Text}</span>
+            <span class="wish-opt-desc">6件 ${meta.bonus6Text}</span>
           </span>
           <span class="wish-opt-check">${active ? '✓' : ''}</span>
         </button>

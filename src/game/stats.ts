@@ -627,7 +627,7 @@ function computeStatsFromSnapshot(
     }
   }
 
-  // 流派套装 2/4 件效果（星图 setEffectMult 同步放大 2 件套与 4 件套全部词条及独立乘区）
+  // 流派套装 2/4/6 件效果（星图 setEffectMult 同步放大全部词条及独立乘区）
   const activeSets: ActiveSetStatus[] = [];
   for (const setId of GEAR_SET_ORDER) {
     const count = setCounts[setId];
@@ -635,16 +635,20 @@ function computeStatsFromSnapshot(
     const meta = GEAR_SETS[setId];
     const tier2 = count >= 2;
     const tier4 = count >= 4;
+    const tier6 = count >= 6;
     if (tier2) meta.mods2.forEach((m) => applyMod(m, setBonusScale));
     if (tier4) meta.mods4.forEach((m) => applyMod(m, setBonusScale));
+    if (tier6) meta.mods6.forEach((m) => applyMod(m, setBonusScale));
     activeSets.push({
       id: setId,
       name: meta.name,
       count,
       tier2Active: tier2,
       tier4Active: tier4,
+      tier6Active: tier6,
       bonus2Text: meta.bonus2Text,
       bonus4Text: meta.bonus4Text,
+      bonus6Text: meta.bonus6Text,
     });
   }
 
@@ -657,38 +661,75 @@ function computeStatsFromSnapshot(
   let setCdRefundBonus = 0;
   let setReflectPct = 0;
   let setShieldOnHitPct = 0;
+  let setExtraSlash = 0;
   if (setCounts.qinglian >= 4) {
     setDmgMult *= 1 + 0.4 * setBonusScale;
     setPctHpDmg += 0.018 * setBonusScale;
+  }
+  if (setCounts.qinglian >= 6) {
+    setDmgMult *= 1 + 0.65 * setBonusScale;
+    setPctHpDmg += 0.024 * setBonusScale;
+    setExtraSlash += 0.15;
   }
   if (setCounts.jiuxiao >= 4) {
     setSkillMult *= 1 + 0.45 * setBonusScale;
     setCdRefundBonus += 0.15;
     setPctHpDmg += 0.022 * setBonusScale;
   }
+  if (setCounts.jiuxiao >= 6) {
+    setSkillMult *= 1 + 0.75 * setBonusScale;
+    setCdRefundBonus += 0.12;
+    setPctHpDmg += 0.028 * setBonusScale;
+  }
   if (setCounts.xuanwu >= 4) {
     setHpMult *= 1 + 0.45 * setBonusScale;
     setReflectPct += 0.04 * setBonusScale;
     setShieldOnHitPct += 0.25;
+  }
+  if (setCounts.xuanwu >= 6) {
+    setHpMult *= 1 + 0.75 * setBonusScale;
+    setDmgMult *= 1 + 0.35 * setBonusScale;
+    setReflectPct += 0.06 * setBonusScale;
   }
   if (setCounts.taixu >= 4) {
     setPetMult *= 1 + 0.5 * setBonusScale;
     setResMult *= 1 + 0.4 * setBonusScale;
     setPctHpDmg += 0.016 * setBonusScale;
   }
+  if (setCounts.taixu >= 6) {
+    setPetMult *= 1 + 0.85 * setBonusScale;
+    setDmgMult *= 1 + 0.3 * setBonusScale;
+    setHpMult *= 1 + 0.3 * setBonusScale;
+    setResMult *= 1 + 0.6 * setBonusScale;
+    setPctHpDmg += 0.02 * setBonusScale;
+  }
   if (setCounts.chiyan >= 4) {
     setDmgMult *= 1 + 0.38 * setBonusScale;
     setPctHpDmg += 0.02 * setBonusScale;
+  }
+  if (setCounts.chiyan >= 6) {
+    setDmgMult *= 1 + 0.68 * setBonusScale;
+    setPctHpDmg += 0.026 * setBonusScale;
   }
   if (setCounts.youming >= 4) {
     setDmgMult *= 1 + 0.28 * setBonusScale;
     setHpMult *= 1 + 0.28 * setBonusScale;
     setPctHpDmg += 0.018 * setBonusScale;
   }
+  if (setCounts.youming >= 6) {
+    setDmgMult *= 1 + 0.55 * setBonusScale;
+    setHpMult *= 1 + 0.55 * setBonusScale;
+    setPctHpDmg += 0.025 * setBonusScale;
+  }
   if (setCounts.xuanbing >= 4) {
     setSkillMult *= 1 + 0.4 * setBonusScale;
     setDmgMult *= 1 + 0.18 * setBonusScale;
     setCdRefundBonus += 0.18;
+  }
+  if (setCounts.xuanbing >= 6) {
+    setSkillMult *= 1 + 0.65 * setBonusScale;
+    setDmgMult *= 1 + 0.35 * setBonusScale;
+    setCdRefundBonus += 0.14;
   }
   if (setCounts.hongmeng >= 4) {
     setDmgMult *= 1 + 0.26 * setBonusScale;
@@ -697,8 +738,17 @@ function computeStatsFromSnapshot(
     setPetMult *= 1 + 0.24 * setBonusScale;
     setResMult *= 1 + 0.3 * setBonusScale;
   }
-  const pctHpDmg = Math.min(0.12, talent.pctHpDmg + setPctHpDmg + pillPctHpDmg);
-  const skillCdRefundChance = Math.min(0.55, talent.skillCdRefundChance + setCdRefundBonus);
+  if (setCounts.hongmeng >= 6) {
+    setDmgMult *= 1 + 0.48 * setBonusScale;
+    setHpMult *= 1 + 0.48 * setBonusScale;
+    setSkillMult *= 1 + 0.45 * setBonusScale;
+    setPetMult *= 1 + 0.45 * setBonusScale;
+    setResMult *= 1 + 0.45 * setBonusScale;
+    setPctHpDmg += 0.02 * setBonusScale;
+  }
+  const pctHpDmg = Math.min(0.14, talent.pctHpDmg + setPctHpDmg + pillPctHpDmg);
+  const skillCdRefundChance = Math.min(0.65, talent.skillCdRefundChance + setCdRefundBonus);
+  const extraSlashChance = Math.min(0.85, talent.extraSlashChance + setExtraSlash);
 
   // 双曲平滑边际递减曲线 + 温和精通转化
   const rawCrit = base.critChance + flat.critChance;
@@ -856,7 +906,7 @@ function computeStatsFromSnapshot(
   let synergyDpsFactor = 1;
   let synergySurvFactor = 1;
   if (mainRoot === 'metal') {
-    synergyDpsFactor = 1 + (comboChance + talent.extraSlashChance) * synParams.secondaryVal * 0.45 + synParams.primaryVal * 0.12;
+    synergyDpsFactor = 1 + (comboChance + extraSlashChance) * synParams.secondaryVal * 0.45 + synParams.primaryVal * 0.12;
   } else if (mainRoot === 'water') {
     synergyDpsFactor = 1 + (activePetList.length > 0 ? synParams.secondaryVal * 0.22 : 0.04);
     synergySurvFactor = 1 + synParams.primaryVal * 1.4;
@@ -872,7 +922,7 @@ function computeStatsFromSnapshot(
 
   const totalReflectPct = Math.min(0.14, setReflectPct + talent.thornsReflectPct);
   const avgCritFactor = 1 + critChance * (critMult - 1);
-  const comboFactor = 1 + comboChance * 0.75 + talent.extraSlashChance * 0.65;
+  const comboFactor = 1 + comboChance * 0.75 + extraSlashChance * 0.65;
   const penFactor = 1 + penetration * 0.55;
   const pctHpFactor = 1 + pctHpDmg * 4.0;
   const mechDpsFactor =
@@ -951,7 +1001,7 @@ function computeStatsFromSnapshot(
       overflowCritBonus,
       maxEquippedSkills,
       maxActivePets,
-      extraSlashChance: talent.extraSlashChance,
+      extraSlashChance,
       skillCdRefundChance,
       petSpeedBoost: talent.petSpeedBoost,
       pctHpDmg,
@@ -1232,6 +1282,15 @@ export function findBestLoadout(save: SaveData): BestLoadoutResult {
           }
         }
       }
+    }
+
+    // 6 件套完整候选（一键换装自动评估 6 件套 vs 4+2 vs 散件）
+    if (sorted.length >= 6) {
+      const cand6: Record<EquipSlot, EquipmentItem | null> = { ...perSlotBest };
+      for (const sl of sorted) {
+        cand6[sl] = perSlotBySet[sl].get(setId)!;
+      }
+      tryCandidate(cand6);
     }
   }
 

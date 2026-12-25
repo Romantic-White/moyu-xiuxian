@@ -196,8 +196,10 @@ export interface ActiveSetStatus {
   count: number;
   tier2Active: boolean;
   tier4Active: boolean;
+  tier6Active: boolean;
   bonus2Text: string;
   bonus4Text: string;
+  bonus6Text: string;
 }
 
 export interface ComputedStats {
