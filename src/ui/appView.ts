@@ -63,6 +63,7 @@ import type {
   AutoSalvageConfig,
   ElementRootId,
   EquipmentItem,
+  GearSetId,
   NumberFormatMode,
   PetId,
   PillId,
@@ -103,6 +104,8 @@ export class AppView {
   private achievementModalOpen = false;
   private salvagePopoverOpen = false;
   private salvagePopoverAnchor: { top: number; right: number } | null = null;
+  private wishPopoverOpen = false;
+  private wishPopoverAnchor: { top: number; right: number } | null = null;
   private bestiaryModal = new BestiaryModal();
   private talentModal = new TalentTreeModal();
   private towerModal = new TowerModal();
@@ -488,7 +491,7 @@ export class AppView {
         });
       }
       if (this.activeTab !== 'bag') {
-        this.closeSalvagePopover();
+        this.closeAllPopovers();
       }
       this.sideTabsEl.querySelectorAll('[data-tab]').forEach((b) => {
         b.classList.toggle('active', (b as HTMLElement).dataset.tab === tab);
@@ -518,7 +521,7 @@ export class AppView {
         if (pane !== 'battle') {
           switchSideTab(pane);
         } else {
-          this.closeSalvagePopover();
+          this.closeAllPopovers();
         }
         this.updateBattleCanvasPause();
         window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
@@ -571,8 +574,12 @@ export class AppView {
         } else if (act === 'apply-bag') {
           this.engine.applyAutoSalvageToBag();
           this.renderSalvagePopover();
+        } else if (act === 'pick-wish-set') {
+          const nextSet = val && val in GEAR_SETS ? (val as GearSetId) : null;
+          this.engine.setForgeWishSet(nextSet);
+          this.closeWishPopover();
         } else if (act === 'close') {
-          this.closeSalvagePopover();
+          this.closeAllPopovers();
         }
       } finally {
         this.inSideClickAction = false;
@@ -627,11 +634,12 @@ export class AppView {
         else if (act === 'equip-best') this.engine.equipBestAll();
         else if (act === 'salvage-weaker') this.engine.salvageWeakerAll();
         else if (act === 'forge') this.engine.forgeEquipment();
-        else if (act === 'cycle-forge-wish') {
-          const cur = this.engine.save.forgeWishSet ?? null;
-          const idx = cur ? GEAR_SET_ORDER.indexOf(cur) : -1;
-          const next = idx < 0 ? GEAR_SET_ORDER[0] : idx + 1 < GEAR_SET_ORDER.length ? GEAR_SET_ORDER[idx + 1] : null;
-          this.engine.setForgeWishSet(next);
+        else if (act === 'toggle-wish-popover') {
+          if (this.wishPopoverOpen) {
+            this.closeWishPopover();
+          } else {
+            this.openWishPopover(target);
+          }
         }
         else if (act === 'toggle-salvage-popover') {
           if (this.salvagePopoverOpen) {
@@ -1388,10 +1396,11 @@ export class AppView {
         <button class="act-btn gold" type="button" data-act="forge" ${save.stones < forgeCost ? 'disabled' : ''}>
           炼宝·${formatNum(forgeCost)}
         </button>
-        <button class="act-btn wish-btn ${save.forgeWishSet ? 'on' : ''}" type="button" data-act="cycle-forge-wish"
+        <button class="act-btn wish-btn ${save.forgeWishSet ? 'on' : ''} ${this.wishPopoverOpen ? 'open' : ''}" type="button" data-act="toggle-wish-popover"
                 style="${save.forgeWishSet ? `border-color:${GEAR_SETS[save.forgeWishSet].color}88;color:${GEAR_SETS[save.forgeWishSet].color}` : ''}"
-                title="点击切换炼宝定轨许愿套装（出套装时 40% 概率定向出该套装）">
-          ${save.forgeWishSet ? `定轨:${GEAR_SETS[save.forgeWishSet].tag}` : '定轨:随机'}
+                title="点击展开炼宝定轨套装列表（出套装时 40% 概率定向出该套装）">
+          <span>${save.forgeWishSet ? `定轨:${GEAR_SETS[save.forgeWishSet].tag}` : '定轨:随机'}</span>
+          <span class="wish-caret">${this.wishPopoverOpen ? '▴' : '▾'}</span>
         </button>
       </div>
 
@@ -2117,7 +2126,7 @@ export class AppView {
     const justClosedModal = this.wasModalOpen && !anyModalOpen;
     this.wasModalOpen = anyModalOpen;
     document.body.classList.toggle('modal-open', anyModalOpen);
-    if (anyModalOpen) this.closeSalvagePopover();
+    if (anyModalOpen) this.closeAllPopovers();
     this.updateBattleCanvasPause();
     if (justClosedModal) {
       this.renderSidePanel();
@@ -2518,13 +2527,17 @@ export class AppView {
   };
 
   private handleDocumentMouseDown = (ev: MouseEvent): void => {
-    if (!this.salvagePopoverOpen) return;
+    if (!this.salvagePopoverOpen && !this.wishPopoverOpen) return;
     const el = ev.target as HTMLElement | null;
     if (!el) return;
-    if (el.closest('.salvage-popover') || el.closest('[data-act="toggle-salvage-popover"]')) {
+    if (
+      el.closest('.salvage-popover') ||
+      el.closest('[data-act="toggle-salvage-popover"]') ||
+      el.closest('[data-act="toggle-wish-popover"]')
+    ) {
       return;
     }
-    this.closeSalvagePopover();
+    this.closeAllPopovers();
   };
 
   private lastWinWidth = typeof window !== 'undefined' ? window.innerWidth : 1280;
@@ -2534,10 +2547,15 @@ export class AppView {
     if (Math.abs(nextW - this.lastWinWidth) < 2) return;
     this.lastWinWidth = nextW;
     this.updateBattleCanvasPause();
-    if (this.salvagePopoverOpen) {
-      this.closeSalvagePopover();
+    if (this.salvagePopoverOpen || this.wishPopoverOpen) {
+      this.closeAllPopovers();
     }
   };
+
+  private closeAllPopovers(): void {
+    this.closeSalvagePopover();
+    this.closeWishPopover();
+  }
 
   private syncSalvageTriggerVisual(): void {
     const trigger = this.sideBodyEl.querySelector<HTMLElement>('[data-act="toggle-salvage-popover"]');
@@ -2547,7 +2565,20 @@ export class AppView {
     if (caret) caret.textContent = this.salvagePopoverOpen ? '▴' : '▾';
   }
 
+  private syncWishTriggerVisual(): void {
+    const trigger = this.sideBodyEl.querySelector<HTMLElement>('[data-act="toggle-wish-popover"]');
+    if (!trigger) return;
+    trigger.classList.toggle('open', this.wishPopoverOpen);
+    const caret = trigger.querySelector<HTMLElement>('.wish-caret');
+    if (caret) caret.textContent = this.wishPopoverOpen ? '▴' : '▾';
+  }
+
   private openSalvagePopover(triggerBtn: HTMLElement): void {
+    if (this.wishPopoverOpen) {
+      this.wishPopoverOpen = false;
+      this.wishPopoverAnchor = null;
+      this.syncWishTriggerVisual();
+    }
     const rect = triggerBtn.getBoundingClientRect();
     const estH = 520;
     const top =
@@ -2567,8 +2598,103 @@ export class AppView {
     this.salvagePopoverOpen = false;
     this.salvagePopoverAnchor = null;
     this.lastPopoverBagSig = '';
-    this.popoverHostEl.innerHTML = '';
+    if (!this.wishPopoverOpen) {
+      this.popoverHostEl.innerHTML = '';
+    }
     this.syncSalvageTriggerVisual();
+  }
+
+  private openWishPopover(triggerBtn: HTMLElement): void {
+    if (this.salvagePopoverOpen) {
+      this.salvagePopoverOpen = false;
+      this.salvagePopoverAnchor = null;
+      this.lastPopoverBagSig = '';
+      this.syncSalvageTriggerVisual();
+    }
+    const rect = triggerBtn.getBoundingClientRect();
+    const estH = 460;
+    const top =
+      rect.bottom + 6 + estH > window.innerHeight
+        ? Math.max(10, window.innerHeight - estH - 10)
+        : rect.bottom + 6;
+    const right = Math.max(10, window.innerWidth - rect.right);
+    this.wishPopoverAnchor = { top: Math.round(top), right: Math.round(right) };
+    this.wishPopoverOpen = true;
+    this.renderWishPopover();
+    this.syncWishTriggerVisual();
+  }
+
+  private closeWishPopover(): void {
+    if (!this.wishPopoverOpen) return;
+    this.wishPopoverOpen = false;
+    this.wishPopoverAnchor = null;
+    if (!this.salvagePopoverOpen) {
+      this.popoverHostEl.innerHTML = '';
+    }
+    this.syncWishTriggerVisual();
+  }
+
+  private renderWishPopover(): void {
+    if (!this.wishPopoverOpen || !this.wishPopoverAnchor) {
+      this.popoverHostEl.innerHTML = '';
+      return;
+    }
+    const save = this.engine.save;
+    const currentWish = save.forgeWishSet ?? null;
+    const base = import.meta.env.BASE_URL || './';
+
+    const equippedCounts = new Map<GearSetId, number>();
+    for (const slot of SLOT_ORDER) {
+      const it = save.equipped[slot];
+      if (it?.setId) {
+        equippedCounts.set(it.setId, (equippedCounts.get(it.setId) ?? 0) + 1);
+      }
+    }
+
+    const setsHtml = GEAR_SET_ORDER.map((setId) => {
+      const meta = GEAR_SETS[setId];
+      const active = currentWish === setId;
+      const worn = equippedCounts.get(setId) ?? 0;
+      const wornTag = worn > 0 ? `<span class="wish-worn-tag mono">已穿 ${worn}/4</span>` : '';
+      return `
+        <button class="wish-option ${active ? 'active' : ''}" type="button" data-pop-act="pick-wish-set" data-val="${setId}"
+                style="--set-col:${meta.color}">
+          <span class="wish-opt-icon">
+            <img src="${base}icons/equip/set_${setId}.png" alt="${meta.name}" />
+          </span>
+          <span class="wish-opt-copy">
+            <span class="wish-opt-title">
+              <strong style="color:${meta.color}">${meta.name}</strong>
+              ${wornTag}
+            </span>
+            <span class="wish-opt-desc">2件 ${meta.bonus2Text} · 4件 ${meta.bonus4Text}</span>
+          </span>
+          <span class="wish-opt-check">${active ? '✓' : ''}</span>
+        </button>
+      `;
+    }).join('');
+
+    this.popoverHostEl.innerHTML = `
+      <div class="salvage-mobile-mask" data-pop-act="close"></div>
+      <div class="salvage-popover wish-popover" style="top:${this.wishPopoverAnchor.top}px;right:${this.wishPopoverAnchor.right}px">
+        <div class="sal-pop-head">
+          <strong class="serif">炼宝套装定轨</strong>
+          <span class="wish-pop-tip mono">出套装时 40% 定向</span>
+        </div>
+        <div class="wish-option-list">
+          <button class="wish-option ${currentWish === null ? 'active' : ''}" type="button" data-pop-act="pick-wish-set" data-val=""
+                  style="--set-col:#9fb8b3">
+            <span class="wish-opt-icon random-icon">随</span>
+            <span class="wish-opt-copy">
+              <span class="wish-opt-title"><strong>随机（不限套装）</strong></span>
+              <span class="wish-opt-desc">八大套装等权随机掉落</span>
+            </span>
+            <span class="wish-opt-check">${currentWish === null ? '✓' : ''}</span>
+          </button>
+          ${setsHtml}
+        </div>
+      </div>
+    `;
   }
 
   /** 顶部按钮摘要与弹窗内部配置同源生成 */

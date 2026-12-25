@@ -2884,6 +2884,131 @@ button:disabled {
   gap: 10px;
 }
 
+.wish-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+}
+
+.wish-btn.open {
+  border-color: rgba(116, 178, 170, 0.72);
+  background: rgba(78, 184, 157, 0.16);
+}
+
+.wish-caret {
+  font-size: 10px;
+  opacity: 0.75;
+}
+
+.wish-popover {
+  width: 332px;
+  gap: 8px;
+}
+
+.wish-pop-tip {
+  font-size: 10.5px;
+  color: var(--ink-muted);
+}
+
+.wish-option-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.wish-option {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 7px 9px;
+  border-radius: 9px;
+  border: 1px solid var(--border-subtle);
+  background: rgba(10, 16, 20, 0.76);
+  color: var(--ink-primary);
+  text-align: left;
+  transition: border-color 0.15s, background 0.15s, transform 0.1s;
+}
+
+.wish-option:hover {
+  border-color: color-mix(in srgb, var(--set-col, #68f0cf) 58%, transparent);
+  background: color-mix(in srgb, var(--set-col, #68f0cf) 10%, rgba(12, 20, 24, 0.88));
+}
+
+.wish-option.active {
+  border-color: var(--set-col, #68f0cf);
+  background: color-mix(in srgb, var(--set-col, #68f0cf) 15%, rgba(12, 20, 24, 0.92));
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--set-col, #68f0cf) 32%, transparent);
+}
+
+.wish-opt-icon {
+  width: 28px;
+  height: 28px;
+  flex: 0 0 28px;
+  border-radius: 7px;
+  border: 1px solid color-mix(in srgb, var(--set-col, #68f0cf) 38%, transparent);
+  background: rgba(8, 14, 18, 0.85);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+
+.wish-opt-icon img {
+  width: 24px;
+  height: 24px;
+  image-rendering: pixelated;
+  object-fit: contain;
+}
+
+.wish-opt-icon.random-icon {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--ink-secondary);
+}
+
+.wish-opt-copy {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.wish-opt-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  line-height: 1.25;
+}
+
+.wish-worn-tag {
+  font-size: 10px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(78, 184, 157, 0.16);
+  border: 1px solid rgba(78, 184, 157, 0.36);
+  color: #8bf7d6;
+}
+
+.wish-opt-desc {
+  font-size: 10.5px;
+  color: var(--ink-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.wish-opt-check {
+  flex: 0 0 16px;
+  text-align: center;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--set-col, #68f0cf);
+}
+
 .sal-pop-head {
   display: flex;
   justify-content: space-between;
