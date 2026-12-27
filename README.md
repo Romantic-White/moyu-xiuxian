@@ -22,7 +22,9 @@ npm run dev
 npm run build
 ```
 
-## 作者与协议
+## 版权声明
+
+本仓库仅用于在线试玩展示；游戏名称、玩法、文本、美术与代码版权归开发者所有，未经许可请勿用于商业用途。
 
 - 作者：[Romantic-White](https://github.com/Romantic-White)（繁花落影）
-- 协议：[MIT License](./LICENSE)
+- 版权：Copyright © 2026 Romantic-White. All Rights Reserved.
