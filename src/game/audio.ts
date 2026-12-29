@@ -806,8 +806,12 @@ export class SoundSynth {
     strike.stop(now + 0.1);
   }
 
-  /** 灵宝掉落：中国五声音阶（宫商角徵羽）古筝拨弦双泛音 */
+  /** 灵宝掉落：中国五声音阶（宫商角徵羽）古筝拨弦双泛音（鸿蒙/混沌/太初/大道走专属神话钟鸣） */
   playLoot(rarity: number): void {
+    if (rarity >= 8) {
+      this.playMythicDrop(rarity);
+      return;
+    }
     if (!this.shouldPlay('loot', 110)) return;
     const ctx = this.ensureContext();
     if (!ctx) return;
@@ -850,6 +854,127 @@ export class SoundSynth {
       hGain.connect(out);
       harm.start(t);
       harm.stop(t + 0.14);
+    });
+  }
+
+  /** 剑势狂热爆发：战鼓重击（110 -> 42Hz）+ D大调高能五声和弦扫奏与清冽金属泛鸣 */
+  playFeverErupt(): void {
+    if (!this.shouldPlay('fever', 600)) return;
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const out = this.getOutputNode(ctx);
+    const now = ctx.currentTime;
+
+    // 1. 重战鼓沉击（110 -> 42Hz 正弦底鼓 + 三角鼓皮冲击）
+    const subDrum = ctx.createOscillator();
+    const subGain = ctx.createGain();
+    subDrum.type = 'sine';
+    subDrum.frequency.setValueAtTime(110, now);
+    subDrum.frequency.exponentialRampToValueAtTime(42, now + 0.28);
+    subGain.gain.setValueAtTime(0.001, now);
+    subGain.gain.linearRampToValueAtTime(0.145, now + 0.008);
+    subGain.gain.exponentialRampToValueAtTime(0.0008, now + 0.32);
+    subDrum.connect(subGain);
+    subGain.connect(out);
+    subDrum.start(now);
+    subDrum.stop(now + 0.34);
+
+    const punch = ctx.createOscillator();
+    const pGain = ctx.createGain();
+    punch.type = 'triangle';
+    punch.frequency.setValueAtTime(165, now);
+    punch.frequency.exponentialRampToValueAtTime(54, now + 0.16);
+    pGain.gain.setValueAtTime(0.085, now);
+    pGain.gain.exponentialRampToValueAtTime(0.0008, now + 0.18);
+    punch.connect(pGain);
+    pGain.connect(out);
+    punch.start(now);
+    punch.stop(now + 0.2);
+
+    // 2. D 大调五声高能扫弦（D4-F#4-A4-D5-E5-A5）+ 清脆金属剑鸣泛音
+    const sweepNotes = [293.66, 369.99, 440.0, 587.33, 659.25, 880.0];
+    sweepNotes.forEach((freq, idx) => {
+      const t = now + 0.025 + idx * 0.042;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, t);
+      gain.gain.setValueAtTime(0.001, t);
+      gain.gain.linearRampToValueAtTime(0.068, t + 0.008);
+      gain.gain.exponentialRampToValueAtTime(0.0008, t + 0.56);
+      osc.connect(gain);
+      gain.connect(out);
+      osc.start(t);
+      osc.stop(t + 0.58);
+
+      const shimmer = ctx.createOscillator();
+      const shGain = ctx.createGain();
+      shimmer.type = 'sine';
+      shimmer.frequency.setValueAtTime(freq * 2.01, t);
+      shGain.gain.setValueAtTime(0.026, t);
+      shGain.gain.exponentialRampToValueAtTime(0.0008, t + 0.26);
+      shimmer.connect(shGain);
+      shGain.connect(out);
+      shimmer.start(t);
+      shimmer.stop(t + 0.28);
+    });
+  }
+
+  /** 鸿蒙/混沌/太初/大道神话掉落：古铜编钟主响 + 八音跨两八度古筝琶音 + 晶莹泛音尾韵 */
+  playMythicDrop(rarity: number): void {
+    if (!this.shouldPlay('mythic', 350)) return;
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const out = this.getOutputNode(ctx);
+    const now = ctx.currentTime;
+    const boost = rarity >= 10 ? 1.12 : 1.0;
+
+    // 1. 共鸣古铜编钟主音与泛音
+    const bellPartials: Array<[number, OscillatorType, number, number]> = [
+      [220.0, 'sine', 0.095 * boost, 0.92],
+      [329.63, 'triangle', 0.048 * boost, 0.72],
+      [587.33, 'sine', 0.032 * boost, 0.58],
+    ];
+    for (const [freq, type, vol, dur] of bellPartials) {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(freq, now);
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(vol, now + 0.01);
+      gain.gain.exponentialRampToValueAtTime(0.0008, now + dur);
+      osc.connect(gain);
+      gain.connect(out);
+      osc.start(now);
+      osc.stop(now + dur + 0.02);
+    }
+
+    // 2. 八音跨两八度五声上行古筝琶音 + 晶莹高频泛音
+    const arpeggio = [293.66, 369.99, 440.0, 587.33, 659.25, 739.99, 880.0, 1174.66];
+    arpeggio.forEach((freq, idx) => {
+      const t = now + 0.03 + idx * 0.046;
+      const fund = ctx.createOscillator();
+      const fGain = ctx.createGain();
+      fund.type = 'triangle';
+      fund.frequency.setValueAtTime(freq, t);
+      fGain.gain.setValueAtTime(0.001, t);
+      fGain.gain.linearRampToValueAtTime(0.062 * boost, t + 0.006);
+      fGain.gain.exponentialRampToValueAtTime(0.0008, t + 0.44);
+      fund.connect(fGain);
+      fGain.connect(out);
+      fund.start(t);
+      fund.stop(t + 0.46);
+
+      const crystal = ctx.createOscillator();
+      const cGain = ctx.createGain();
+      crystal.type = 'sine';
+      crystal.frequency.setValueAtTime(freq * 2, t);
+      cGain.gain.setValueAtTime(0.028 * boost, t);
+      cGain.gain.exponentialRampToValueAtTime(0.0008, t + 0.24);
+      crystal.connect(cGain);
+      cGain.connect(out);
+      crystal.start(t);
+      crystal.stop(t + 0.26);
     });
   }
 

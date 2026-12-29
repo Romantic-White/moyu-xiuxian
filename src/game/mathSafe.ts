@@ -12,6 +12,10 @@ export type { DecimalSource };
 export const ZERO = Decimal.dZero;
 export const ONE = Decimal.dOne;
 
+/** 预分配常用阈值，避免 decRound / decFloor / decToSaveValue 高频热路径重复构造 Decimal */
+const DEC_1E15 = new Decimal(1e15);
+const DEC_1E300 = new Decimal(1e300);
+
 /** 保留旧常量名供有界 JS number 场景使用（如装备单项评分/小数值护栏） */
 export const SAFE_STAT_CAP = 1e240;
 export const SAFE_RESOURCE_CAP = 1e240;
@@ -61,7 +65,7 @@ export function decToNumber(v: DecimalSource, fallback = 0, max = SAFE_STAT_CAP)
 export function decToSaveValue(v: DecimalSource): number | string {
   const d = safeDec(v, 0);
   if (d.eq(0)) return 0;
-  if (d.lt(1e300)) {
+  if (d.lt(DEC_1E300)) {
     const n = d.toNumber();
     if (Number.isFinite(n)) {
       return n < 1e15 ? Math.round(n) : Number(n.toPrecision(10));
@@ -83,11 +87,34 @@ export function decFromSaveValue(v: unknown, fallback = 0): Decimal {
 
 /** 大数安全非负加法 */
 export function decAdd(a: DecimalSource, b: DecimalSource): Decimal {
+  if (a instanceof Decimal && a.sign >= 0 && Number.isFinite(a.mag) && Number.isFinite(a.layer)) {
+    if (typeof b === 'number' && Number.isFinite(b) && b >= 0) {
+      return b === 0 ? a : a.add(b);
+    }
+    if (b instanceof Decimal && b.sign >= 0 && Number.isFinite(b.mag) && Number.isFinite(b.layer)) {
+      if (b.sign === 0) return a;
+      if (a.sign === 0) return b;
+      return a.add(b);
+    }
+  }
   return safeDec(a, 0).add(safeDec(b, 0));
 }
 
 /** 大数安全非负减法（永不产出负数） */
 export function decSub(a: DecimalSource, b: DecimalSource): Decimal {
+  if (a instanceof Decimal && a.sign >= 0 && Number.isFinite(a.mag) && Number.isFinite(a.layer)) {
+    if (typeof b === 'number' && Number.isFinite(b) && b >= 0) {
+      if (b === 0) return a;
+      if (a.sign === 0) return ZERO;
+      const res = a.sub(b);
+      return res.sign <= 0 ? ZERO : res;
+    }
+    if (b instanceof Decimal && b.sign >= 0 && Number.isFinite(b.mag) && Number.isFinite(b.layer)) {
+      if (b.sign === 0) return a;
+      if (a.sign === 0 || b.gte(a)) return ZERO;
+      return a.sub(b);
+    }
+  }
   const da = safeDec(a, 0);
   const db = safeDec(b, 0);
   if (db.gte(da)) return ZERO;
@@ -96,6 +123,16 @@ export function decSub(a: DecimalSource, b: DecimalSource): Decimal {
 
 /** 大数安全非负乘法 */
 export function decMul(a: DecimalSource, b: DecimalSource): Decimal {
+  if (a instanceof Decimal && a.sign >= 0 && Number.isFinite(a.mag) && Number.isFinite(a.layer)) {
+    if (typeof b === 'number' && Number.isFinite(b) && b >= 0) {
+      if (a.sign === 0 || b === 0) return ZERO;
+      return b === 1 ? a : a.mul(b);
+    }
+    if (b instanceof Decimal && b.sign >= 0 && Number.isFinite(b.mag) && Number.isFinite(b.layer)) {
+      if (a.sign === 0 || b.sign === 0) return ZERO;
+      return a.mul(b);
+    }
+  }
   const da = safeDec(a, 0);
   const db = safeDec(b, 0);
   if (da.eq(0) || db.eq(0)) return ZERO;
@@ -124,14 +161,14 @@ export function decPow(base: DecimalSource, exp: DecimalSource): Decimal {
 /** 大数取整（小于 1e15 精确四舍五入，极大数直接保留避免精度损失） */
 export function decRound(v: DecimalSource): Decimal {
   const d = safeDec(v, 0);
-  if (d.lt(1e15)) return new Decimal(Math.round(d.toNumber()));
+  if (d.lt(DEC_1E15)) return new Decimal(Math.round(d.toNumber()));
   return d;
 }
 
 /** 大数向下取整 */
 export function decFloor(v: DecimalSource): Decimal {
   const d = safeDec(v, 0);
-  if (d.lt(1e15)) return new Decimal(Math.floor(d.toNumber()));
+  if (d.lt(DEC_1E15)) return new Decimal(Math.floor(d.toNumber()));
   return d;
 }
 

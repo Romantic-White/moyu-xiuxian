@@ -14,7 +14,9 @@ import {
   computeAndApplyOfflineProgress,
   createEmptyDamageMeter,
   getAscensionLeapCap,
+  getBossEssenceReward,
   getSalvageEssenceValue,
+  performFingerSwordStrike,
   previewAutoSalvage,
   shouldStartFloorAtBoss,
   spawnHerbTrialWave,
@@ -25,6 +27,7 @@ import {
   stepCombat,
   syncBossDamageMeterOnSpawn,
   TOWER_TIME_LIMIT,
+  triggerFeverEruption,
   tryCastSkill,
 } from './combat';
 import {
@@ -81,9 +84,11 @@ import {
 import {
   createStarterWeapon,
   generateEquipment,
+  getAffixQualityTier,
   getReforgeAffixCost,
   getSalvageValue,
   rollReforgedAffix,
+  type AffixQualityTier,
 } from './loot';
 import {
   canAddWithinBudgetDec,
@@ -127,6 +132,7 @@ import type {
   ActiveSkillId,
   ArtifactInscriptionId,
   AutoSalvageConfig,
+  BountyKind,
   BuildLoadoutSlot,
   CaveArrayFocus,
   ChallengeMode,
@@ -159,6 +165,7 @@ import type {
 } from './types';
 import {
   ARTIFACT_INSCRIPTIONS,
+  calcBountyReward,
   calcBulkArtifactUpgrade,
   calcBulkCaveVeinUpgrade,
   calcBulkDiscipleUpgrade,
@@ -177,7 +184,9 @@ import {
   getCaveVeinCost,
   getDiscipleUpgradeCost,
   getElixirBrewCost,
+  getMaxEncounterSlips,
   getSectBossDaoYunDrop,
+  getSectDaoYunPerMin,
   getSectDiscipleBonuses,
   hasCompletedVow,
   hasSectLaw,
@@ -194,6 +203,8 @@ import {
   isValidTacticalElixirId,
   NATAL_ARTIFACTS,
   pickRandomEncounter,
+  rollNextBounty,
+  sanitizeBounties,
   SECT_DISCIPLE_ORDER,
   SECT_DISCIPLES,
   SECT_DOCTRINES,
@@ -248,6 +259,7 @@ export class GameEngine {
   private saveTimer = 0;
   private saveDirty = false;
   private saveDebounceId: number | null = null;
+  private saveIdleId: number | null = null;
   private dpsTimer = 0;
   private uiNotifyTimer = 0;
   private autoBreakTimer = 0;
@@ -264,6 +276,7 @@ export class GameEngine {
   private autoExpeditionTimer = 0;
   private sectTributeTimer = 0;
   private sectLeapDaoYunTimer = 0;
+  private lastFingerSwordAt = 0;
   private stoneAvgCache = new Map<
     string,
     { stateSig: string; val: number; minBudget: Decimal; nextBudget: Decimal | null }
@@ -275,7 +288,14 @@ export class GameEngine {
     minStones: Decimal;
     nextReqs: Array<[Decimal, Decimal]>;
   } | null = null;
-  private bagUpgradesCache: { sig: string; count: number } | null = null;
+  private bagEvalCache: {
+    sig: string;
+    deltaById: Map<string, Decimal>;
+    bestLoadout: ReturnType<typeof findBestLoadout>;
+    upgradesCount: number;
+  } | null = null;
+  private navBadgesCache: { at: number; value: NavigationBadges } | null = null;
+  private powerDeltaEvaluator: ((item: EquipmentItem) => Decimal) | null = null;
 
   constructor() {
     this.save = loadSave();
@@ -310,6 +330,13 @@ export class GameEngine {
       immortalBodyCd: 0,
       immortalInvulnTimer: 0,
       shieldDevourTimer: 0,
+      feverGauge: 0,
+      feverTimer: 0,
+      feverIdleSec: 0,
+      goldenOrb: null,
+      goldenOrbCooldown: 25,
+      sectSparCd: 0,
+      lastSectSparMsg: null,
       dpsWindowDamage: ZERO,
       dpsSample: ZERO,
       damageMeter: createEmptyDamageMeter('session'),
@@ -339,12 +366,54 @@ export class GameEngine {
     }
   }
 
+  private cancelPendingSave(): void {
+    if (this.saveDebounceId !== null) {
+      window.clearTimeout(this.saveDebounceId);
+      this.saveDebounceId = null;
+    }
+    if (this.saveIdleId !== null) {
+      const win = typeof window !== 'undefined'
+        ? (window as unknown as {
+            cancelIdleCallback?: (id: number) => void;
+            clearTimeout: (id: number) => void;
+          })
+        : null;
+      if (win?.cancelIdleCallback) {
+        win.cancelIdleCallback(this.saveIdleId);
+      } else {
+        win?.clearTimeout(this.saveIdleId);
+      }
+      this.saveIdleId = null;
+    }
+  }
+
+  private flushSaveIdle(): void {
+    if (!this.saveDirty || this.saveIdleId !== null) return;
+    const run = () => {
+      this.saveIdleId = null;
+      if (this.saveDirty) {
+        this.saveDirty = false;
+        writeSave(this.save);
+      }
+    };
+    const win = typeof window !== 'undefined'
+      ? (window as unknown as {
+          requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+          setTimeout: (cb: () => void, ms: number) => number;
+        })
+      : null;
+    if (win?.requestIdleCallback) {
+      this.saveIdleId = win.requestIdleCallback(run, { timeout: 2500 });
+    } else if (win) {
+      this.saveIdleId = win.setTimeout(run, 0);
+    } else {
+      run();
+    }
+  }
+
   private scheduleSave(immediate = false): void {
     if (immediate) {
-      if (this.saveDebounceId !== null) {
-        window.clearTimeout(this.saveDebounceId);
-        this.saveDebounceId = null;
-      }
+      this.cancelPendingSave();
       this.saveDirty = false;
       writeSave(this.save);
       return;
@@ -353,12 +422,73 @@ export class GameEngine {
     if (this.saveDebounceId === null) {
       this.saveDebounceId = window.setTimeout(() => {
         this.saveDebounceId = null;
-        if (this.saveDirty) {
-          this.saveDirty = false;
-          writeSave(this.save);
-        }
-      }, 800);
+        this.flushSaveIdle();
+      }, 3000);
     }
+  }
+
+  private invalidateBagEvalCache(): void {
+    this.bagEvalCache = null;
+    this.navBadgesCache = null;
+  }
+
+  private invalidateNavBadgesCache(): void {
+    this.navBadgesCache = null;
+  }
+
+  private getPowerDeltaEvaluator(): (item: EquipmentItem) => Decimal {
+    if (!this.powerDeltaEvaluator) {
+      this.powerDeltaEvaluator = createPowerDeltaEvaluator(this.save);
+    }
+    return this.powerDeltaEvaluator;
+  }
+
+  /** 共享缓存的行囊战力差与最优配装评估器（仅按装备相关状态键失效，供红点与行囊视图复用） */
+  getCachedBagEval(): {
+    deltaById: Map<string, Decimal>;
+    bestLoadout: ReturnType<typeof findBestLoadout>;
+    upgradesCount: number;
+  } {
+    const bag = this.save.bag;
+    const playerLv = this.save.playerLevel;
+    let wearableCount = 0;
+    const bagIds: string[] = new Array(bag.length);
+    for (let i = 0; i < bag.length; i += 1) {
+      const it = bag[i];
+      bagIds[i] = it.id;
+      if (it.itemLevel <= playerLv) wearableCount += 1;
+    }
+    const eqSig = SLOT_ORDER.map(
+      (s) => `${this.save.equipped[s]?.id ?? ''}:${this.save.slotEnhance[s] ?? 0}`
+    ).join(',');
+    const preset = isValidLoadoutPreset(this.save.loadoutPreset)
+      ? this.save.loadoutPreset
+      : 'balanced';
+    const sig = `${eqSig}|${bagIds.join(',')}|${preset}|${this.stats.setBonusScale}|${wearableCount}`;
+
+    if (this.bagEvalCache && this.bagEvalCache.sig === sig) {
+      return {
+        deltaById: this.bagEvalCache.deltaById,
+        bestLoadout: this.bagEvalCache.bestLoadout,
+        upgradesCount: this.bagEvalCache.upgradesCount,
+      };
+    }
+
+    const deltaById = new Map<string, Decimal>();
+    let upgradesCount = 0;
+    if (bag.length > 0) {
+      const evalDelta = this.getPowerDeltaEvaluator();
+      for (const it of bag) {
+        const d = evalDelta(it);
+        deltaById.set(it.id, d);
+        if (it.itemLevel <= playerLv && d.gt(0)) {
+          upgradesCount += 1;
+        }
+      }
+    }
+    const bestLoadout = findBestLoadout(this.save);
+    this.bagEvalCache = { sig, deltaById, bestLoadout, upgradesCount };
+    return { deltaById, bestLoadout, upgradesCount };
   }
 
   start(): void {
@@ -396,7 +526,7 @@ export class GameEngine {
       this.lastTickAt = nowMono;
       const dt = Math.min(monoJumpSec, 2.0);
       this.tick(dt);
-    }, 100);
+    }, 50);
 
     window.addEventListener('beforeunload', this.handleBeforeUnload);
     document.addEventListener('visibilitychange', this.handleVisibilityChange);
@@ -465,6 +595,8 @@ export class GameEngine {
     this.processAutoLevelUps(false);
     this.checkAchievements(false);
     report.levelAfter = this.save.playerLevel;
+    this.powerDeltaEvaluator = null;
+    this.invalidateBagEvalCache();
     this.stats = computePlayerStats(this.save);
     this.runtime.playerHp = decMin(
       this.stats.maxHp,
@@ -582,6 +714,12 @@ export class GameEngine {
       this.sound.playBreakthrough();
     } else if (ev.type === 'encounter_ready') {
       this.sound.playLoot(4);
+    } else if (ev.type === 'fever_erupt') {
+      this.sound.playFeverErupt();
+    } else if (ev.type === 'finger_sword') {
+      this.sound.playSword(Boolean(ev.isCrit));
+    } else if (ev.type === 'golden_orb_claim') {
+      this.sound.playLoot(5);
     }
 
     if (this.disguised) return;
@@ -706,7 +844,7 @@ export class GameEngine {
   reforgeEquippedAffix(
     slot: EquipSlot,
     affixIndex: number
-  ): { ok: boolean; oldText?: string; newText?: string; reason?: string } {
+  ): { ok: boolean; oldText?: string; newText?: string; tier?: AffixQualityTier; reason?: string } {
     this.ensureWorldState();
     const item = this.save.equipped[slot];
     if (!item) {
@@ -741,14 +879,21 @@ export class GameEngine {
     this.save.artifactEssence = decSub(essence, cost.essence);
     this.save.totalReforged = (this.save.totalReforged ?? 0) + 1;
     const newText = formatModifier(nextMod);
+    const tier = getAffixQualityTier(nextMod, item.itemLevel, item.rarity);
 
-    this.sound.playUiForge();
-    this.bagUpgradesCache = null;
+    this.progressBounty('reforge_once', 1);
+    this.invalidateBagEvalCache();
     this.recomputeStatsPreserveHp();
-    this.pushLog(`洗炼【${item.name}】词条成功！`, 'loot');
+    if (tier.id === 'ji') {
+      this.sound.playLoot(5);
+      this.pushLog(`洗炼【${item.name}】喜获【极】金词条！`, 'loot');
+    } else {
+      this.sound.playUiForge();
+      this.pushLog(`洗炼【${item.name}】词条成功！`, 'loot');
+    }
     this.scheduleSave();
     this.emitState();
-    return { ok: true, oldText, newText };
+    return { ok: true, oldText, newText, tier };
   }
 
   togglePowerSaver(): boolean {
@@ -802,7 +947,7 @@ export class GameEngine {
   }
 
   /** 非渡劫瓶颈期自动消耗修为晋升道行等级；到达每 100 级渡劫节点停下等待手动渡劫 */
-  private processAutoLevelUps(emitLogs = true): void {
+  private processAutoLevelUps(emitLogs = true, recomputeStats = true): void {
     let leveled = false;
     let guard = 0;
     while (guard < 200 && !isAtTribulationCap(this.save.playerLevel, this.save.tribulationStage)) {
@@ -815,12 +960,16 @@ export class GameEngine {
     }
     if (leveled) {
       this.unlockEligibleSkills();
-      this.stats = computePlayerStats(this.save);
-      if (this.runtime) {
-        this.runtime.playerHp = decMin(
-          this.stats.maxHp,
-          decAdd(this.runtime.playerHp, decRound(this.stats.maxHp.mul(0.2)))
-        );
+      if (recomputeStats) {
+        this.powerDeltaEvaluator = null;
+        this.invalidateNavBadgesCache();
+        this.stats = computePlayerStats(this.save);
+        if (this.runtime) {
+          this.runtime.playerHp = decMin(
+            this.stats.maxHp,
+            decAdd(this.runtime.playerHp, decRound(this.stats.maxHp.mul(0.2)))
+          );
+        }
       }
       if (emitLogs) {
         this.pushLog(`晋升 ${getRealmDisplay(this.save.playerLevel)}`, 'realm');
@@ -914,6 +1063,7 @@ export class GameEngine {
         this.save.sect.subArtifactId = null;
       }
     }
+    this.save.bounties = sanitizeBounties(this.save.bounties, this.save);
   }
 
   private getElixirDurationMult(): number {
@@ -989,8 +1139,41 @@ export class GameEngine {
   }
 
   private tick(dt: number): void {
-    this.ensureWorldState();
     let statsDirty = false;
+
+    // 0. 宗门演武冷却与天降聚灵金珠生命周期
+    if ((this.runtime.sectSparCd ?? 0) > 0) {
+      this.runtime.sectSparCd = Math.max(0, (this.runtime.sectSparCd ?? 0) - dt);
+    }
+    if (this.runtime.recoveringTimer <= 0) {
+      const orb = this.runtime.goldenOrb;
+      if (orb?.active) {
+        orb.age += dt;
+        orb.x += orb.vx * dt;
+        orb.phase += dt * 2.4;
+        orb.y = Math.max(0.18, Math.min(0.36, 0.27 + Math.sin(orb.phase) * 0.07));
+        if (orb.age >= orb.duration) {
+          this.runtime.goldenOrb = null;
+          this.runtime.goldenOrbCooldown = 55 + Math.random() * 35;
+        }
+      } else {
+        this.runtime.goldenOrbCooldown = (this.runtime.goldenOrbCooldown ?? 25) - dt;
+        if (this.runtime.goldenOrbCooldown <= 0) {
+          const fromLeft = Math.random() < 0.5;
+          const phase = Math.random() * Math.PI * 2;
+          this.runtime.goldenOrb = {
+            active: true,
+            x: fromLeft ? -0.04 : 1.04,
+            vx: (fromLeft ? 1.08 : -1.08) / 14,
+            y: Math.max(0.18, Math.min(0.36, 0.27 + Math.sin(phase) * 0.07)),
+            age: 0,
+            duration: 14,
+            phase,
+            kind: Math.random() < 0.7 ? 'gold' : 'jade',
+          };
+        }
+      }
+    }
 
     // 1. 临时丹药/奇遇 Buff 倒计时（仅当有 Buff 实际过期时才重算面板）
     const buffs = this.save.tempBuffs!;
@@ -1041,6 +1224,9 @@ export class GameEngine {
       onVisual: (ev) => this.emitVisual(ev),
       onLog: (text, tone) => this.pushLog(text, tone),
       onItemDrop: (item, salvaged, stones) => {
+        if (!salvaged) {
+          this.invalidateBagEvalCache();
+        }
         const rName = RARITIES[item.rarity].name;
         if (salvaged) {
           this.pushLog(`炼化 ${rName}【${item.name}】 +${formatNum(stones)}灵石`, 'normal');
@@ -1051,6 +1237,8 @@ export class GameEngine {
       onStatsDirty: () => {
         statsDirty = true;
       },
+      evalEquipDelta: this.getPowerDeltaEvaluator(),
+      onBountyProgress: (k, d) => this.progressBounty(k, d),
     });
     if (statsDirty) {
       this.recomputeStatsPreserveHp();
@@ -1188,7 +1376,7 @@ export class GameEngine {
               wishSetId: this.save.forgeWishSet ?? null,
             }
           );
-          const res = addItemToBagOrSalvage(this.save, tributeItem);
+          const res = addItemToBagOrSalvage(this.save, tributeItem, this.getPowerDeltaEvaluator());
           const rName = RARITIES[tributeItem.rarity].name;
           if (res.salvaged) {
             this.pushLog(
@@ -1196,6 +1384,16 @@ export class GameEngine {
               'normal'
             );
           } else {
+            this.invalidateBagEvalCache();
+            if (tributeItem.rarity >= 8) {
+              this.emitVisual({
+                type: 'loot_drop',
+                targetSlot: 0,
+                rarity: tributeItem.rarity,
+                label: tributeItem.name,
+                itemId: tributeItem.id,
+              });
+            }
             this.pushLog(
               `宗门秘库供奉：获赠 ${rName} Lv.${tributeItem.itemLevel}【${tributeItem.name}】`,
               'loot'
@@ -1290,11 +1488,10 @@ export class GameEngine {
     }
 
     this.saveTimer += dt;
-    if (this.saveTimer >= 5.0) {
-      if (this.saveDirty || this.saveTimer >= 5.0) {
-        this.scheduleSave(true);
-      }
+    if (this.saveTimer >= 25.0) {
       this.saveTimer = 0;
+      this.saveDirty = true;
+      this.flushSaveIdle();
     }
 
     this.uiNotifyTimer += dt;
@@ -1310,6 +1507,8 @@ export class GameEngine {
     const hpRatio = oldMaxHp.gt(0)
       ? Math.max(0, Math.min(1, decRatio(prevHp, oldMaxHp, 1)))
       : 1;
+    this.powerDeltaEvaluator = null;
+    this.invalidateNavBadgesCache();
     this.stats = computePlayerStats(this.save);
     if (prevHp.lte(0)) {
       this.runtime.playerHp = ZERO;
@@ -1338,27 +1537,15 @@ export class GameEngine {
   }
 
   getNavigationBadges(): NavigationBadges {
+    const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    if (this.navBadgesCache && nowMs - this.navBadgesCache.at < 400) {
+      return this.navBadgesCache.value;
+    }
+
     const stones = this.save.stones;
     const herbs = this.save.herbs;
 
-    let bagUpgrades = 0;
-    if (this.save.bag.length > 0) {
-      const bagSig = `${this.save.playerLevel}|${this.stats.combatPower.toString()}|${SLOT_ORDER.map((s) => this.save.equipped[s]?.id ?? '').join(',')}|${this.save.bag.map((it) => it.id).join(',')}`;
-      if (this.bagUpgradesCache && this.bagUpgradesCache.sig === bagSig) {
-        bagUpgrades = this.bagUpgradesCache.count;
-      } else {
-        const wearable = this.save.bag.filter((it) => canEquipItem(this.save, it));
-        if (wearable.length > 0) {
-          const evalDelta = createPowerDeltaEvaluator(this.save);
-          for (const it of wearable) {
-            if (evalDelta(it).gt(0)) bagUpgrades += 1;
-          }
-        }
-        this.bagUpgradesCache = { sig: bagSig, count: bagUpgrades };
-      }
-    } else {
-      this.bagUpgradesCache = null;
-    }
+    const bagUpgrades = this.save.bag.length > 0 ? this.getCachedBagEval().upgradesCount : 0;
 
     let activeReady = false;
     for (const id of ACTIVE_SKILL_ORDER) {
@@ -1460,7 +1647,7 @@ export class GameEngine {
     const caveReady =
       expeditionsReady > 0 || artifactReady || canUpgradeVein || canFoundSect || canUnlockSectLaw;
 
-    return {
+    const badges: NavigationBadges = {
       bagUpgrades,
       skillsReady,
       activeReady,
@@ -1479,6 +1666,8 @@ export class GameEngine {
       artifactReady,
       caveReady,
     };
+    this.navBadgesCache = { at: nowMs, value: badges };
+    return badges;
   }
 
   getUnseenAchievementCount(): number {
@@ -1780,8 +1969,10 @@ export class GameEngine {
       this.pushLog(`踏入炼气二重，解锁自动渡劫`, 'realm');
     }
 
-    this.processAutoLevelUps(false);
+    this.processAutoLevelUps(false, false);
     this.unlockEligibleSkills();
+    this.powerDeltaEvaluator = null;
+    this.invalidateNavBadgesCache();
     this.stats = computePlayerStats(this.save);
     this.runtime.playerHp = this.stats.maxHp;
 
@@ -1804,6 +1995,9 @@ export class GameEngine {
       onVisual: (ev) => this.emitVisual(ev),
       onLog: (text, tone) => this.pushLog(text, tone),
       onItemDrop: (item, salvaged, stones) => {
+        if (!salvaged) {
+          this.invalidateBagEvalCache();
+        }
         const rName = RARITIES[item.rarity].name;
         if (salvaged) {
           this.pushLog(`炼化 ${rName}【${item.name}】 +${formatNum(stones)}灵石`, 'normal');
@@ -1814,6 +2008,8 @@ export class GameEngine {
       onStatsDirty: () => {
         statsDirty = true;
       },
+      evalEquipDelta: this.getPowerDeltaEvaluator(),
+      onBountyProgress: (k, d) => this.progressBounty(k, d),
     });
     if (statsDirty) {
       this.recomputeStatsPreserveHp();
@@ -1822,6 +2018,223 @@ export class GameEngine {
     }
     this.processAutoLevelUps(true);
     if (ok) this.emitState();
+  }
+
+  /** V1.1 互动点击画布触发「指尖剑气」（120ms 节流，支持点怪定向、充能剑势与减冷） */
+  triggerFingerSword(preferredSlot?: number, clickX?: number, clickY?: number): boolean {
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    if (now - this.lastFingerSwordAt < 120) return false;
+    const aliveBefore = this.runtime.enemies.reduce((acc, e) => (e.hp.gt(0) ? acc + 1 : acc), 0);
+    const feverBefore = (this.runtime.feverTimer ?? 0) > 0;
+    let statsDirty = false;
+
+    const ok = performFingerSwordStrike(
+      this.save,
+      this.runtime,
+      this.stats,
+      {
+        onVisual: (ev) => this.emitVisual(ev),
+        onLog: (text, tone) => this.pushLog(text, tone),
+        onItemDrop: (item, salvaged, stones) => {
+          if (!salvaged) {
+            this.invalidateBagEvalCache();
+          }
+          const rName = RARITIES[item.rarity].name;
+          if (salvaged) {
+            this.pushLog(`炼化 ${rName}【${item.name}】 +${formatNum(stones)}灵石`, 'normal');
+          } else if (item.rarity >= 2) {
+            this.pushLog(`掉落 ${rName} Lv.${item.itemLevel}【${item.name}】`, 'loot');
+          }
+        },
+        onStatsDirty: () => {
+          statsDirty = true;
+        },
+        evalEquipDelta: this.getPowerDeltaEvaluator(),
+        onBountyProgress: (k, d) => this.progressBounty(k, d),
+      },
+      preferredSlot,
+      clickX,
+      clickY
+    );
+    if (!ok) return false;
+    this.lastFingerSwordAt = now;
+
+    if (statsDirty) {
+      this.recomputeStatsPreserveHp();
+      this.achievementCheckTimer = 0;
+      this.checkAchievements(false);
+    }
+    this.processAutoLevelUps(true);
+
+    const aliveAfter = this.runtime.enemies.reduce((acc, e) => (e.hp.gt(0) ? acc + 1 : acc), 0);
+    const feverAfter = (this.runtime.feverTimer ?? 0) > 0;
+    if (aliveAfter !== aliveBefore || feverAfter !== feverBefore || statsDirty) {
+      this.emitState();
+    }
+    return true;
+  }
+
+  /** V1.1 点破天降「聚灵金珠」领取加权仙缘大奖 */
+  claimGoldenOrb(): boolean {
+    const orb = this.runtime.goldenOrb;
+    if (!orb || !orb.active) return false;
+    const { x, y } = orb;
+    this.runtime.goldenOrb = null;
+    this.runtime.goldenOrbCooldown = 55 + Math.random() * 35;
+
+    const r = Math.random();
+    let rewardSummary = '';
+
+    if (r < 0.35) {
+      this.upsertTempBuff({
+        id: 'golden_orb_frenzy',
+        label: '聚灵金珠·仙缘狂热',
+        color: '#ffd65c',
+        remainingSec: 15,
+        stoneMultAdd: 1.5,
+        qiMultAdd: 1.5,
+        dropLuckAdd: 0.6,
+      });
+      this.recomputeStatsPreserveHp();
+      rewardSummary = '仙缘狂热 15s（灵石/修为+150% · 掉宝+60%）';
+    } else if (r < 0.6) {
+      const essGain = decMax(
+        D(30),
+        decRound(decMul(getBossEssenceReward(this.save, this.stats, this.save.floor), 3))
+      );
+      this.save.artifactEssence = decAdd(safeDec(this.save.artifactEssence, 0), essGain);
+      rewardSummary = `法宝灵韵 +${formatNum(essGain)}`;
+    } else if (r < 0.75) {
+      const eid = TACTICAL_ELIXIR_ORDER[Math.floor(Math.random() * TACTICAL_ELIXIR_ORDER.length)];
+      this.save.cave!.elixirs[eid] = (this.save.cave!.elixirs[eid] ?? 0) + 1;
+      rewardSummary = `${TACTICAL_ELIXIRS[eid].name} ×1`;
+    } else if (r < 0.9) {
+      if ((this.save.encounterSlips ?? 0) < getMaxEncounterSlips(this.save)) {
+        this.save.encounterSlips = (this.save.encounterSlips ?? 0) + 1;
+        rewardSummary = '奇遇玉简 +1';
+      } else {
+        const essGain = decMax(
+          D(20),
+          decRound(decMul(getBossEssenceReward(this.save, this.stats, this.save.floor), 2))
+        );
+        const stoneGain = decMax(
+          D(50),
+          decRound(decMul(floorEconScale(this.save.floor), 60 * this.stats.stoneGainMult))
+        );
+        this.save.artifactEssence = decAdd(safeDec(this.save.artifactEssence, 0), essGain);
+        this.save.stones = decAdd(this.save.stones, stoneGain);
+        rewardSummary = `法宝灵韵 +${formatNum(essGain)} · 灵石 +${formatNum(stoneGain)}`;
+      }
+    } else {
+      triggerFeverEruption(this.runtime, {
+        onVisual: (ev) => this.emitVisual(ev),
+        onLog: (text, tone) => this.pushLog(text, tone),
+        onItemDrop: () => {},
+        onBountyProgress: (k, d) => this.progressBounty(k, d),
+      });
+      rewardSummary = '万剑天威 · 瞬间暴走！';
+    }
+
+    this.emitVisual({ type: 'golden_orb_claim', x, y, label: rewardSummary });
+    this.pushLog(`点破聚灵金珠！获得【${rewardSummary}】`, 'loot');
+    this.invalidateNavBadgesCache();
+    this.scheduleSave();
+    this.emitState();
+    return true;
+  }
+
+  /** V1.1 推进三槽仙途悬赏进度 */
+  progressBounty(kind: BountyKind, delta = 1): void {
+    if (delta <= 0 || !this.save.bounties?.slots) return;
+    let changed = false;
+    for (const slot of this.save.bounties.slots) {
+      if (slot.kind === kind && slot.progress < slot.target) {
+        slot.progress = Math.min(slot.target, slot.progress + delta);
+        changed = true;
+      }
+    }
+    if (changed) {
+      this.invalidateNavBadgesCache();
+    }
+  }
+
+  /** V1.1 领取已完成的仙途悬赏并滚动刷新（每第 5 轮双倍厚赏 + 赠战术灵丹） */
+  claimBounty(slotIndex: number): boolean {
+    const bounties = this.save.bounties;
+    if (!bounties || !Array.isArray(bounties.slots)) return false;
+    if (!Number.isInteger(slotIndex) || slotIndex < 0 || slotIndex >= bounties.slots.length) {
+      return false;
+    }
+    const slot = bounties.slots[slotIndex];
+    if (!slot || slot.progress < slot.target) return false;
+
+    const nextCompleted = (bounties.completedCount ?? 0) + 1;
+    const isDouble = nextCompleted % 5 === 0;
+    const reward = calcBountyReward(this.save, slot, isDouble);
+    const rewardParts: string[] = [];
+
+    if (reward.kind === 'daoyun' && this.save.sect?.founded) {
+      this.save.sect.daoYun = decAdd(safeDec(this.save.sect.daoYun, 0), reward.amount);
+      rewardParts.push(reward.text);
+    } else if (reward.kind === 'elixir') {
+      const gainedNames: string[] = [];
+      for (let i = 0; i < reward.count; i += 1) {
+        const eid =
+          TACTICAL_ELIXIR_ORDER[Math.floor(Math.random() * TACTICAL_ELIXIR_ORDER.length)];
+        this.save.cave!.elixirs[eid] = (this.save.cave!.elixirs[eid] ?? 0) + 1;
+        gainedNames.push(TACTICAL_ELIXIRS[eid].name);
+      }
+      rewardParts.push(`${gainedNames.join('、')}`);
+    } else if (reward.kind === 'slip') {
+      const maxSlips = getMaxEncounterSlips(this.save);
+      const curSlips = this.save.encounterSlips ?? 0;
+      const addSlips = Math.max(0, Math.min(reward.count, maxSlips - curSlips));
+      if (addSlips > 0) {
+        this.save.encounterSlips = curSlips + addSlips;
+        rewardParts.push(`奇遇玉简 ×${addSlips}`);
+      }
+      if (addSlips < reward.count) {
+        const fallback = calcBountyReward(
+          this.save,
+          { ...slot, rewardKind: 'essence' },
+          isDouble
+        );
+        this.save.artifactEssence = decAdd(safeDec(this.save.artifactEssence, 0), fallback.amount);
+        rewardParts.push(`满上限折算${fallback.text}`);
+      }
+    } else {
+      this.save.artifactEssence = decAdd(safeDec(this.save.artifactEssence, 0), reward.amount);
+      rewardParts.push(reward.text);
+    }
+
+    if (isDouble) {
+      const bonusEid =
+        TACTICAL_ELIXIR_ORDER[Math.floor(Math.random() * TACTICAL_ELIXIR_ORDER.length)];
+      this.save.cave!.elixirs[bonusEid] = (this.save.cave!.elixirs[bonusEid] ?? 0) + 1;
+      rewardParts.push(`连环厚赏·${TACTICAL_ELIXIRS[bonusEid].name}×1`);
+    }
+
+    bounties.completedCount = nextCompleted;
+    const existingKinds = new Set<BountyKind>();
+    for (let i = 0; i < bounties.slots.length; i += 1) {
+      if (i !== slotIndex) existingKinds.add(bounties.slots[i].kind);
+    }
+    bounties.slots[slotIndex] = rollNextBounty(this.save, existingKinds, nextCompleted + 1);
+
+    const summary = rewardParts.join(' · ');
+    const badgeLabel = isDouble ? `双倍悬赏 · ${reward.shortText}+灵丹` : `悬赏完成 · ${reward.shortText}`;
+    this.sound.playLoot(isDouble ? 5 : 4);
+    this.emitVisual({ type: 'bounty_claim', label: badgeLabel });
+    this.pushLog(
+      isDouble
+        ? `仙途悬赏【${slot.label}】第 ${nextCompleted} 轮双倍厚赏！获得 ${summary}`
+        : `完成仙途悬赏【${slot.label}】！获得 ${summary}`,
+      'loot'
+    );
+    this.invalidateNavBadgesCache();
+    this.scheduleSave();
+    this.emitState();
+    return true;
   }
 
   toggleEquipSkill(skillId: ActiveSkillId): void {
@@ -1884,6 +2297,7 @@ export class GameEngine {
     if (!isValidLoadoutPreset(preset)) return;
     if ((this.save.loadoutPreset ?? 'balanced') === preset) return;
     this.save.loadoutPreset = preset;
+    this.invalidateBagEvalCache();
     this.syncActiveBuildSlot();
     this.pushLog(`一键换装方案切换 → 【${LOADOUT_PRESETS[preset].name}】`, 'system');
     this.scheduleSave();
@@ -1908,6 +2322,7 @@ export class GameEngine {
     if (previous) {
       this.save.bag.unshift(previous);
     }
+    this.invalidateBagEvalCache();
     this.recomputeStatsPreserveHp();
     this.scheduleSave();
     this.emitState();
@@ -1923,6 +2338,7 @@ export class GameEngine {
     }
     this.save.equipped[slot] = null;
     this.save.bag.unshift(current);
+    this.invalidateBagEvalCache();
     this.recomputeStatsPreserveHp();
     this.scheduleSave();
     this.emitState();
@@ -1964,6 +2380,13 @@ export class GameEngine {
       this.runtime.artifactKillCounter = 0;
       this.runtime.immortalBodyCd = 0;
       this.runtime.vowMirrorFloorTracker = undefined;
+      this.runtime.feverGauge = 0;
+      this.runtime.feverTimer = 0;
+      this.runtime.feverIdleSec = 0;
+      this.runtime.goldenOrb = null;
+      this.runtime.goldenOrbCooldown = 25;
+      this.runtime.sectSparCd = 0;
+      this.runtime.lastSectSparMsg = null;
     }
     this.runtime.dpsWindowDamage = ZERO;
     this.runtime.dpsSample = ZERO;
@@ -2000,12 +2423,12 @@ export class GameEngine {
       this.save.equipped[slot] = solved.loadout[slot];
     }
     this.save.bag = nextBag;
-
+    this.invalidateBagEvalCache();
     this.recomputeStatsPreserveHp();
     let autoSalvaged = 0;
     let salvagedStones: Decimal = ZERO;
     if (this.save.autoSalvage.salvageReplacedOnEquip !== false) {
-      const cleanupEvalDelta = createPowerDeltaEvaluator(this.save);
+      const cleanupEvalDelta = this.getPowerDeltaEvaluator();
       const keepSets = Boolean(this.save.autoSalvage.keepSets);
       const kept: EquipmentItem[] = [];
       for (const it of this.save.bag) {
@@ -2038,6 +2461,7 @@ export class GameEngine {
         }
       }
       this.save.bag = kept;
+      this.invalidateBagEvalCache();
     }
     const deltaStr = solved.powerDelta.gte(0)
       ? `+${formatNum(solved.powerDelta)}`
@@ -2100,6 +2524,7 @@ export class GameEngine {
     if (this.save.stones.lt(cost)) return false;
     this.save.stones = decSub(this.save.stones, cost);
     this.save.bagCapacity = Math.min(MAX_BAG_CAPACITY, this.save.bagCapacity + BAG_EXPAND_STEP);
+    this.progressBounty('spend_upgrade', 1);
     this.pushLog(`行囊扩至 ${this.save.bagCapacity} 格`, 'realm');
     this.scheduleSave();
     this.emitState();
@@ -2118,6 +2543,7 @@ export class GameEngine {
       getSalvageEssenceValue(this.save, item)
     );
     this.save.totalSalvaged = (this.save.totalSalvaged ?? 0) + 1;
+    this.invalidateBagEvalCache();
     this.checkAchievements(false);
     this.scheduleSave();
     this.emitState();
@@ -2127,7 +2553,7 @@ export class GameEngine {
     let count = 0;
     let stones: Decimal = ZERO;
     let essence: Decimal = ZERO;
-    const evalDelta = createPowerDeltaEvaluator(this.save);
+    const evalDelta = this.getPowerDeltaEvaluator();
     const keepSets = Boolean(this.save.autoSalvage.keepSets);
     const minSetKeepLv = Math.max(1, this.save.floor - 60);
     const kept: EquipmentItem[] = [];
@@ -2154,6 +2580,7 @@ export class GameEngine {
       this.save.stones = decAdd(this.save.stones, stones);
       this.save.artifactEssence = decAdd(safeDec(this.save.artifactEssence, 0), essence);
       this.save.totalSalvaged = (this.save.totalSalvaged ?? 0) + count;
+      this.invalidateBagEvalCache();
       this.pushLog(`炼化 ${count} 件 +${formatNum(stones)}灵石 +${formatNum(essence)}灵韵`, 'normal');
       this.checkAchievements(false);
       this.scheduleSave();
@@ -2250,6 +2677,7 @@ export class GameEngine {
       this.save.stones = decAdd(this.save.stones, stones);
       this.save.artifactEssence = decAdd(safeDec(this.save.artifactEssence, 0), essence);
       this.save.totalSalvaged = (this.save.totalSalvaged ?? 0) + count;
+      this.invalidateBagEvalCache();
       this.pushLog(
         protectedUpgradeCount > 0
           ? `全炼化 ${count} 件 +${formatNum(stones)}灵石 +${formatNum(essence)}灵韵（已自动保留 ${protectedUpgradeCount} 件可一键换装装备）`
@@ -2320,6 +2748,7 @@ export class GameEngine {
     this.save.stones = decAdd(this.save.stones, res.stones);
     this.save.artifactEssence = decAdd(safeDec(this.save.artifactEssence, 0), essence);
     this.save.totalSalvaged = (this.save.totalSalvaged ?? 0) + res.count;
+    this.invalidateBagEvalCache();
     this.pushLog(`按自动炼化规则清理 ${res.count} 件 +${formatNum(res.stones)}灵石 +${formatNum(essence)}灵韵`, 'normal');
     this.checkAchievements(false);
     this.scheduleSave();
@@ -2333,6 +2762,8 @@ export class GameEngine {
     if (!plan.canAfford || plan.count <= 0) return false;
     this.save.stones = decSub(this.save.stones, plan.cost);
     this.save.slotEnhance[slot] = lv + plan.count;
+    this.progressBounty('spend_upgrade', 1);
+    this.invalidateBagEvalCache();
     this.recomputeStatsPreserveHp();
     this.pushLog(`${SLOTS[slot].name}淬炼 +${lv + plan.count}`, 'realm');
     this.scheduleSave();
@@ -2369,6 +2800,8 @@ export class GameEngine {
     let salvagedCount = 0;
     let salvagedStones: Decimal = ZERO;
     let bestItem: EquipmentItem | null = null;
+    let bestMythicItem: EquipmentItem | null = null;
+    const evalDelta = this.getPowerDeltaEvaluator();
 
     for (let i = 0; i < safeCount; i += 1) {
       if (this.save.stones.lt(singleCost)) break;
@@ -2387,13 +2820,21 @@ export class GameEngine {
       if (item.itemLevel > this.save.playerLevel) {
         item.itemLevel = Math.max(1, this.save.playerLevel);
       }
-      const res = addItemToBagOrSalvage(this.save, item);
+      const res = addItemToBagOrSalvage(this.save, item, evalDelta);
       forgedCount += 1;
       if (res.salvaged) {
         salvagedCount += 1;
         salvagedStones = decAdd(salvagedStones, res.stones);
       } else {
         keptCount += 1;
+        if (
+          item.rarity >= 8 &&
+          (!bestMythicItem ||
+            item.rarity > bestMythicItem.rarity ||
+            (item.rarity === bestMythicItem.rarity && item.power > bestMythicItem.power))
+        ) {
+          bestMythicItem = item;
+        }
       }
       if (
         !bestItem ||
@@ -2406,11 +2847,21 @@ export class GameEngine {
 
     if (forgedCount === 0 || !bestItem) return 0;
 
+    this.progressBounty('spend_upgrade', 1);
+    if (keptCount > 0) {
+      this.invalidateBagEvalCache();
+    }
+
     this.emitVisual({
       type: 'loot_drop',
       targetSlot: 0,
-      rarity: bestItem.rarity,
-      label: forgedCount > 1 ? `炼宝×${forgedCount}` : bestItem.name,
+      rarity: bestMythicItem ? bestMythicItem.rarity : bestItem.rarity,
+      label: bestMythicItem
+        ? bestMythicItem.name
+        : forgedCount > 1
+          ? `炼宝×${forgedCount}`
+          : bestItem.name,
+      ...(bestMythicItem ? { itemId: bestMythicItem.id } : {}),
     });
 
     if (safeCount === 1) {
@@ -2449,6 +2900,7 @@ export class GameEngine {
     if (!plan.canAfford || plan.count <= 0) return false;
     this.save.stones = decSub(this.save.stones, plan.cost);
     this.save.skills[skillId] = lv + plan.count;
+    this.progressBounty('spend_upgrade', 1);
     if (
       lv === 0 &&
       def.kind === 'active' &&
@@ -2471,6 +2923,7 @@ export class GameEngine {
     if (!plan.canAfford || plan.count <= 0) return false;
     this.save.stones = decSub(this.save.stones, plan.cost);
     this.save.roots[rootId] = lv + plan.count;
+    this.progressBounty('spend_upgrade', 1);
     this.recomputeStatsPreserveHp();
     this.pushLog(`${ELEMENT_ROOTS[rootId].name} → ${lv + plan.count}重`, 'realm');
     this.scheduleSave();
@@ -2500,6 +2953,7 @@ export class GameEngine {
     if (!plan.canAfford || plan.count <= 0) return false;
     this.save.stones = decSub(this.save.stones, plan.cost);
     this.save.pets[petId] = lv + plan.count;
+    this.progressBounty('spend_upgrade', 1);
     if (this.save.activePets.length === 0) {
       this.save.activePets = [petId];
       this.save.activePet = petId;
@@ -2788,6 +3242,8 @@ export class GameEngine {
     this.save.autoAdvance = true;
     this.runtime.activeTowerStage = null;
     this.runtime.activeChallenge = null;
+    this.ensureWorldState();
+    this.invalidateBagEvalCache();
     this.resetRuntimeCombatState(false, true);
     this.recomputeStatsPreserveHp();
 
@@ -2846,6 +3302,7 @@ export class GameEngine {
     this.save.herbs = decSub(this.save.herbs, plan.herbs);
     this.save.stones = decSub(this.save.stones, plan.stones);
     this.save.pills[pillId] = eaten + plan.count;
+    this.progressBounty('spend_upgrade', 1);
     this.recomputeStatsPreserveHp();
     this.pushLog(`炼服【${meta.name}】×${plan.count} (${eaten + plan.count})`, 'realm');
     this.scheduleSave();
@@ -3198,6 +3655,7 @@ export class GameEngine {
     for (const [id, lv] of sim.nextLevels) {
       this.save.skills[id] = lv;
     }
+    this.progressBounty('spend_upgrade', 1);
     this.recomputeStatsPreserveHp();
     this.pushLog(`装配神通一键均升 +${sim.totalSteps} 级`, 'realm');
     this.scheduleSave();
@@ -3231,6 +3689,7 @@ export class GameEngine {
     for (const [id, lv] of sim.nextLevels) {
       this.save.skills[id] = lv;
     }
+    this.progressBounty('spend_upgrade', 1);
     this.recomputeStatsPreserveHp();
     this.pushLog(`被动心法一键均升 +${sim.totalSteps} 级`, 'realm');
     this.scheduleSave();
@@ -3264,6 +3723,7 @@ export class GameEngine {
     for (const [id, lv] of sim.nextLevels) {
       this.save.pets[id] = lv;
     }
+    this.progressBounty('spend_upgrade', 1);
     this.recomputeStatsPreserveHp();
     this.pushLog(`上阵灵兽一键均升 +${sim.totalSteps} 阶`, 'realm');
     this.scheduleSave();
@@ -3307,6 +3767,7 @@ export class GameEngine {
         this.save.activePet = this.save.activePets[0] ?? null;
       }
     }
+    this.progressBounty('spend_upgrade', 1);
     this.recomputeStatsPreserveHp();
     this.pushLog(`全灵兽一键均升 +${sim.totalSteps} 阶`, 'realm');
     this.scheduleSave();
@@ -3338,6 +3799,7 @@ export class GameEngine {
     for (const [id, lv] of sim.nextLevels) {
       this.save.roots[id] = lv;
     }
+    this.progressBounty('spend_upgrade', 1);
     this.recomputeStatsPreserveHp();
     this.pushLog(`五行灵根一键均温养 +${sim.totalSteps} 重`, 'realm');
     this.scheduleSave();
@@ -3626,6 +4088,7 @@ export class GameEngine {
     for (const [id, cnt] of sim.nextCounts) {
       this.save.pills[id] = cnt;
     }
+    this.progressBounty('spend_upgrade', 1);
     this.recomputeStatsPreserveHp();
     this.pushLog(`洞府丹药一键均炼 +${sim.totalSteps} 颗`, 'realm');
     this.scheduleSave();
@@ -3657,6 +4120,8 @@ export class GameEngine {
     for (const [slot, lv] of sim.nextLevels) {
       this.save.slotEnhance[slot] = lv;
     }
+    this.progressBounty('spend_upgrade', 1);
+    this.invalidateBagEvalCache();
     this.recomputeStatsPreserveHp();
     this.pushLog(`六槽位一键均淬炼 +${sim.totalSteps} 级`, 'realm');
     this.scheduleSave();
@@ -4148,6 +4613,7 @@ export class GameEngine {
     this.save.encounterSlips = Math.max(0, (this.save.encounterSlips ?? 1) - 1);
     this.save.activeEncounterId = null;
     this.save.totalEncounters = (this.save.totalEncounters ?? 0) + 1;
+    this.progressBounty('encounter_once', 1);
     this.recomputeStatsPreserveHp();
     this.checkAchievements(false);
     this.pushLog(
@@ -4184,6 +4650,7 @@ export class GameEngine {
     if (!plan.canAfford || plan.count <= 0) return;
     this.save.stones = decSub(this.save.stones, plan.cost);
     cave.veinLevel += plan.count;
+    this.progressBounty('spend_upgrade', 1);
     this.recomputeStatsPreserveHp();
     this.pushLog(
       `洞府灵脉温养 → Lv.${cave.veinLevel}（攻血 ×${formatNum(this.stats.caveMult)}）`,
@@ -4536,6 +5003,58 @@ export class GameEngine {
     return true;
   }
 
+  /** V1.1 宗门演武（30s 冷却：切磋得道韵，20% 概率触发「剑意大悟」双倍道韵 + 30s 全伤 +20%） */
+  triggerSectSpar(): { ok: boolean; msg?: string; crit?: boolean; daoYun?: Decimal } {
+    this.ensureWorldState();
+    const sect = this.save.sect;
+    if (!sect?.founded || (this.runtime.sectSparCd ?? 0) > 0) {
+      return { ok: false };
+    }
+    this.runtime.sectSparCd = 30;
+    const dyPerMin = getSectDaoYunPerMin(
+      sect,
+      Math.max(this.save.maxFloor ?? 1, this.save.ascensionBestFloor ?? 0)
+    );
+    const baseDaoYun = decMax(D(12), decRound(decMul(dyPerMin, 0.65)));
+    const crit = Math.random() < 0.2;
+    const daoYun = crit ? decMul(baseDaoYun, 2) : baseDaoYun;
+
+    sect.daoYun = decAdd(safeDec(sect.daoYun, 0), daoYun);
+
+    if (crit) {
+      this.upsertTempBuff({
+        id: 'sect_spar_buff',
+        label: '宗门演武·剑意大悟',
+        color: '#ffd65c',
+        remainingSec: 30,
+        dmgPct: 0.2,
+      });
+      this.recomputeStatsPreserveHp();
+    }
+
+    const normalReports = [
+      `演武坪剑光纵横，众弟子观摩切磋后道心通明，凝得 +${formatNum(daoYun)} 道韵！`,
+      `与内门剑修拆解三百招，气机相荡间收获 +${formatNum(daoYun)} 宗门道韵！`,
+      `演武结束，全宗士气大振，护宗灵阵反哺 +${formatNum(daoYun)} 道韵！`,
+      `一记带薪飞剑惊艳全场，弟子纷纷鼓掌献上 +${formatNum(daoYun)} 道韵！`,
+    ];
+    const critReports = [
+      `剑意大悟！演武一剑裂云，双倍收获 +${formatNum(daoYun)} 道韵并获 30s 全伤 +20%！`,
+      `顿悟绝招！漫天剑鸣引动宗门灵脉，双倍凝得 +${formatNum(daoYun)} 道韵（全伤 +20%）！`,
+    ];
+    const pool = crit ? critReports : normalReports;
+    const msg = pool[Math.floor(Math.random() * pool.length)];
+    this.runtime.lastSectSparMsg = msg;
+
+    this.pushLog(`宗门演武：${msg}`, crit ? 'realm' : 'normal');
+    this.sound.playSword(true);
+    this.sound.playLoot(crit ? 5 : 4);
+    this.invalidateNavBadgesCache();
+    this.scheduleSave();
+    this.emitState();
+    return { ok: true, msg, crit, daoYun };
+  }
+
   // ===== 实时伤害统计仪 & 三槽位一键换流派 =====
 
   resetDamageMeter(): void {
@@ -4782,7 +5301,8 @@ export class GameEngine {
     this.sectLeapDaoYunTimer = 0;
     this.stoneAvgCache.clear();
     this.pillAvgCache = null;
-    this.bagUpgradesCache = null;
+    this.powerDeltaEvaluator = null;
+    this.invalidateBagEvalCache();
     this.unseenAchievements = 0;
     this.achievementCheckTimer = 0;
     setNumberFormatMode(this.save.numberFormat);
@@ -4818,7 +5338,8 @@ export class GameEngine {
     this.sectLeapDaoYunTimer = 0;
     this.stoneAvgCache.clear();
     this.pillAvgCache = null;
-    this.bagUpgradesCache = null;
+    this.powerDeltaEvaluator = null;
+    this.invalidateBagEvalCache();
     this.unseenAchievements = 0;
     this.achievementCheckTimer = 0;
     setNumberFormatMode(this.save.numberFormat);

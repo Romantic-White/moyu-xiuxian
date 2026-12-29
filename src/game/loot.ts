@@ -39,6 +39,15 @@ interface AffixTemplate {
   roll: (itemLevel: number, rarityMult: number) => number;
 }
 
+export type AffixQualityTierId = 'ji' | 'you' | 'liang' | 'fan';
+
+export interface AffixQualityTier {
+  id: AffixQualityTierId;
+  label: '极' | '优' | '良' | '凡';
+  color: string;
+  ratio: number;
+}
+
 function makeAffixTemplate(
   stat: StatKey,
   kind: 'flat' | 'pct',
@@ -57,7 +66,9 @@ function makeAffixTemplate(
     scaled,
     isInt,
     roll: (lv, rm) => {
-      const raw = randRange(min, max) * (scaled ? levelScale(lv) : 1) * Math.pow(rm, rmExp);
+      // 自然掉落 10% 概率触发「天工溢档」，产出金色「极」品满溢词条
+      const baseVal = Math.random() < 0.1 ? max * randRange(1.05, 1.1) : randRange(min, max);
+      const raw = baseVal * (scaled ? levelScale(lv) : 1) * Math.pow(rm, rmExp);
       return isInt ? Math.max(1, Math.round(raw)) : Number(raw.toFixed(3));
     },
   };
@@ -90,6 +101,34 @@ const AFFIX_POOL: AffixTemplate[] = [
   makeAffixTemplate('stoneGainPct', 'flat', 0.045, 0.11, 0.36),
   makeAffixTemplate('dropLuck', 'flat', 0.028, 0.075, 0.35),
 ];
+
+/** 评估装备单条副词条品质档位（极 / 优 / 良 / 凡） */
+export function getAffixQualityTier(
+  affix: StatModifier,
+  itemLevel: number,
+  rarity: RarityId
+): AffixQualityTier {
+  const tpl =
+    AFFIX_POOL.find((t) => t.stat === affix.stat && t.kind === affix.kind) ??
+    AFFIX_POOL.find((t) => t.stat === affix.stat);
+  if (!tpl) {
+    return { id: 'liang', label: '良', color: '#5ee6a8', ratio: 0.8 };
+  }
+  const rMult = RARITIES[rarity]?.mult ?? 1;
+  const tplMax =
+    tpl.max * (tpl.scaled ? levelScale(Math.max(1, itemLevel)) : 1) * Math.pow(rMult, tpl.rmExp);
+  const ratio = tplMax > 0 ? affix.value / tplMax : 0.8;
+  if (ratio >= 1.05) {
+    return { id: 'ji', label: '极', color: '#ffd55c', ratio };
+  }
+  if (ratio >= 0.88) {
+    return { id: 'you', label: '优', color: '#c78bff', ratio };
+  }
+  if (ratio >= 0.7) {
+    return { id: 'liang', label: '良', color: '#5ee6a8', ratio };
+  }
+  return { id: 'fan', label: '凡', color: '#98a8b4', ratio };
+}
 
 /**
  * 全层均可掉落全部 12 阶稀有度（不设秘境层数锁死），

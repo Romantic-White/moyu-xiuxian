@@ -77,18 +77,24 @@ import {
   type BulkMode,
 } from '../game/data';
 import type { GameEngine } from '../game/engine';
-import { getReforgeAffixCost, getSalvageValue } from '../game/loot';
+import {
+  getAffixQualityTier,
+  getReforgeAffixCost,
+  getSalvageValue,
+  type AffixQualityTier,
+} from '../game/loot';
 import { type Decimal, decRatio, safeDec, ZERO } from '../game/mathSafe';
 import {
   ARTIFACT_INSCRIPTIONS,
   CAVE_ARRAYS,
   ENCOUNTER_INTERVAL_SEC,
   getArtifactUpgradeCost,
+  getBountyRewardPreview,
   getMaxEncounterSlips,
   HEAVENLY_VOWS,
   NATAL_ARTIFACTS,
 } from '../game/worldSystems';
-import { canEquipItem, createPowerDeltaEvaluator, findBestLoadout } from '../game/stats';
+import { canEquipItem } from '../game/stats';
 import { getAvailableTalentPoints } from '../game/talents';
 import type {
   ActiveSkillId,
@@ -107,6 +113,7 @@ import type {
   PillId,
   RarityId,
   SkillId,
+  VisualEvent,
 } from '../game/types';
 import { BattleCanvas } from '../render/battleCanvas';
 import { AchievementModal } from './achievementModal';
@@ -198,23 +205,54 @@ export class AppView {
   private lastLogSig = '';
   private lastModalSig = '';
   private lastSkillBarLayoutSig = '';
+  private skillSlotRefs: Array<{
+    id: ActiveSkillId;
+    btn: HTMLButtonElement;
+    maskEl: HTMLElement | null;
+    metaEl: HTMLElement | null;
+    lastCdStr: string;
+    lastRatio: number;
+    lastReady: boolean;
+  }> = [];
   private prevSkillCooling = new Map<string, boolean>();
   private skillReadyTimers = new Map<string, number>();
-  private lastPlayerHpPct = -1;
-  private lastEnemyHpPct = -1;
+  private lastPlayerHpRatio = -1;
+  private lastEnemyHpRatio = -1;
   private lastPrimaryEnemyId: number | null = null;
   private lastRealmEcoSig = '';
   private lastBossTraitsSig = '';
   private lastStatusStripSig = '';
   private lastGuideSig = '';
+  private lastBountySig = '';
+  private lastIsFever = false;
+  private lastFastClimbSig = '';
+  private lastFastClimbActive = false;
+  private lastCaveEncTipAt = 0;
+  private lastCaveEncStateSig = '';
+  private lastTalentTip = '';
+  private lastWaveTip = '';
+  private lastAutoAdvTip = '';
+  private lastEnemyNameColor = '';
+  private barRatioCache = new WeakMap<HTMLElement, number>();
+  private ghostBarRafIds = new Map<HTMLElement, number>();
+  private cachedBulkAffordKey = '';
+  private cachedBulkAffordSig = '';
+  private cachedBulkAffordAt = 0;
+  private cachedRefinePowerSig = '';
+  private cachedRefinePowerAt = 0;
+  private lastJustRolledJi: { slot: EquipSlot; idx: number; until: number } | null = null;
+  private jiFlashTimerId: number | null = null;
+  private highlightedBagItemId: string | null = null;
+  private highlightedBagTimerId: number | null = null;
+  private unsubVisual: (() => void) | null = null;
+  private mythicToastTimers = new Set<number>();
+  private pendingQuickBuildRafId: number | null = null;
   private lastPopoverBagSig = '';
   private lastSubScrollKey = '';
   private bagFitLastAvailH = 0;
   private bagFitLastPage = -1;
   private bagFitShrankForState = false;
   private bagFitPassCount = 0;
-  private cachedLoadoutSig = '';
-  private cachedLoadoutUpgrades = 0;
   private disguised = false;
   private wasModalOpen = false;
   private sidePointerDown = false;
@@ -283,6 +321,9 @@ export class AppView {
   private enemyShieldFillEl!: HTMLElement;
   private dpsTextEl!: HTMLElement;
 
+  private canvasWrapEl: HTMLElement | null = null;
+  private bountyStripEl!: HTMLElement;
+  private mythicToastStackEl!: HTMLElement;
   private skillBarEl!: HTMLElement;
   private logPanelEl!: HTMLElement;
   private logTitleEl!: HTMLElement;
@@ -308,6 +349,7 @@ export class AppView {
     this.onToggleBossKey = onToggleBossKey;
     this.buildShell();
     this.bindStaticEvents();
+    this.unsubVisual = this.engine.onVisualEvent((ev) => this.handleVisualEvent(ev));
 
     this.sideResizeObserver = new ResizeObserver(() => {
       if (this.activeTab === 'bag') {
@@ -460,6 +502,8 @@ export class AppView {
               </div>
             </div>
 
+            <section class="bounty-strip" data-role="bounty-strip" aria-label="仙盟悬赏令"></section>
+
             <div class="skill-strip" data-ref="skill-bar"></div>
 
             <div class="log-panel" data-ref="log-panel">
@@ -506,6 +550,7 @@ export class AppView {
       </nav>
       <div class="modal-host" data-ref="modal-host"></div>
       <div class="popover-host" data-ref="popover-host"></div>
+      <div class="mythic-loot-toast-stack" data-ref="mythic-toast-stack" aria-live="polite"></div>
     `;
 
     const q = <T extends HTMLElement>(sel: string): T => this.root.querySelector(sel) as T;
@@ -573,6 +618,9 @@ export class AppView {
     this.enemyShieldFillEl = q('[data-ref="enemy-shield-fill"]');
     this.dpsTextEl = q('[data-ref="dps-text"]');
 
+    this.canvasWrapEl = this.root.querySelector<HTMLElement>('.canvas-wrap');
+    this.bountyStripEl = q('[data-role="bounty-strip"]');
+    this.mythicToastStackEl = q('[data-ref="mythic-toast-stack"]');
     this.skillBarEl = q('[data-ref="skill-bar"]');
     this.logPanelEl = q('[data-ref="log-panel"]');
     this.logTitleEl = q('[data-ref="log-title"]');
@@ -605,19 +653,43 @@ export class AppView {
     sound[fnMap[kind]]?.();
   }
 
-  private updateGhostBar(el: HTMLElement, nextPct: number, snap: boolean): void {
-    const widthStr = `${nextPct}%`;
+  private setTextIfChanged(el: HTMLElement, text: string): void {
+    if (el.textContent !== text) {
+      el.textContent = text;
+    }
+  }
+
+  private setBarScaleX(el: HTMLElement, ratio: number): void {
+    const clamped = Math.max(0, Math.min(1, ratio));
+    const quantized = Math.round(clamped * 400) / 400;
+    if (this.barRatioCache.get(el) === quantized) return;
+    this.barRatioCache.set(el, quantized);
+    el.style.transform = `scaleX(${quantized})`;
+  }
+
+  private updateGhostBar(el: HTMLElement, nextRatio: number, snap: boolean): void {
+    const clamped = Math.max(0, Math.min(1, nextRatio));
+    const quantized = Math.round(clamped * 400) / 400;
     if (snap) {
-      if (el.style.transition !== 'none') el.style.transition = 'none';
-      if (el.style.width !== widthStr) el.style.width = widthStr;
+      const prevRaf = this.ghostBarRafIds.get(el);
+      if (prevRaf !== undefined) {
+        window.cancelAnimationFrame(prevRaf);
+      }
+      el.classList.add('no-trans');
+      if (this.barRatioCache.get(el) !== quantized) {
+        this.barRatioCache.set(el, quantized);
+        el.style.transform = `scaleX(${quantized})`;
+      }
+      const rafId = window.requestAnimationFrame(() => {
+        this.ghostBarRafIds.delete(el);
+        el.classList.remove('no-trans');
+      });
+      this.ghostBarRafIds.set(el, rafId);
       return;
     }
-    if (el.style.transition === 'none') {
-      el.style.transition = '';
-      void el.offsetWidth;
-    }
-    if (el.style.width !== widthStr) {
-      el.style.width = widthStr;
+    if (this.barRatioCache.get(el) !== quantized) {
+      this.barRatioCache.set(el, quantized);
+      el.style.transform = `scaleX(${quantized})`;
     }
   }
 
@@ -801,38 +873,10 @@ export class AppView {
       this.engine.toggleAutoBreakthrough();
     });
 
-    const switchSideTab = (tab: SideTab): void => {
-      const tabChanged = this.activeTab !== tab;
-      if (tabChanged) this.playUiSfx('tab');
-      this.activeTab = tab;
-      if (this.mobilePane !== 'battle') {
-        this.mobilePane = tab;
-        this.shellEl.dataset.mobilePane = tab;
-        this.mobileNavEl.querySelectorAll<HTMLElement>('[data-mpane]').forEach((b) => {
-          b.classList.toggle('active', b.dataset.mpane === tab);
-        });
-      }
-      if (this.activeTab !== 'bag') {
-        this.closeAllPopovers();
-        this.inspectedEquipSlot = null;
-      }
-      if (this.activeTab !== 'skills') {
-        this.editingBuildSlot = null;
-      }
-      this.sideTabsEl.querySelectorAll('[data-tab]').forEach((b) => {
-        b.classList.toggle('active', (b as HTMLElement).dataset.tab === tab);
-      });
-      this.renderSidePanel();
-      this.lastPanelSig = this.computePanelSignature();
-      if (this.activeTab === 'bag') {
-        this.scheduleBagFitCheck();
-      }
-    };
-
     this.sideTabsEl.querySelectorAll<HTMLButtonElement>('[data-tab]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const tab = btn.dataset.tab as SideTab;
-        switchSideTab(tab);
+        this.switchSideTab(tab);
       });
     });
 
@@ -849,7 +893,7 @@ export class AppView {
           if (prevPane === 'battle' && this.activeTab === pane) {
             this.playUiSfx('tab');
           }
-          switchSideTab(pane);
+          this.switchSideTab(pane);
         } else {
           if (prevPane !== 'battle') this.playUiSfx('tab');
           this.closeAllPopovers();
@@ -857,6 +901,16 @@ export class AppView {
         this.updateBattleCanvasPause();
         window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
       });
+    });
+
+    this.bountyStripEl.addEventListener('click', (ev) => {
+      const btn = (ev.target as HTMLElement | null)?.closest<HTMLElement>('[data-claim-bounty]');
+      if (!btn) return;
+      const idx = Number(btn.dataset.claimBounty);
+      if (!Number.isInteger(idx) || idx < 0) return;
+      this.playUiSfx('click');
+      this.engine.claimBounty(idx);
+      this.renderBountyStrip(true);
     });
 
     document.addEventListener('pointerdown', this.handleDocumentPointerDown);
@@ -998,9 +1052,31 @@ export class AppView {
             Number.isInteger(idx) &&
             idx >= 0
           ) {
-            this.engine.reforgeEquippedAffix(slotRaw as EquipSlot, idx);
+            const res = this.engine.reforgeEquippedAffix(slotRaw as EquipSlot, idx) as {
+              ok: boolean;
+              tier?: AffixQualityTier;
+            };
+            if (res.ok && res.tier?.id === 'ji') {
+              this.lastJustRolledJi = {
+                slot: slotRaw as EquipSlot,
+                idx,
+                until: Date.now() + 700,
+              };
+              if (this.jiFlashTimerId !== null) {
+                window.clearTimeout(this.jiFlashTimerId);
+              }
+              this.jiFlashTimerId = window.setTimeout(() => {
+                this.jiFlashTimerId = null;
+                this.lastJustRolledJi = null;
+                this.sideBodyEl
+                  .querySelectorAll('.equip-affix-chip.just-rolled-ji')
+                  .forEach((el) => el.classList.remove('just-rolled-ji'));
+              }, 680);
+            } else {
+              this.lastJustRolledJi = null;
+            }
             this.renderSidePanel();
-            this.lastPanelSig = this.computePanelSignature();
+            this.lastPanelSig = this.computePanelSignature(true);
             this.scheduleBagFitCheck();
           }
         } else if (act === 'toggle-sets-expand') {
@@ -1061,16 +1137,18 @@ export class AppView {
         } else if (act === 'set-bulk-mode') {
           this.playUiSfx('click');
           this.bulkMode = id as BulkMode;
+          this.cachedBulkAffordKey = '';
           this.renderSidePanel();
-          this.lastPanelSig = this.computePanelSignature();
+          this.lastPanelSig = this.computePanelSignature(true);
         } else if (act === 'set-skill-sub') {
           if (this.skillSubTab !== (id as SkillSubTab)) this.playUiSfx('tab');
           this.skillSubTab = id as SkillSubTab;
+          this.cachedBulkAffordKey = '';
           if (this.skillSubTab !== 'active') {
             this.editingBuildSlot = null;
           }
           this.renderSidePanel();
-          this.lastPanelSig = this.computePanelSignature();
+          this.lastPanelSig = this.computePanelSignature(true);
         } else if (act === 'save-build-slot') {
           const idx = Number(id);
           if (Number.isInteger(idx) && idx >= 0 && idx <= 2) {
@@ -1122,8 +1200,9 @@ export class AppView {
         } else if (act === 'set-cult-sub') {
           if (this.cultivateSubTab !== (id as CultivateSubTab)) this.playUiSfx('tab');
           this.cultivateSubTab = id as CultivateSubTab;
+          this.cachedBulkAffordKey = '';
           this.renderSidePanel();
-          this.lastPanelSig = this.computePanelSignature();
+          this.lastPanelSig = this.computePanelSignature(true);
         } else if (act === 'avg-equipped-skills') {
           this.playUiSfx('upgrade');
           this.engine.upgradeEquippedSkillsAverage();
@@ -1223,6 +1302,35 @@ export class AppView {
       this.playUiSfx('click');
       this.engine.castSkillManual(btn.dataset.skillCast as ActiveSkillId);
     });
+  }
+
+  private switchSideTab(tab: SideTab, playSfx = true): void {
+    const tabChanged = this.activeTab !== tab;
+    if (tabChanged && playSfx) this.playUiSfx('tab');
+    this.activeTab = tab;
+    this.cachedBulkAffordKey = '';
+    if (this.mobilePane !== 'battle') {
+      this.mobilePane = tab;
+      this.shellEl.dataset.mobilePane = tab;
+      this.mobileNavEl.querySelectorAll<HTMLElement>('[data-mpane]').forEach((b) => {
+        b.classList.toggle('active', b.dataset.mpane === tab);
+      });
+    }
+    if (this.activeTab !== 'bag') {
+      this.closeAllPopovers();
+      this.inspectedEquipSlot = null;
+    }
+    if (this.activeTab !== 'skills') {
+      this.editingBuildSlot = null;
+    }
+    this.sideTabsEl.querySelectorAll('[data-tab]').forEach((b) => {
+      b.classList.toggle('active', (b as HTMLElement).dataset.tab === tab);
+    });
+    this.renderSidePanel();
+    this.lastPanelSig = this.computePanelSignature(true);
+    if (this.activeTab === 'bag') {
+      this.scheduleBagFitCheck();
+    }
   }
 
   private isPortraitPhone(): boolean {
@@ -1325,29 +1433,35 @@ export class AppView {
   syncAll(force = false): void {
     const { save, runtime, stats } = this.engine;
 
-    this.headerRealmEl.textContent = getRealmDisplay(save.playerLevel);
-    this.headerPowerEl.textContent = formatNum(stats.combatPower);
-    this.headerStonesEl.textContent = formatNum(save.stones);
-    this.headerHerbsEl.textContent = formatNum(save.herbs);
+    this.setTextIfChanged(this.headerRealmEl, getRealmDisplay(save.playerLevel));
+    this.setTextIfChanged(this.headerPowerEl, formatNum(stats.combatPower));
+    this.setTextIfChanged(this.headerStonesEl, formatNum(save.stones));
+    this.setTextIfChanged(this.headerHerbsEl, formatNum(save.herbs));
+
+    const isFever = (runtime.feverTimer ?? 0) > 0;
+    if (isFever !== this.lastIsFever) {
+      this.lastIsFever = isFever;
+      this.canvasWrapEl?.classList.toggle('is-fever', isFever);
+    }
+
     const badges = this.engine.getNavigationBadges();
     const availPts = getAvailableTalentPoints(save);
     const nextTalentPts = availPts > 0 ? `+${availPts}` : '';
-    if (this.talentPtsDotEl.textContent !== nextTalentPts) {
-      this.talentPtsDotEl.textContent = nextTalentPts;
-    }
+    this.setTextIfChanged(this.talentPtsDotEl, nextTalentPts);
     this.talentPtsDotEl.classList.toggle('has-pts', availPts > 0);
     const showAsc = badges.ascensionReady && badges.ascensionPoints > 0;
     const nextAscTxt = showAsc ? `可飞 +${formatNum(badges.ascensionPoints)}` : '';
-    if (this.talentAscTagEl.textContent !== nextAscTxt) {
-      this.talentAscTagEl.textContent = nextAscTxt;
-    }
+    this.setTextIfChanged(this.talentAscTagEl, nextAscTxt);
     this.talentAscTagEl.classList.toggle('visible', showAsc);
     this.talentAscTagEl.classList.toggle('is-record', showAsc && badges.ascensionIsRecord);
     this.talentBtnEl.classList.toggle('asc-record-glow', showAsc && badges.ascensionIsRecord);
     const nextTalentTip = showAsc
       ? `道果星图 · 兵解飞升\n当前可飞升获得 +${formatNum(badges.ascensionPoints)} 道果${badges.ascensionIsRecord ? '（含破纪录首通奖）' : ''}\n可用未分配星点：${availPts} 点`
       : `道果星图\n当前可用星点：${availPts} 点\n点击查看星图脉络与飞升进度`;
-    setElementTooltip(this.talentBtnEl, nextTalentTip);
+    if (nextTalentTip !== this.lastTalentTip) {
+      this.lastTalentTip = nextTalentTip;
+      setElementTooltip(this.talentBtnEl, nextTalentTip);
+    }
 
     this.towerBtnEl.classList.toggle('trial-ready', badges.trialsReady);
     this.towerReadyDotEl.classList.toggle('on', badges.trialsReady);
@@ -1359,9 +1473,7 @@ export class AppView {
     }
     const unseenAch = this.achievementModalOpen ? 0 : unseenAchRaw;
     const nextAchTxt = unseenAch > 0 ? `+${unseenAch}` : '';
-    if (this.achDotEl.textContent !== nextAchTxt) {
-      this.achDotEl.textContent = nextAchTxt;
-    }
+    this.setTextIfChanged(this.achDotEl, nextAchTxt);
     this.achDotEl.classList.toggle('has-pts', unseenAch > 0);
     this.syncCaveAndEncounterButtons(badges);
     this.syncStageStatusStrip();
@@ -1382,10 +1494,12 @@ export class AppView {
       Math.max(0, herbCleared - HERB_TRIALS.length) +
       Math.max(0, swordCleared - SWORD_TRIALS.length) +
       Math.max(0, huntCleared - HUNT_TRIALS.length);
-    this.towerProgTagEl.textContent =
+    this.setTextIfChanged(
+      this.towerProgTagEl,
       endlessTrialsCleared > 0
         ? `${totalTrialsCleared}/${totalTrialsFixed}+${endlessTrialsCleared}`
-        : `${totalTrialsCleared}/${totalTrialsFixed}`;
+        : `${totalTrialsCleared}/${totalTrialsFixed}`
+    );
     if (this.talentModalOpen && this.talentModal) {
       this.talentModal.syncHeaderMeta();
     }
@@ -1397,7 +1511,7 @@ export class AppView {
         this.syncSalvagePopoverCount();
       }
     }
-    this.soundBtnEl.textContent = save.soundEnabled ? '音效开' : '已静音';
+    this.setTextIfChanged(this.soundBtnEl, save.soundEnabled ? '音效开' : '已静音');
     this.soundBtnEl.classList.toggle('active', save.soundEnabled);
 
     const alive = getAliveEnemies(runtime.enemies);
@@ -1410,84 +1524,101 @@ export class AppView {
       const isRespawning = (ch.respawnTimer ?? 0) > 0;
       if (ch.mode === 'tower') {
         const tCfg = getTowerStageConfig(ch.stage);
-        this.realmTitleEl.textContent = tCfg.title;
-        this.floorTextEl.textContent = ch.autoNext
-          ? `连推第${ch.stage}重`
-          : ch.autoRepeat
-            ? `连刷#${roundIdx}`
-            : '至尊试炼';
-        this.waveBadgeEl.textContent = isRespawning
-          ? ch.autoNext
-            ? `下一重 · ${(ch.respawnTimer ?? 0).toFixed(1)}s`
-            : `Boss复活 · ${(ch.respawnTimer ?? 0).toFixed(1)}s`
-          : `镇妖 · ${Math.ceil(runtime.bossTimer)}s`;
+        this.setTextIfChanged(this.realmTitleEl, tCfg.title);
+        this.setTextIfChanged(
+          this.floorTextEl,
+          ch.autoNext ? `连推第${ch.stage}重` : ch.autoRepeat ? `连刷#${roundIdx}` : '至尊试炼'
+        );
+        this.setTextIfChanged(
+          this.waveBadgeEl,
+          isRespawning
+            ? ch.autoNext
+              ? `下一重 · ${(ch.respawnTimer ?? 0).toFixed(1)}s`
+              : `Boss复活 · ${(ch.respawnTimer ?? 0).toFixed(1)}s`
+            : `镇妖 · ${Math.ceil(runtime.bossTimer)}s`
+        );
       } else if (ch.mode === 'herb') {
         const hCfg = getHerbTrialConfig(ch.stage);
-        this.realmTitleEl.textContent = hCfg.title;
+        this.setTextIfChanged(this.realmTitleEl, hCfg.title);
         if (isRespawning) {
-          this.floorTextEl.textContent = ch.autoNext
-            ? `连推第${ch.stage}阶`
-            : ch.autoRepeat
-              ? `刷草第${roundIdx}轮`
-              : `妖潮 ${ch.wave}/${ch.totalWaves}`;
-          this.waveBadgeEl.textContent = ch.autoNext
-            ? `下一阶 · ${(ch.respawnTimer ?? 0).toFixed(1)}s`
-            : `Boss复活 · ${(ch.respawnTimer ?? 0).toFixed(1)}s`;
+          this.setTextIfChanged(
+            this.floorTextEl,
+            ch.autoNext
+              ? `连推第${ch.stage}阶`
+              : ch.autoRepeat
+                ? `刷草第${roundIdx}轮`
+                : `妖潮 ${ch.wave}/${ch.totalWaves}`
+          );
+          this.setTextIfChanged(
+            this.waveBadgeEl,
+            ch.autoNext
+              ? `下一阶 · ${(ch.respawnTimer ?? 0).toFixed(1)}s`
+              : `Boss复活 · ${(ch.respawnTimer ?? 0).toFixed(1)}s`
+          );
         } else {
-          this.floorTextEl.textContent = ch.autoNext
-            ? `连推#${ch.stage} · ${ch.wave}/${ch.totalWaves}`
-            : ch.autoRepeat
-              ? `刷草#${roundIdx} · ${ch.wave}/${ch.totalWaves}`
-              : `妖潮 ${ch.wave}/${ch.totalWaves}`;
-          this.waveBadgeEl.textContent = `护丹 · ${Math.ceil(runtime.bossTimer)}s`;
+          this.setTextIfChanged(
+            this.floorTextEl,
+            ch.autoNext
+              ? `连推#${ch.stage} · ${ch.wave}/${ch.totalWaves}`
+              : ch.autoRepeat
+                ? `刷草#${roundIdx} · ${ch.wave}/${ch.totalWaves}`
+                : `妖潮 ${ch.wave}/${ch.totalWaves}`
+          );
+          this.setTextIfChanged(this.waveBadgeEl, `护丹 · ${Math.ceil(runtime.bossTimer)}s`);
         }
       } else if (ch.mode === 'sword') {
         const sCfg = getSwordTrialConfig(ch.stage);
-        this.realmTitleEl.textContent = sCfg.title;
-        this.floorTextEl.textContent = ch.autoNext
-          ? `连推第${ch.stage}碑`
-          : ch.autoRepeat
-            ? `连刷#${roundIdx}`
-            : '20s斩碑';
-        this.waveBadgeEl.textContent = isRespawning
-          ? ch.autoNext
-            ? `下一碑 · ${(ch.respawnTimer ?? 0).toFixed(1)}s`
-            : `剑碑重铸 · ${(ch.respawnTimer ?? 0).toFixed(1)}s`
-          : `竞速 · ${Math.ceil(runtime.bossTimer)}s`;
+        this.setTextIfChanged(this.realmTitleEl, sCfg.title);
+        this.setTextIfChanged(
+          this.floorTextEl,
+          ch.autoNext ? `连推第${ch.stage}碑` : ch.autoRepeat ? `连刷#${roundIdx}` : '20s斩碑'
+        );
+        this.setTextIfChanged(
+          this.waveBadgeEl,
+          isRespawning
+            ? ch.autoNext
+              ? `下一碑 · ${(ch.respawnTimer ?? 0).toFixed(1)}s`
+              : `剑碑重铸 · ${(ch.respawnTimer ?? 0).toFixed(1)}s`
+            : `竞速 · ${Math.ceil(runtime.bossTimer)}s`
+        );
       } else {
         const uCfg = getHuntTrialConfig(ch.stage);
-        this.realmTitleEl.textContent = uCfg.title;
-        this.floorTextEl.textContent = ch.autoNext
-          ? `连推第${ch.stage}阶`
-          : ch.autoRepeat
-            ? `连刷#${roundIdx}`
-            : '双王绝境';
-        this.waveBadgeEl.textContent = isRespawning
-          ? ch.autoNext
-            ? `下一阶 · ${(ch.respawnTimer ?? 0).toFixed(1)}s`
-            : `双王复活 · ${(ch.respawnTimer ?? 0).toFixed(1)}s`
-          : `围猎 · ${Math.ceil(runtime.bossTimer)}s`;
+        this.setTextIfChanged(this.realmTitleEl, uCfg.title);
+        this.setTextIfChanged(
+          this.floorTextEl,
+          ch.autoNext ? `连推第${ch.stage}阶` : ch.autoRepeat ? `连刷#${roundIdx}` : '双王绝境'
+        );
+        this.setTextIfChanged(
+          this.waveBadgeEl,
+          isRespawning
+            ? ch.autoNext
+              ? `下一阶 · ${(ch.respawnTimer ?? 0).toFixed(1)}s`
+              : `双王复活 · ${(ch.respawnTimer ?? 0).toFixed(1)}s`
+            : `围猎 · ${Math.ceil(runtime.bossTimer)}s`
+        );
       }
       this.waveBadgeEl.classList.toggle('is-boss', true);
       this.waveBadgeEl.classList.toggle('is-boss-rush', false);
       this.waveBadgeEl.classList.toggle('is-leap', false);
       this.waveBadgeEl.classList.toggle('clickable', false);
       this.waveBadgeEl.disabled = true;
-      setElementTooltip(this.waveBadgeEl, '');
+      if (this.lastWaveTip !== '') {
+        this.lastWaveTip = '';
+        setElementTooltip(this.waveBadgeEl, '');
+      }
       this.floorPrevBtn.disabled = true;
       this.floorNextBtn.disabled = true;
       this.stageControlsEl.classList.add('in-trial');
       this.bossChallengeBtn.classList.remove('hidden');
       this.bossChallengeBtn.disabled = false;
-      this.bossChallengeBtn.textContent = ch.autoNext
-        ? '停止推关'
-        : ch.autoRepeat
-          ? '停止重刷'
-          : '退出试炼';
+      this.setTextIfChanged(
+        this.bossChallengeBtn,
+        ch.autoNext ? '停止推关' : ch.autoRepeat ? '停止重刷' : '退出试炼'
+      );
       if (this.lastRealmEcoSig !== 'trial') {
         this.lastRealmEcoSig = 'trial';
         this.realmEcoPillEl.classList.add('hidden');
-        this.realmEcoPillEl.textContent = '';
+        this.setTextIfChanged(this.realmEcoPillEl, '');
         setElementTooltip(this.realmEcoPillEl, '');
       }
     } else {
@@ -1508,7 +1639,7 @@ export class AppView {
         const counterLine = isEcoCounter
           ? `✓ 主脉「${ELEMENT_ROOTS[mainRoot].name}」克制本秘境（破灵障 +28% 伤害）`
           : `克制推荐：切换「${counterRoot.name}」为主脉可克制本秘境灵障`;
-        this.realmEcoPillEl.textContent = `${elemMeta.glyph}灵 · ${setTags}UP`;
+        this.setTextIfChanged(this.realmEcoPillEl, `${elemMeta.glyph}灵 · ${setTags}UP`);
         this.realmEcoPillEl.style.setProperty('--eco-col', elemMeta.color);
         this.realmEcoPillEl.style.color = elemMeta.color;
         this.realmEcoPillEl.style.borderColor = `${elemMeta.color}66`;
@@ -1524,33 +1655,40 @@ export class AppView {
       const leapDelta = runtime.lastLeapDelta ?? 0;
       const isLeap = isTransition && transMode === 'leap' && leapDelta > 1;
       const bossRush = Boolean(save.bossRush);
-      const fastClimbActive = isAscensionFastClimbFloor(save, stats, save.floor);
-      const fastTag = fastClimbActive ? '疾行 · ' : '';
+      const fastClimbSig = `${save.floor}:${save.maxFloor}:${save.ascensionCount}:${stats.combatPower.mag}`;
+      if (fastClimbSig !== this.lastFastClimbSig) {
+        this.lastFastClimbSig = fastClimbSig;
+        this.lastFastClimbActive = isAscensionFastClimbFloor(save, stats, save.floor);
+      }
+      const fastTag = this.lastFastClimbActive ? '疾行 · ' : '';
       const canClickToBoss =
         !bossRush && !isTransition && !hasBoss && save.wave < 5 && runtime.recoveringTimer <= 0;
-      this.realmTitleEl.textContent = theme.name;
-      this.floorTextEl.textContent = `第 ${save.floor} 层`;
-      this.waveBadgeEl.textContent = isTransition
-        ? isLeap
-          ? `跃层 +${leapDelta} · ${(runtime.floorTransitionTimer ?? 0).toFixed(1)}s`
-          : transMode === 'repeat'
-            ? bossRush
-              ? `连刷妖王 · ${(runtime.floorTransitionTimer ?? 0).toFixed(1)}s`
-              : `重整妖潮 · ${(runtime.floorTransitionTimer ?? 0).toFixed(1)}s`
-            : transMode === 'wave'
-              ? save.wave === 5
-                ? `${fastTag}妖王现身中`
-                : `${fastTag}波次 ${save.wave}/4`
-              : bossRush
-                ? `${fastTag}直挑新层 · ${(runtime.floorTransitionTimer ?? 0).toFixed(1)}s`
-                : `${fastTag}踏入新层 · ${(runtime.floorTransitionTimer ?? 0).toFixed(1)}s`
-        : bossRush
-          ? hasBoss
-            ? `直挑妖王 · ${Math.ceil(runtime.bossTimer)}s`
-            : `直挑妖王 · ${alive.length}敌`
-          : hasBoss
-            ? `${fastTag}妖王 · ${Math.ceil(runtime.bossTimer)}s`
-            : `${fastTag}波次 ${save.wave}/4`;
+      this.setTextIfChanged(this.realmTitleEl, theme.name);
+      this.setTextIfChanged(this.floorTextEl, `第 ${save.floor} 层`);
+      this.setTextIfChanged(
+        this.waveBadgeEl,
+        isTransition
+          ? isLeap
+            ? `跃层 +${leapDelta} · ${(runtime.floorTransitionTimer ?? 0).toFixed(1)}s`
+            : transMode === 'repeat'
+              ? bossRush
+                ? `连刷妖王 · ${(runtime.floorTransitionTimer ?? 0).toFixed(1)}s`
+                : `重整妖潮 · ${(runtime.floorTransitionTimer ?? 0).toFixed(1)}s`
+              : transMode === 'wave'
+                ? save.wave === 5
+                  ? `${fastTag}妖王现身中`
+                  : `${fastTag}波次 ${save.wave}/4`
+                : bossRush
+                  ? `${fastTag}直挑新层 · ${(runtime.floorTransitionTimer ?? 0).toFixed(1)}s`
+                  : `${fastTag}踏入新层 · ${(runtime.floorTransitionTimer ?? 0).toFixed(1)}s`
+          : bossRush
+            ? hasBoss
+              ? `直挑妖王 · ${Math.ceil(runtime.bossTimer)}s`
+              : `直挑妖王 · ${alive.length}敌`
+            : hasBoss
+              ? `${fastTag}妖王 · ${Math.ceil(runtime.bossTimer)}s`
+              : `${fastTag}波次 ${save.wave}/4`
+      );
       this.waveBadgeEl.classList.toggle('is-leap', isLeap);
       this.waveBadgeEl.classList.toggle('is-boss-rush', !isLeap && bossRush);
       this.waveBadgeEl.classList.toggle(
@@ -1559,14 +1697,15 @@ export class AppView {
       );
       this.waveBadgeEl.classList.toggle('clickable', canClickToBoss);
       this.waveBadgeEl.disabled = !canClickToBoss;
-      setElementTooltip(
-        this.waveBadgeEl,
-        canClickToBoss
-          ? '点击立即跳过当前小怪波次，直接挑战本层妖王'
-          : bossRush
-            ? '直挑妖王已开启：跳过小怪波次直接迎战每层妖王'
-            : ''
-      );
+      const nextWaveTip = canClickToBoss
+        ? '点击立即跳过当前小怪波次，直接挑战本层妖王'
+        : bossRush
+          ? '直挑妖王已开启：跳过小怪波次直接迎战每层妖王'
+          : '';
+      if (nextWaveTip !== this.lastWaveTip) {
+        this.lastWaveTip = nextWaveTip;
+        setElementTooltip(this.waveBadgeEl, nextWaveTip);
+      }
       this.floorPrevBtn.disabled = save.floor <= 1;
       this.floorNextBtn.disabled = save.floor >= save.maxFloor;
       this.stageControlsEl.classList.remove('in-trial');
@@ -1574,29 +1713,32 @@ export class AppView {
       this.bossChallengeBtn.disabled = true;
     }
     this.autoAdvBtn.classList.toggle('active', save.autoAdvance);
-    this.autoAdvBtn.textContent = save.autoAdvance ? '自动冲层' : '稳健挂机';
+    this.setTextIfChanged(this.autoAdvBtn, save.autoAdvance ? '自动冲层' : '稳健挂机');
     this.autoAdvBtn.setAttribute('aria-pressed', String(save.autoAdvance));
-    setElementTooltip(
-      this.autoAdvBtn,
-      save.autoAdvance
-        ? '已开启自动冲层：击败妖王后自动进入下一层（战力碾压时自动连跃多层）；点击切换为原地稳健挂机'
-        : '当前已暂停自动冲层：击败妖王后留在本层循环挂机；点击开启自动冲层'
-    );
+    const nextAutoAdvTip = save.autoAdvance
+      ? '已开启自动冲层：击败妖王后自动进入下一层（战力碾压时自动连跃多层）；点击切换为原地稳健挂机'
+      : '当前已暂停自动冲层：击败妖王后留在本层循环挂机；点击开启自动冲层';
+    if (nextAutoAdvTip !== this.lastAutoAdvTip) {
+      this.lastAutoAdvTip = nextAutoAdvTip;
+      setElementTooltip(this.autoAdvBtn, nextAutoAdvTip);
+    }
     const bossRushOn = Boolean(save.bossRush);
     this.bossRushBtnEl.classList.toggle('active', bossRushOn);
     this.bossRushBtnEl.setAttribute('aria-pressed', String(bossRushOn));
 
-    const hpPct = Math.max(0, Math.min(100, decRatio(runtime.playerHp, stats.maxHp, 1) * 100));
-    const shieldPct = Math.max(0, Math.min(100, decRatio(runtime.playerShield, stats.maxHp, 1) * 100));
-    this.playerHpTextEl.textContent =
+    const hpRatio = Math.max(0, Math.min(1, decRatio(runtime.playerHp, stats.maxHp, 1)));
+    const shieldRatio = Math.max(0, Math.min(1, decRatio(runtime.playerShield, stats.maxHp, 1)));
+    this.setTextIfChanged(
+      this.playerHpTextEl,
       runtime.playerShield.gt(0)
         ? `${formatNum(runtime.playerHp)} / ${formatNum(stats.maxHp)} (+${formatNum(runtime.playerShield)})`
-        : `${formatNum(runtime.playerHp)} / ${formatNum(stats.maxHp)}`;
-    this.playerHpFillEl.style.width = `${hpPct}%`;
-    const snapPlayerGhost = this.lastPlayerHpPct < 0 || hpPct > this.lastPlayerHpPct;
-    this.updateGhostBar(this.playerHpGhostEl, hpPct, snapPlayerGhost);
-    this.lastPlayerHpPct = hpPct;
-    this.playerShieldFillEl.style.width = `${shieldPct}%`;
+        : `${formatNum(runtime.playerHp)} / ${formatNum(stats.maxHp)}`
+    );
+    this.setBarScaleX(this.playerHpFillEl, hpRatio);
+    const snapPlayerGhost = this.lastPlayerHpRatio < 0 || hpRatio > this.lastPlayerHpRatio;
+    this.updateGhostBar(this.playerHpGhostEl, hpRatio, snapPlayerGhost);
+    this.lastPlayerHpRatio = hpRatio;
+    this.setBarScaleX(this.playerShieldFillEl, shieldRatio);
 
     const qiReq = getQiRequired(save.playerLevel, save.tribulationStage);
     const atCap = isAtTribulationCap(save.playerLevel, save.tribulationStage);
@@ -1604,15 +1746,18 @@ export class AppView {
     this.syncGuideStrip(canBreak, badges.bagUpgrades);
     const breakCfg = getBreakthroughConfig(save.playerLevel, save.breakthroughFailStreak ?? 0);
     const ratePct = Math.round(breakCfg.successRate * 100);
-    const qiPct = Math.min(100, decRatio(save.qi, qiReq, 1) * 100);
-    this.qiTextEl.textContent = `${formatNum(save.qi)} / ${formatNum(qiReq)}`;
-    this.qiFillEl.style.width = `${qiPct}%`;
+    const qiRatio = Math.max(0, Math.min(1, decRatio(save.qi, qiReq, 1)));
+    this.setTextIfChanged(this.qiTextEl, `${formatNum(save.qi)} / ${formatNum(qiReq)}`);
+    this.setBarScaleX(this.qiFillEl, qiRatio);
     this.qiTrackEl.classList.toggle('is-full', canBreak);
-    this.miniHpFillEl.style.width = `${hpPct}%`;
-    this.miniQiFillEl.style.width = `${qiPct}%`;
-    this.miniFloorBtn.textContent = ch
-      ? `${this.realmTitleEl.textContent} · ${this.floorTextEl.textContent}`
-      : `第 ${save.floor} 层 · ${getSecretRealmTheme(save.floor).name} ▾`;
+    this.setBarScaleX(this.miniHpFillEl, hpRatio);
+    this.setBarScaleX(this.miniQiFillEl, qiRatio);
+    this.setTextIfChanged(
+      this.miniFloorBtn,
+      ch
+        ? `${this.realmTitleEl.textContent} · ${this.floorTextEl.textContent}`
+        : `第 ${save.floor} 层 · ${getSecretRealmTheme(save.floor).name} ▾`
+    );
     this.miniFloorBtn.disabled = ch !== null;
     (this.floorTextEl as HTMLButtonElement).disabled = ch !== null;
     this.breakthroughBtn.disabled = !canBreak;
@@ -1626,27 +1771,21 @@ export class AppView {
         this.breakthroughBtn.innerHTML = nextHtml;
       }
       const miniTxt = canBreak ? `${mainText} ${ratePct}%` : `蓄劫 ${ratePct}%`;
-      if (this.miniBreakBtn.textContent !== miniTxt) {
-        this.miniBreakBtn.textContent = miniTxt;
-      }
+      this.setTextIfChanged(this.miniBreakBtn, miniTxt);
     } else {
       const text = `Lv.${save.playerLevel}`;
-      if (this.breakthroughBtn.textContent !== text) {
-        this.breakthroughBtn.textContent = text;
-      }
-      if (this.miniBreakBtn.textContent !== text) {
-        this.miniBreakBtn.textContent = text;
-      }
+      this.setTextIfChanged(this.breakthroughBtn, text);
+      this.setTextIfChanged(this.miniBreakBtn, text);
     }
 
     const autoUnlocked =
       save.playerLevel >= AUTO_BREAKTHROUGH_UNLOCK_LEVEL || (save.ascensionCount ?? 0) > 0;
     this.autoBreakBtn.classList.toggle('hidden', !autoUnlocked);
     this.autoBreakBtn.classList.toggle('active', save.autoBreakthrough);
-    this.autoBreakBtn.textContent = save.autoBreakthrough ? '自动:开' : '自动:关';
+    this.setTextIfChanged(this.autoBreakBtn, save.autoBreakthrough ? '自动:开' : '自动:关');
 
     if (primary) {
-      const eHpPct = Math.max(0, Math.min(100, decRatio(primary.hp, primary.maxHp, 1) * 100));
+      const eHpRatio = Math.max(0, Math.min(1, decRatio(primary.hp, primary.maxHp, 1)));
       const rMeta = MONSTER_RARITIES[primary.monsterRarity];
       const tag =
         primary.monsterRarity === 'sovereign'
@@ -1660,10 +1799,15 @@ export class AppView {
                 : primary.monsterRarity === 'elite'
                   ? '【精英】'
                   : '';
-      this.enemyNameEl.textContent = primary.isBoss
-        ? `${tag}${primary.name}`
-        : `${tag}${primary.name} Lv.${primary.level}`;
-      this.enemyNameEl.style.color = primary.isMutant ? '#74fff0' : primary.isBoss ? rMeta.color : '';
+      this.setTextIfChanged(
+        this.enemyNameEl,
+        primary.isBoss ? `${tag}${primary.name}` : `${tag}${primary.name} Lv.${primary.level}`
+      );
+      const nextEnemyColor = primary.isMutant ? '#74fff0' : primary.isBoss ? rMeta.color : '';
+      if (nextEnemyColor !== this.lastEnemyNameColor) {
+        this.lastEnemyNameColor = nextEnemyColor;
+        this.enemyNameEl.style.color = nextEnemyColor;
+      }
       this.enemyNameEl.classList.toggle('is-boss', primary.isBoss);
       const statusTags: string[] = [];
       if (primary.freezeTimer > 0) statusTags.push('冰封');
@@ -1672,19 +1816,22 @@ export class AppView {
       if ((primary.mistActiveTimer ?? 0) > 0) statusTags.push('妖雾');
       else if (primary.frenzyActive) statusTags.push('狂暴');
       if (alive.length > 1) statusTags.push(`余 ${alive.length} 只`);
-      this.enemySubEl.textContent = statusTags.join(' · ');
+      this.setTextIfChanged(this.enemySubEl, statusTags.join(' · '));
 
       const hasEnemyShield = Boolean(
         primary.shield && primary.maxShield && primary.shield.gt(0) && primary.maxShield.gt(0)
       );
-      const eShieldPct = hasEnemyShield
-        ? Math.max(0, Math.min(100, decRatio(primary.shield!, primary.maxShield!, 1) * 100))
+      const eShieldRatio = hasEnemyShield
+        ? Math.max(0, Math.min(1, decRatio(primary.shield!, primary.maxShield!, 1)))
         : 0;
-      this.enemyShieldFillEl.style.width = `${eShieldPct}%`;
-      this.enemyHpTextEl.textContent = hasEnemyShield
-        ? `${formatNum(primary.hp)} / ${formatNum(primary.maxHp)} (盾 ${formatNum(primary.shield!)})`
-        : `${formatNum(primary.hp)} / ${formatNum(primary.maxHp)}`;
-      this.enemyHpFillEl.style.width = `${eHpPct}%`;
+      this.setBarScaleX(this.enemyShieldFillEl, eShieldRatio);
+      this.setTextIfChanged(
+        this.enemyHpTextEl,
+        hasEnemyShield
+          ? `${formatNum(primary.hp)} / ${formatNum(primary.maxHp)} (盾 ${formatNum(primary.shield!)})`
+          : `${formatNum(primary.hp)} / ${formatNum(primary.maxHp)}`
+      );
+      this.setBarScaleX(this.enemyHpFillEl, eHpRatio);
 
       const traits = primary.traits ?? [];
       const traitsSig =
@@ -1733,65 +1880,92 @@ export class AppView {
         }
       }
       const enemyChanged = this.lastPrimaryEnemyId !== primary.id;
-      const snapEnemyGhost = enemyChanged || this.lastEnemyHpPct < 0 || eHpPct > this.lastEnemyHpPct;
-      this.updateGhostBar(this.enemyHpGhostEl, eHpPct, snapEnemyGhost);
+      const snapEnemyGhost =
+        enemyChanged || this.lastEnemyHpRatio < 0 || eHpRatio > this.lastEnemyHpRatio;
+      this.updateGhostBar(this.enemyHpGhostEl, eHpRatio, snapEnemyGhost);
       this.lastPrimaryEnemyId = primary.id;
-      this.lastEnemyHpPct = eHpPct;
+      this.lastEnemyHpRatio = eHpRatio;
     } else if (ch && (ch.respawnTimer ?? 0) > 0) {
-      this.enemyNameEl.textContent = ch.autoNext ? `即将迎战第 ${ch.stage} 阶` : '秘境妖潮重聚中';
-      this.enemyNameEl.style.color = ch.autoNext ? '#f4d38d' : '#82d99b';
+      this.setTextIfChanged(
+        this.enemyNameEl,
+        ch.autoNext ? `即将迎战第 ${ch.stage} 阶` : '秘境妖潮重聚中'
+      );
+      const nextColor = ch.autoNext ? '#f4d38d' : '#82d99b';
+      if (nextColor !== this.lastEnemyNameColor) {
+        this.lastEnemyNameColor = nextColor;
+        this.enemyNameEl.style.color = nextColor;
+      }
       this.enemyNameEl.classList.remove('is-boss');
-      this.enemySubEl.textContent = `${(ch.respawnTimer ?? 0).toFixed(1)}s 后${ch.autoNext ? '开战' : '刷新'}`;
-      this.enemyHpTextEl.textContent = ch.autoNext ? '自动连推过渡' : 'Boss复活等待';
-      this.enemyHpFillEl.style.width = '0%';
-      this.enemyShieldFillEl.style.width = '0%';
+      this.setTextIfChanged(
+        this.enemySubEl,
+        `${(ch.respawnTimer ?? 0).toFixed(1)}s 后${ch.autoNext ? '开战' : '刷新'}`
+      );
+      this.setTextIfChanged(
+        this.enemyHpTextEl,
+        ch.autoNext ? '自动连推过渡' : 'Boss复活等待'
+      );
+      this.setBarScaleX(this.enemyHpFillEl, 0);
+      this.setBarScaleX(this.enemyShieldFillEl, 0);
       if (this.lastBossTraitsSig !== 'none') {
         this.lastBossTraitsSig = 'none';
         this.bossTraitsRowEl.classList.add('hidden');
         this.bossTraitsRowEl.innerHTML = '';
       }
-      this.updateGhostBar(this.enemyHpGhostEl, 0, this.lastEnemyHpPct <= 0);
+      this.updateGhostBar(this.enemyHpGhostEl, 0, this.lastEnemyHpRatio <= 0);
       this.lastPrimaryEnemyId = null;
-      this.lastEnemyHpPct = 0;
+      this.lastEnemyHpRatio = 0;
     } else if (!ch && (runtime.floorTransitionTimer ?? 0) > 0) {
       const mode = runtime.floorTransitionMode;
       const leapDelta = runtime.lastLeapDelta ?? 0;
       const isLeap = mode === 'leap' && leapDelta > 1;
-      this.enemyNameEl.textContent = isLeap
-        ? `碾压跃层 +${leapDelta} · 第 ${save.floor} 层`
-        : mode === 'repeat'
-          ? save.bossRush
-            ? `妖王重聚 · 第 ${save.floor} 层`
-            : `重整妖潮 · 第 ${save.floor} 层`
-          : mode === 'wave'
-            ? save.wave === 5
-              ? `第 ${save.floor} 层妖王现身中`
-              : `第 ${save.floor} 层 · 波次 ${save.wave}/4`
-            : `踏入第 ${save.floor} 层`;
-      this.enemyNameEl.style.color = isLeap ? '#ffe89c' : mode === 'repeat' ? '#82d99b' : '#f4d38d';
+      this.setTextIfChanged(
+        this.enemyNameEl,
+        isLeap
+          ? `碾压跃层 +${leapDelta} · 第 ${save.floor} 层`
+          : mode === 'repeat'
+            ? save.bossRush
+              ? `妖王重聚 · 第 ${save.floor} 层`
+              : `重整妖潮 · 第 ${save.floor} 层`
+            : mode === 'wave'
+              ? save.wave === 5
+                ? `第 ${save.floor} 层妖王现身中`
+                : `第 ${save.floor} 层 · 波次 ${save.wave}/4`
+              : `踏入第 ${save.floor} 层`
+      );
+      const nextColor = isLeap ? '#ffe89c' : mode === 'repeat' ? '#82d99b' : '#f4d38d';
+      if (nextColor !== this.lastEnemyNameColor) {
+        this.lastEnemyNameColor = nextColor;
+        this.enemyNameEl.style.color = nextColor;
+      }
       this.enemyNameEl.classList.remove('is-boss');
-      this.enemySubEl.textContent = `${(runtime.floorTransitionTimer ?? 0).toFixed(1)}s 后遇敌`;
-      this.enemyHpTextEl.textContent = isLeap
-        ? `实力碾压，连跃 ${leapDelta} 层`
-        : mode === 'repeat'
-          ? save.bossRush
-            ? '同层妖王再临中'
-            : '同层妖潮重聚中'
-          : mode === 'wave'
-            ? '下波妖兽来袭'
-            : '御剑前行中';
-      this.enemyHpFillEl.style.width = '0%';
-      this.enemyShieldFillEl.style.width = '0%';
+      this.setTextIfChanged(
+        this.enemySubEl,
+        `${(runtime.floorTransitionTimer ?? 0).toFixed(1)}s 后遇敌`
+      );
+      this.setTextIfChanged(
+        this.enemyHpTextEl,
+        isLeap
+          ? `实力碾压，连跃 ${leapDelta} 层`
+          : mode === 'repeat'
+            ? save.bossRush
+              ? '同层妖王再临中'
+              : '同层妖潮重聚中'
+            : mode === 'wave'
+              ? '下波妖兽来袭'
+              : '御剑前行中'
+      );
+      this.setBarScaleX(this.enemyHpFillEl, 0);
+      this.setBarScaleX(this.enemyShieldFillEl, 0);
       if (this.lastBossTraitsSig !== 'none') {
         this.lastBossTraitsSig = 'none';
         this.bossTraitsRowEl.classList.add('hidden');
         this.bossTraitsRowEl.innerHTML = '';
       }
-      this.updateGhostBar(this.enemyHpGhostEl, 0, this.lastEnemyHpPct <= 0);
+      this.updateGhostBar(this.enemyHpGhostEl, 0, this.lastEnemyHpRatio <= 0);
       this.lastPrimaryEnemyId = null;
-      this.lastEnemyHpPct = 0;
+      this.lastEnemyHpRatio = 0;
     }
-    this.dpsTextEl.textContent = `秒伤 ${formatNum(runtime.dpsSample)}`;
+    this.setTextIfChanged(this.dpsTextEl, `秒伤 ${formatNum(runtime.dpsSample)}`);
 
     const anyModalOpen = this.isAnyModalOpen();
     const isPortraitPhone = this.isPortraitPhone();
@@ -1799,6 +1973,7 @@ export class AppView {
     const sideHidden = anyModalOpen || this.disguised || (isPortraitPhone && this.mobilePane === 'battle');
 
     if (!stageHidden || force) {
+      this.renderBountyStrip(force);
       this.renderSkillBar();
       this.renderLogs(force);
       this.renderQuickBuildStrip(force);
@@ -1820,7 +1995,7 @@ export class AppView {
         const throttleMs = window.innerWidth <= 960 || this.isLandscapeHandheld() ? 550 : 300;
         const backgroundThrottled = !immediate && now - this.lastSideAutoRenderAt < throttleMs;
         if (!backgroundThrottled) {
-          const sig = this.computePanelSignature();
+          const sig = this.computePanelSignature(immediate);
           if (immediate || sig !== this.lastPanelSig) {
             this.lastPanelSig = sig;
             this.lastSideAutoRenderAt = now;
@@ -1832,8 +2007,7 @@ export class AppView {
             const forgeBtn = this.sideBodyEl.querySelector<HTMLButtonElement>('[data-act="forge"]');
             if (forgeBtn) {
               const forgeCost = this.engine.getForgeBatchCost(1);
-              const nextForgeTxt = `炼宝·${formatNum(forgeCost)}`;
-              if (forgeBtn.textContent !== nextForgeTxt) forgeBtn.textContent = nextForgeTxt;
+              this.setTextIfChanged(forgeBtn, `炼宝·${formatNum(forgeCost)}`);
               const disabled = save.stones.lt(forgeCost);
               if (forgeBtn.disabled !== disabled) forgeBtn.disabled = disabled;
               setElementTooltip(forgeBtn, `单次炼宝 · 消耗 ${formatNum(forgeCost)} 灵石`);
@@ -1855,8 +2029,12 @@ export class AppView {
       if (this.activeTab === 'cultivate' && this.cultivateSubTab === 'pills') {
         const herbEl = this.sideBodyEl.querySelector<HTMLElement>('.accent-herb');
         if (herbEl) {
-          const nextHerbTxt = `灵草 ${formatNum(save.herbs)}`;
-          if (herbEl.textContent !== nextHerbTxt) herbEl.textContent = nextHerbTxt;
+          this.setTextIfChanged(herbEl, `灵草 ${formatNum(save.herbs)}`);
+        }
+      } else if (this.activeTab === 'refine') {
+        const killsEl = this.sideBodyEl.querySelector<HTMLElement>('[data-live-total-kills]');
+        if (killsEl) {
+          this.setTextIfChanged(killsEl, formatNum(save.totalKills));
         }
       }
     }
@@ -1923,7 +2101,8 @@ export class AppView {
           const lv = save.skills[id] ?? 0;
           const cd = runtime.skillCooldowns[id] ?? 0;
           const effCd = def.cooldown * (1 - stats.cdReduce);
-          const pct = effCd > 0 ? Math.min(100, (cd / effCd) * 100) : 0;
+          const ratio = effCd > 0 ? Math.max(0, Math.min(1, cd / effCd)) : 0;
+          const quantRatio = Math.round(ratio * 400) / 400;
           const cooling = cd > 0;
           if (!this.prevSkillCooling.has(id)) {
             this.prevSkillCooling.set(id, cooling);
@@ -1935,59 +2114,86 @@ export class AppView {
                 <span class="skill-pill-name">${def.name}</span>
                 <span class="skill-pill-meta mono">${cooling ? `${cd.toFixed(1)}s` : `Lv.${lv}`}</span>
               </span>
-              <span class="skill-cd-mask" style="height:${pct}%"></span>
+              <span class="skill-cd-mask" style="transform:scaleY(${quantRatio})"></span>
             </button>
           `;
         })
         .join('');
+
+      this.skillSlotRefs = [];
+      this.skillBarEl.querySelectorAll<HTMLButtonElement>('[data-skill-cast]').forEach((btn) => {
+        const id = btn.dataset.skillCast as ActiveSkillId;
+        const def = SKILLS[id];
+        if (!def) return;
+        const lv = save.skills[id] ?? 0;
+        const cd = runtime.skillCooldowns[id] ?? 0;
+        const effCd = def.cooldown * (1 - stats.cdReduce);
+        const ratio = effCd > 0 ? Math.max(0, Math.min(1, cd / effCd)) : 0;
+        const quantRatio = Math.round(ratio * 400) / 400;
+        const cooling = cd > 0;
+        this.skillSlotRefs.push({
+          id,
+          btn,
+          maskEl: btn.querySelector<HTMLElement>('.skill-cd-mask'),
+          metaEl: btn.querySelector<HTMLElement>('.skill-pill-meta'),
+          lastCdStr: cooling ? `${cd.toFixed(1)}s` : `Lv.${lv}`,
+          lastRatio: quantRatio,
+          lastReady: !cooling,
+        });
+      });
+      return;
     }
 
-    const btns = this.skillBarEl.querySelectorAll<HTMLButtonElement>('[data-skill-cast]');
-    btns.forEach((btn) => {
-      const id = btn.dataset.skillCast as ActiveSkillId;
-      const def = SKILLS[id];
-      if (!def) return;
-      const lv = save.skills[id] ?? 0;
-      const cd = runtime.skillCooldowns[id] ?? 0;
+    for (const ref of this.skillSlotRefs) {
+      const def = SKILLS[ref.id];
+      if (!def) continue;
+      const lv = save.skills[ref.id] ?? 0;
+      const cd = runtime.skillCooldowns[ref.id] ?? 0;
       const effCd = def.cooldown * (1 - stats.cdReduce);
-      const pct = effCd > 0 ? Math.min(100, (cd / effCd) * 100) : 0;
+      const ratio = effCd > 0 ? Math.max(0, Math.min(1, cd / effCd)) : 0;
+      const quantRatio = Math.round(ratio * 400) / 400;
       const cooling = cd > 0;
-      const wasCooling = this.prevSkillCooling.get(id);
+      const ready = !cooling;
+      const wasCooling = this.prevSkillCooling.get(ref.id);
 
-      btn.classList.toggle('skill-ready', !cooling);
-      btn.classList.toggle('is-cooling', cooling);
-      if (btn.disabled !== cooling) btn.disabled = cooling;
+      if (ready !== ref.lastReady) {
+        ref.lastReady = ready;
+        ref.btn.classList.toggle('skill-ready', ready);
+        ref.btn.classList.toggle('is-cooling', cooling);
+        if (ref.btn.disabled !== cooling) ref.btn.disabled = cooling;
+      }
 
-      if (wasCooling === true && !cooling) {
-        const oldTid = this.skillReadyTimers.get(id);
+      if (wasCooling === true && ready) {
+        const oldTid = this.skillReadyTimers.get(ref.id);
         if (oldTid !== undefined) window.clearTimeout(oldTid);
-        btn.classList.add('just-ready');
+        ref.btn.classList.add('just-ready');
+        const btnRef = ref.btn;
+        const idRef = ref.id;
         const tid = window.setTimeout(() => {
-          this.skillReadyTimers.delete(id);
-          btn.classList.remove('just-ready');
+          this.skillReadyTimers.delete(idRef);
+          btnRef.classList.remove('just-ready');
         }, 420);
-        this.skillReadyTimers.set(id, tid);
-      } else if (cooling && btn.classList.contains('just-ready')) {
-        const oldTid = this.skillReadyTimers.get(id);
+        this.skillReadyTimers.set(ref.id, tid);
+      } else if (cooling && ref.btn.classList.contains('just-ready')) {
+        const oldTid = this.skillReadyTimers.get(ref.id);
         if (oldTid !== undefined) {
           window.clearTimeout(oldTid);
-          this.skillReadyTimers.delete(id);
+          this.skillReadyTimers.delete(ref.id);
         }
-        btn.classList.remove('just-ready');
+        ref.btn.classList.remove('just-ready');
       }
-      this.prevSkillCooling.set(id, cooling);
+      this.prevSkillCooling.set(ref.id, cooling);
 
-      const maskEl = btn.querySelector<HTMLElement>('.skill-cd-mask');
-      if (maskEl) {
-        const nextH = `${pct}%`;
-        if (maskEl.style.height !== nextH) maskEl.style.height = nextH;
+      if (ref.maskEl && quantRatio !== ref.lastRatio) {
+        ref.lastRatio = quantRatio;
+        ref.maskEl.style.transform = `scaleY(${quantRatio})`;
       }
-      const metaEl = btn.querySelector<HTMLElement>('.skill-pill-meta');
-      if (metaEl) {
-        const nextMeta = cooling ? `${cd.toFixed(1)}s` : `Lv.${lv}`;
-        if (metaEl.textContent !== nextMeta) metaEl.textContent = nextMeta;
+      const nextMeta = cooling ? `${cd.toFixed(1)}s` : `Lv.${lv}`;
+      if (ref.metaEl && nextMeta !== ref.lastCdStr) {
+        ref.lastCdStr = nextMeta;
+        ref.metaEl.textContent = nextMeta;
       }
-    });
+    }
   }
 
   private syncNavigationBadges(badges: ReturnType<GameEngine['getNavigationBadges']>): void {
@@ -2256,8 +2462,15 @@ export class AppView {
     );
     if (activeBtn) {
       activeBtn.classList.remove('just-applied');
-      void activeBtn.offsetWidth;
-      activeBtn.classList.add('just-applied');
+      if (this.pendingQuickBuildRafId !== null) {
+        window.cancelAnimationFrame(this.pendingQuickBuildRafId);
+      }
+      this.pendingQuickBuildRafId = window.requestAnimationFrame(() => {
+        this.pendingQuickBuildRafId = null;
+        if (activeBtn.isConnected) {
+          activeBtn.classList.add('just-applied');
+        }
+      });
     }
   }
 
@@ -2350,17 +2563,13 @@ export class AppView {
     this.logPanelEl.classList.toggle('expanded', this.logExpanded);
     this.logPanelEl.classList.toggle('meter-open', this.meterOpen);
     const nextBtnText = this.logExpanded ? '收起' : `展开(${totalCount})`;
-    if (this.logToggleBtn.textContent !== nextBtnText) {
-      this.logToggleBtn.textContent = nextBtnText;
-    }
+    this.setTextIfChanged(this.logToggleBtn, nextBtnText);
     const nextTitle = this.meterOpen
       ? '斗法伤害统计'
       : this.logExpanded
         ? `问道手记 · 近 ${logs.length} 条`
         : '问道手记';
-    if (this.logTitleEl.textContent !== nextTitle) {
-      this.logTitleEl.textContent = nextTitle;
-    }
+    this.setTextIfChanged(this.logTitleEl, nextTitle);
     const sig = `${this.logExpanded ? '1' : '0'}:${totalCount}:${logs.map((l) => l.id).join(',')}`;
     if (!force && sig === this.lastLogSig) return;
     this.lastLogSig = sig;
@@ -2376,9 +2585,10 @@ export class AppView {
       .join('');
   }
 
-  private computePanelSignature(): string {
+  private computePanelSignature(forceBulk = false): string {
     const { save } = this.engine;
     const fmt = save.numberFormat;
+    const nowMs = performance.now();
     if (this.activeTab === 'bag') {
       const canForge = save.stones.gte(this.engine.getForgeBatchCost(1)) ? 1 : 0;
       const canForge10 = save.stones.gte(this.engine.getForgeBatchCost(10)) ? 1 : 0;
@@ -2387,7 +2597,13 @@ export class AppView {
           ? 1
           : 0;
       const eqSig = SLOT_ORDER.map((s) => `${save.equipped[s]?.id ?? '-'}:${save.slotEnhance[s]}`).join('|');
-      const bagSig = save.bag.map((it) => `${it.id}:${it.locked ? 1 : 0}`).join(',');
+      let equippableCount = 0;
+      const bagParts: string[] = [];
+      for (const it of save.bag) {
+        if (canEquipItem(save, it)) equippableCount += 1;
+        bagParts.push(`${it.id}:${it.locked ? 1 : 0}`);
+      }
+      const bagSig = bagParts.join(',');
       const sal = save.autoSalvage;
       const salSig = `${sal.enabled ? 1 : 0}:${sal.maxRarity}:${sal.salvageLowerPower ? 1 : 0}:${sal.keepSets ? 1 : 0}:${sal.keepHigherPower ? 1 : 0}:${sal.salvageReplacedOnEquip !== false ? 1 : 0}`;
       const inspItem = this.inspectedEquipSlot ? save.equipped[this.inspectedEquipSlot] : null;
@@ -2401,41 +2617,66 @@ export class AppView {
             return `${canRef}:${inspItem.power}:${inspItem.affixes.map((a) => `${a.stat}:${a.kind}:${a.value}`).join(',')}`;
           })()
         : '';
-      return `bag#${fmt}#${this.bagPage}#${this.bagPageSize}#${this.inspectedEquipSlot ?? '-'}#${inspRefSig}#${this.setsExpanded ? 1 : 0}#${save.playerLevel}#${save.bagCapacity}#${canExpand}#${save.forgeWishSet ?? 'none'}#${save.loadoutPreset ?? 'balanced'}#${salSig}#${canForge}:${canForge10}#${eqSig}#${bagSig}`;
+      return `bag#${fmt}#${this.bagPage}#${this.bagPageSize}#${this.inspectedEquipSlot ?? '-'}#${inspRefSig}#${this.setsExpanded ? 1 : 0}#${equippableCount}#${save.bagCapacity}#${canExpand}#${save.forgeWishSet ?? 'none'}#${save.loadoutPreset ?? 'balanced'}#${salSig}#${canForge}:${canForge10}#${eqSig}#${bagSig}`;
     }
     if (this.activeTab === 'skills') {
-      let listSig = '';
-      let avgCnt = 0;
+      let unlockCount = 0;
+      let levelsKey = '';
       if (this.skillSubTab === 'active') {
-        listSig = ACTIVE_SKILL_ORDER.map((id) => {
-          const lv = save.skills[id];
-          const effMode: BulkMode = lv === 0 ? '1' : this.bulkMode;
-          const p = calcBulkUpgrade(lv, SKILLS[id].maxLevel, save.stones, effMode, (l) =>
-            getSkillUpgradeCost(id, l)
-          );
-          return `${lv}:${p.count}:${p.canAfford ? 1 : 0}`;
-        }).join(',');
-        avgCnt = this.engine.previewAverageEquippedSkills();
+        unlockCount = ACTIVE_SKILL_ORDER.filter((id) => isSkillUnlocked(save, id)).length;
+        levelsKey = ACTIVE_SKILL_ORDER.map((id) => save.skills[id]).join(',');
       } else if (this.skillSubTab === 'passive') {
-        listSig = PASSIVE_SKILL_ORDER.map((id) => {
-          const lv = save.skills[id];
-          const effMode: BulkMode = lv === 0 ? '1' : this.bulkMode;
-          const p = calcBulkUpgrade(lv, SKILLS[id].maxLevel, save.stones, effMode, (l) =>
-            getSkillUpgradeCost(id, l)
-          );
-          return `${lv}:${p.count}:${p.canAfford ? 1 : 0}`;
-        }).join(',');
-        avgCnt = this.engine.previewAveragePassives();
+        unlockCount = PASSIVE_SKILL_ORDER.filter((id) => isSkillUnlocked(save, id)).length;
+        levelsKey = PASSIVE_SKILL_ORDER.map((id) => save.skills[id]).join(',');
       } else {
-        listSig = PET_ORDER.map((id) => {
-          const lv = save.pets[id];
-          const effMode: BulkMode = lv === 0 ? '1' : this.bulkMode;
-          const p = calcBulkUpgrade(lv, INFINITE_UPGRADE_CAP, save.stones, effMode, (l) =>
-            getPetUpgradeCost(id, l)
-          );
-          return `${lv}:${p.count}:${p.canAfford ? 1 : 0}`;
-        }).join(',');
-        avgCnt = this.engine.previewAverageActivePets() * 10000 + this.engine.previewAverageAllPets();
+        unlockCount = PET_ORDER.filter((id) => isPetUnlocked(save, id)).length;
+        levelsKey = PET_ORDER.map((id) => save.pets[id]).join(',');
+      }
+      const bulkKey = `skills:${this.skillSubTab}:${this.bulkMode}:${unlockCount}:${levelsKey}:${save.equippedSkills.join(',')}:${save.activePets.join(',')}`;
+      const reuseBulk =
+        this.bulkMode === 'max' &&
+        !forceBulk &&
+        bulkKey === this.cachedBulkAffordKey &&
+        nowMs - this.cachedBulkAffordAt < 600;
+      let bulkSig = this.cachedBulkAffordSig;
+      if (!reuseBulk) {
+        let listSig = '';
+        let avgCnt = 0;
+        if (this.skillSubTab === 'active') {
+          listSig = ACTIVE_SKILL_ORDER.map((id) => {
+            const lv = save.skills[id];
+            const effMode: BulkMode = lv === 0 ? '1' : this.bulkMode;
+            const p = calcBulkUpgrade(lv, SKILLS[id].maxLevel, save.stones, effMode, (l) =>
+              getSkillUpgradeCost(id, l)
+            );
+            return `${lv}:${p.count}:${p.canAfford ? 1 : 0}`;
+          }).join(',');
+          avgCnt = this.engine.previewAverageEquippedSkills();
+        } else if (this.skillSubTab === 'passive') {
+          listSig = PASSIVE_SKILL_ORDER.map((id) => {
+            const lv = save.skills[id];
+            const effMode: BulkMode = lv === 0 ? '1' : this.bulkMode;
+            const p = calcBulkUpgrade(lv, SKILLS[id].maxLevel, save.stones, effMode, (l) =>
+              getSkillUpgradeCost(id, l)
+            );
+            return `${lv}:${p.count}:${p.canAfford ? 1 : 0}`;
+          }).join(',');
+          avgCnt = this.engine.previewAveragePassives();
+        } else {
+          listSig = PET_ORDER.map((id) => {
+            const lv = save.pets[id];
+            const effMode: BulkMode = lv === 0 ? '1' : this.bulkMode;
+            const p = calcBulkUpgrade(lv, INFINITE_UPGRADE_CAP, save.stones, effMode, (l) =>
+              getPetUpgradeCost(id, l)
+            );
+            return `${lv}:${p.count}:${p.canAfford ? 1 : 0}`;
+          }).join(',');
+          avgCnt = this.engine.previewAverageActivePets() * 10000 + this.engine.previewAverageAllPets();
+        }
+        bulkSig = `${avgCnt}#${listSig}`;
+        this.cachedBulkAffordKey = bulkKey;
+        this.cachedBulkAffordSig = bulkSig;
+        this.cachedBulkAffordAt = nowMs;
       }
       const buildLoadoutsSig = (save.buildLoadouts ?? [null, null, null])
         .map((s) =>
@@ -2444,38 +2685,75 @@ export class AppView {
             : '-'
         )
         .join('|');
-      return `skills#${this.skillSubTab}#${fmt}#${this.bulkMode}#${save.playerLevel}#${save.towerCleared}#${save.swordCleared}#${save.huntCleared}#${avgCnt}#${this.engine.stats.maxEquippedSkills}#${this.engine.stats.maxActivePets}#${save.daoHeart ?? 'none'}#${save.activeBuildSlot ?? '-'}#${this.editingBuildSlot ?? '-'}#${buildLoadoutsSig}#${save.equippedSkills.join(',')}#${save.activePets.join(',')}#${listSig}`;
+      return `skills#${this.skillSubTab}#${fmt}#${this.bulkMode}#${unlockCount}#${save.towerCleared}#${save.swordCleared}#${save.huntCleared}#${this.engine.stats.maxEquippedSkills}#${this.engine.stats.maxActivePets}#${save.daoHeart ?? 'none'}#${save.activeBuildSlot ?? '-'}#${this.editingBuildSlot ?? '-'}#${buildLoadoutsSig}#${save.equippedSkills.join(',')}#${save.activePets.join(',')}#${bulkSig}`;
     }
     if (this.activeTab === 'cultivate') {
-      let listSig = '';
-      let avgCnt = 0;
-      if (this.cultivateSubTab === 'roots') {
-        listSig = ELEMENT_ROOT_ORDER.map((id) => {
-          const lv = save.roots[id];
-          const p = calcBulkUpgrade(lv, INFINITE_UPGRADE_CAP, save.stones, this.bulkMode, getRootUpgradeCost);
-          return `${lv}:${p.count}:${p.canAfford ? 1 : 0}`;
-        }).join(',');
-        avgCnt = this.engine.previewAverageRoots();
-      } else {
-        listSig = PILL_ORDER.map((id) => {
-          const eaten = save.pills[id];
-          const p = calcBulkPill(id, eaten, save.herbs, save.stones, this.bulkMode);
-          return `${eaten}:${p.count}:${p.canAfford ? 1 : 0}`;
-        }).join(',');
-        avgCnt = this.engine.previewAveragePills();
+      const unlockedPills = PILL_ORDER.filter((id) => isPillUnlocked(save, id)).length;
+      const levelsKey =
+        this.cultivateSubTab === 'roots'
+          ? ELEMENT_ROOT_ORDER.map((id) => save.roots[id]).join(',')
+          : PILL_ORDER.map((id) => save.pills[id]).join(',');
+      const bulkKey = `cultivate:${this.cultivateSubTab}:${this.bulkMode}:${unlockedPills}:${levelsKey}`;
+      const reuseBulk =
+        this.bulkMode === 'max' &&
+        !forceBulk &&
+        bulkKey === this.cachedBulkAffordKey &&
+        nowMs - this.cachedBulkAffordAt < 600;
+      let bulkSig = this.cachedBulkAffordSig;
+      if (!reuseBulk) {
+        let listSig = '';
+        let avgCnt = 0;
+        if (this.cultivateSubTab === 'roots') {
+          listSig = ELEMENT_ROOT_ORDER.map((id) => {
+            const lv = save.roots[id];
+            const p = calcBulkUpgrade(lv, INFINITE_UPGRADE_CAP, save.stones, this.bulkMode, getRootUpgradeCost);
+            return `${lv}:${p.count}:${p.canAfford ? 1 : 0}`;
+          }).join(',');
+          avgCnt = this.engine.previewAverageRoots();
+        } else {
+          listSig = PILL_ORDER.map((id) => {
+            const eaten = save.pills[id];
+            const p = calcBulkPill(id, eaten, save.herbs, save.stones, this.bulkMode);
+            return `${eaten}:${p.count}:${p.canAfford ? 1 : 0}`;
+          }).join(',');
+          avgCnt = this.engine.previewAveragePills();
+        }
+        bulkSig = `${avgCnt}#${listSig}`;
+        this.cachedBulkAffordKey = bulkKey;
+        this.cachedBulkAffordSig = bulkSig;
+        this.cachedBulkAffordAt = nowMs;
       }
-      return `cultivate#${this.cultivateSubTab}#${fmt}#${this.bulkMode}#${save.playerLevel}#${save.herbCleared}#${save.mainRoot ?? 'metal'}#${avgCnt}#${listSig}`;
+      return `cultivate#${this.cultivateSubTab}#${fmt}#${this.bulkMode}#${unlockedPills}#${save.herbCleared}#${save.mainRoot ?? 'metal'}#${bulkSig}`;
     }
-    const enhSig = SLOT_ORDER.map((s) => {
-      const lv = save.slotEnhance[s];
-      const p = calcBulkUpgrade(lv, INFINITE_UPGRADE_CAP, save.stones, this.bulkMode, getSlotEnhanceCost);
-      return `${lv}:${p.count}:${p.canAfford ? 1 : 0}`;
-    }).join(',');
-    const avgEnh = this.engine.previewAverageEnhance();
+    const enhLevelsKey = SLOT_ORDER.map((s) => save.slotEnhance[s]).join(',');
+    const refineBulkKey = `refine:${this.bulkMode}:${enhLevelsKey}`;
+    const reuseRefineBulk =
+      this.bulkMode === 'max' &&
+      !forceBulk &&
+      refineBulkKey === this.cachedBulkAffordKey &&
+      nowMs - this.cachedBulkAffordAt < 600;
+    let refineBulkSig = this.cachedBulkAffordSig;
+    if (!reuseRefineBulk) {
+      const enhSig = SLOT_ORDER.map((s) => {
+        const lv = save.slotEnhance[s];
+        const p = calcBulkUpgrade(lv, INFINITE_UPGRADE_CAP, save.stones, this.bulkMode, getSlotEnhanceCost);
+        return `${lv}:${p.count}:${p.canAfford ? 1 : 0}`;
+      }).join(',');
+      const avgEnh = this.engine.previewAverageEnhance();
+      refineBulkSig = `${avgEnh}#${enhSig}`;
+      this.cachedBulkAffordKey = refineBulkKey;
+      this.cachedBulkAffordSig = refineBulkSig;
+      this.cachedBulkAffordAt = nowMs;
+    }
+    if (forceBulk || !this.cachedRefinePowerSig || nowMs - this.cachedRefinePowerAt >= 800) {
+      this.cachedRefinePowerSig = formatNum(this.engine.stats.combatPower);
+      this.cachedRefinePowerAt = nowMs;
+    }
     const artLv = save.natalArtifact?.level ?? 0;
     const veinLv = save.cave?.veinLevel ?? 0;
     const vowCnt = save.completedVows?.length ?? 0;
-    return `refine#${fmt}#${this.bulkMode}#${avgEnh}#${save.playerLevel}#${save.maxFloor}#${save.totalKills}#${artLv}#${veinLv}#${vowCnt}#${formatNum(this.engine.stats.combatPower)}#${enhSig}`;
+    const canBreakFlag = this.engine.canBreakthrough() ? 1 : 0;
+    return `refine#${fmt}#${this.bulkMode}#${canBreakFlag}#${save.tribulationStage}#${save.maxFloor}#${artLv}#${veinLv}#${vowCnt}#${this.cachedRefinePowerSig}#${refineBulkSig}`;
   }
 
   private renderSidePanel(): void {
@@ -2508,11 +2786,7 @@ export class AppView {
 
   private renderBagTab(): void {
     const { save, stats } = this.engine;
-    const evalDelta = createPowerDeltaEvaluator(save);
-    const deltaById = new Map<string, Decimal>();
-    for (const it of save.bag) {
-      deltaById.set(it.id, evalDelta(it));
-    }
+    const { deltaById, bestLoadout } = this.engine.getCachedBagEval();
 
     const forgeCost = this.engine.getForgeBatchCost(1);
     const forge10Cost = this.engine.getForgeBatchCost(10);
@@ -2527,13 +2801,7 @@ export class AppView {
     }
 
     const curPreset: LoadoutPreset = isValidLoadoutPreset(save.loadoutPreset) ? save.loadoutPreset : 'balanced';
-    const loadoutSig = `${save.playerLevel}#${curPreset}#${stats.combatPower}#${stats.setBonusScale.toFixed(3)}#${SLOT_ORDER.map((s) => save.slotEnhance[s] ?? 0).join(',')}#${SLOT_ORDER.map((s) => save.equipped[s]?.id ?? '').join(',')}#${save.bag.length}#${save.bag[0]?.id ?? ''}#${save.bag[save.bag.length - 1]?.id ?? ''}`;
-    if (loadoutSig !== this.cachedLoadoutSig) {
-      this.cachedLoadoutSig = loadoutSig;
-      const bestSolved = findBestLoadout(save);
-      this.cachedLoadoutUpgrades = bestSolved.powerDelta.gt(0) ? bestSolved.changedSlots.length : 0;
-    }
-    const upgradesCount = this.cachedLoadoutUpgrades;
+    const upgradesCount = bestLoadout.powerDelta.gt(0) ? bestLoadout.changedSlots.length : 0;
 
     const baseUrl = import.meta.env.BASE_URL || './';
     const equippedHtml = SLOT_ORDER.map((slot) => {
@@ -2788,13 +3056,19 @@ export class AppView {
     const reforgeTip = this.escapeHtml(
       `消耗 ${formatNum(refCost.stones)} 灵石 + ${formatNum(refCost.essence)} 灵韵洗炼此词条（必不重复，高保底区间，失败零惩罚）`
     );
+    const nowTs = Date.now();
+    const jiSlot =
+      this.lastJustRolledJi && this.lastJustRolledJi.until > nowTs
+        ? this.lastJustRolledJi
+        : null;
     const affixesHtml =
       item.affixes.length > 0
         ? item.affixes
-            .map(
-              (a, idx) =>
-                `<span class="equip-affix-chip"><span class="mod-affix">${formatModifier(a)}</span><button class="affix-reforge-btn" type="button" data-act="reforge-affix" data-id="${slot}:${idx}" ${!canReforge ? 'disabled' : ''} data-tip="${reforgeTip}">洗</button></span>`
-            )
+            .map((a, idx) => {
+              const tier = getAffixQualityTier(a, item.itemLevel, item.rarity);
+              const isJustJi = Boolean(jiSlot && jiSlot.slot === slot && jiSlot.idx === idx);
+              return `<span class="equip-affix-chip${isJustJi ? ' just-rolled-ji' : ''}"><span class="affix-tier tier-${tier.id}">${tier.label}</span><span class="mod-affix">${formatModifier(a)}</span><button class="affix-reforge-btn" type="button" data-act="reforge-affix" data-id="${slot}:${idx}" ${!canReforge ? 'disabled' : ''} data-tip="${reforgeTip}">洗</button></span>`;
+            })
             .join('')
         : `<span class="equip-detail-empty">无附加词条</span>`;
 
@@ -2998,8 +3272,9 @@ export class AppView {
       ? `<span class="set-mini" style="color:${GEAR_SETS[item.setId].color};border-color:${GEAR_SETS[item.setId].color}55">${GEAR_SETS[item.setId].tag}</span>`
       : '';
 
+    const isHighlighted = this.highlightedBagItemId === item.id;
     return `
-      <article class="item-card ${!equippable ? 'level-locked' : ''}" style="border-left-color:${r.color};background:${r.bgTint}">
+      <article class="item-card ${!equippable ? 'level-locked' : ''}${isHighlighted ? ' is-mythic-highlight' : ''}" data-item-id="${this.escapeHtml(item.id)}" style="border-left-color:${r.color};background:${r.bgTint}">
         <div class="item-top">
           <div class="item-title-wrap">
             <span class="bag-icon-box" style="border-color:${r.border};background:${r.bgTint}">
@@ -3022,7 +3297,12 @@ export class AppView {
           ${!equippable ? `<span class="req-lv-tag mono">需Lv.${item.itemLevel}</span>` : ''}
           ${deltaHtml}
           <span class="mod-base">${formatModifier(item.baseMod)}</span>
-          ${item.affixes.map((a) => `<span class="mod-affix">${formatModifier(a)}</span>`).join('')}
+          ${item.affixes
+            .map((a) => {
+              const tier = getAffixQualityTier(a, item.itemLevel, item.rarity);
+              return `<span class="mod-affix"><span class="affix-tier tier-${tier.id}">${tier.label}</span>${formatModifier(a)}</span>`;
+            })
+            .join('')}
         </div>
       </article>
     `;
@@ -3591,7 +3871,7 @@ export class AppView {
       ['悟性修为', `${Math.round(stats.qiGainMult * 100)}%`],
       ['灵石财运', `${Math.round(stats.stoneGainMult * 100)}%`],
       ['气运掉宝', `+${Math.round(stats.dropLuck * 100)}%`],
-      ['斩妖/最高层', `${formatNum(save.totalKills)} · ${save.maxFloor}层`],
+      ['斩妖/最高层', `<span data-live-total-kills>${formatNum(save.totalKills)}</span> · ${save.maxFloor}层`],
     ];
 
     const activeSetParts: string[] = [];
@@ -3667,14 +3947,237 @@ export class AppView {
   setDisguised(active: boolean): void {
     this.disguised = active;
     this.updateBattleCanvasPause();
-    if (!active) {
+    if (active) {
+      this.clearMythicToasts();
+    } else {
       this.lastPanelSig = '';
       this.lastQuickBuildSig = '';
+      this.lastBountySig = '';
       this.lastMeterRenderAt = 0;
       if (this.talentModalOpen) {
         this.talentModal.syncHeaderMeta();
       }
       this.syncAll(false);
+    }
+  }
+
+  private renderBountyStrip(force = false): void {
+    const { save } = this.engine;
+    const bounties = save.bounties;
+    if (!bounties || !Array.isArray(bounties.slots) || bounties.slots.length === 0) {
+      if (this.lastBountySig !== 'empty') {
+        this.lastBountySig = 'empty';
+        this.bountyStripEl.classList.add('hidden');
+        this.bountyStripEl.innerHTML = '';
+      }
+      return;
+    }
+
+    const completed = Math.max(0, Math.floor(bounties.completedCount ?? 0));
+    const floorBucket = Math.floor(Math.max(1, save.floor) / 5);
+    const maxFloorBucket = Math.floor(Math.max(1, save.maxFloor) / 10);
+    const sectFlag = save.sect?.founded ? 1 : 0;
+    const sig = `${completed}:${floorBucket}:${maxFloorBucket}:${sectFlag}:${save.numberFormat}:${bounties.slots
+      .map((s) => `${s.id}:${s.progress}/${s.target}:${s.rewardKind}`)
+      .join('|')}`;
+    if (!force && sig === this.lastBountySig) return;
+    this.lastBountySig = sig;
+
+    const isNextDouble = (completed + 1) % 5 === 0;
+    const headTagText = isNextDouble ? '本单双倍加码！' : `悬赏 · 加码 ${completed % 5}/5`;
+    const headTip = this.escapeHtml(
+      `仙盟悬赏令 · 累计完成 ${completed} 单\n每完成 5 单悬赏，第 5 单必触发双倍加码奖励！\n${
+        isNextDouble
+          ? '✦ 当前已达第 5 单里程碑，任意领赏均享 2 倍双倍奖励！'
+          : `再完成 ${5 - (completed % 5)} 单即可触发双倍加码`
+      }`
+    );
+
+    const cardsHtml = bounties.slots
+      .slice(0, 3)
+      .map((slot, i) => {
+        const cur = Math.min(slot.progress, slot.target);
+        const ratio = slot.target > 0 ? Math.max(0, Math.min(1, cur / slot.target)) : 1;
+        const ready = slot.progress >= slot.target;
+        const preview = getBountyRewardPreview(save, slot, isNextDouble);
+        const tip = this.escapeHtml(
+          `${slot.label}（${cur}/${slot.target}）\n奖励：${preview.text}${isNextDouble ? '（双倍加码）' : ''}${
+            ready ? '\n点击立即领取悬赏奖励并刷新新单！' : ''
+          }`
+        );
+        if (ready) {
+          return `
+            <button class="bounty-card is-ready" type="button" data-claim-bounty="${i}" data-tip="${tip}">
+              <div class="bounty-card-top">
+                <span class="bounty-title">${this.escapeHtml(slot.label)}</span>
+                <span class="bounty-claim-tag mono">领赏 · ${this.escapeHtml(preview.shortText)}</span>
+              </div>
+              <div class="bounty-track" aria-hidden="true">
+                <div class="bounty-bar-fill" style="width:100%;transform-origin:left center;transform:scaleX(1)"></div>
+              </div>
+            </button>
+          `;
+        }
+        return `
+          <div class="bounty-card" data-tip="${tip}">
+            <div class="bounty-card-top">
+              <span class="bounty-title">${this.escapeHtml(slot.label)}</span>
+              <span class="bounty-prog-text mono">${cur}/${slot.target} · ${this.escapeHtml(preview.shortText)}</span>
+            </div>
+            <div class="bounty-track" aria-hidden="true">
+              <div class="bounty-bar-fill" style="width:100%;transform-origin:left center;transform:scaleX(${(Math.round(ratio * 200) / 200).toFixed(3)})"></div>
+            </div>
+          </div>
+        `;
+      })
+      .join('');
+
+    this.bountyStripEl.classList.remove('hidden');
+    this.bountyStripEl.innerHTML = `
+      <div class="bounty-streak-pill${isNextDouble ? ' is-double' : ''}"${
+        isNextDouble
+          ? ' style="border-color:rgba(255,213,92,0.82);color:#ffe89c;box-shadow:0 0 10px rgba(255,213,92,0.28)"'
+          : ''
+      } data-tip="${headTip}">${headTagText}</div>
+      <div class="bounty-cards">${cardsHtml}</div>
+    `;
+  }
+
+  private handleVisualEvent(ev: VisualEvent): void {
+    if (
+      ev.type === 'loot_drop' &&
+      (ev.rarity ?? 0) >= 8 &&
+      ev.label &&
+      !this.disguised &&
+      !this.engine.save.disableBanners
+    ) {
+      this.showMythicLootToast(ev.rarity as RarityId, ev.label, ev.itemId);
+    }
+  }
+
+  private clearMythicToasts(): void {
+    for (const tid of this.mythicToastTimers) {
+      window.clearTimeout(tid);
+    }
+    this.mythicToastTimers.clear();
+    if (this.mythicToastStackEl) {
+      this.mythicToastStackEl.innerHTML = '';
+    }
+  }
+
+  private showMythicLootToast(rarity: RarityId, label: string, itemId?: string): void {
+    const r = RARITIES[rarity];
+    if (!r || !this.mythicToastStackEl) return;
+
+    while (this.mythicToastStackEl.children.length >= 2) {
+      this.mythicToastStackEl.firstElementChild?.remove();
+    }
+
+    const toast = document.createElement('button');
+    toast.type = 'button';
+    toast.className = 'mythic-loot-toast';
+    toast.style.setProperty('--toast-accent', r.color);
+    toast.innerHTML = `
+      <span class="mythic-loot-icon" style="color:${r.color}" aria-hidden="true">★</span>
+      <span class="mythic-loot-body">
+        <span class="mythic-loot-head">
+          <span class="mythic-loot-badge">★ ${this.escapeHtml(r.name)}神装降临</span>
+        </span>
+        <strong class="mythic-loot-title">【${this.escapeHtml(label)}】</strong>
+        <span class="mythic-loot-sub">点击查看行囊</span>
+      </span>
+    `;
+
+    let fadeTid = 0;
+    let removeTid = 0;
+    const cleanup = (): void => {
+      if (fadeTid) {
+        window.clearTimeout(fadeTid);
+        this.mythicToastTimers.delete(fadeTid);
+      }
+      if (removeTid) {
+        window.clearTimeout(removeTid);
+        this.mythicToastTimers.delete(removeTid);
+      }
+      toast.remove();
+    };
+
+    toast.addEventListener('click', () => {
+      this.playUiSfx('click');
+      cleanup();
+      this.openBagAndHighlightItem(itemId);
+    });
+
+    fadeTid = window.setTimeout(() => {
+      this.mythicToastTimers.delete(fadeTid);
+      toast.classList.add('is-leaving');
+    }, 4200);
+    removeTid = window.setTimeout(() => {
+      this.mythicToastTimers.delete(removeTid);
+      toast.remove();
+    }, 4500);
+    this.mythicToastTimers.add(fadeTid);
+    this.mythicToastTimers.add(removeTid);
+
+    this.mythicToastStackEl.appendChild(toast);
+  }
+
+  private openBagAndHighlightItem(itemId?: string): void {
+    const hadModal = this.isAnyModalOpen();
+    this.closeAllModals();
+    this.closeAllPopovers();
+    if (hadModal) {
+      this.renderModals();
+    }
+
+    if (this.isPortraitPhone()) {
+      this.mobilePane = 'bag';
+      this.shellEl.dataset.mobilePane = 'bag';
+      this.mobileNavEl.querySelectorAll<HTMLElement>('[data-mpane]').forEach((b) => {
+        b.classList.toggle('active', b.dataset.mpane === 'bag');
+      });
+      this.updateBattleCanvasPause();
+    }
+
+    if (itemId) {
+      const { save } = this.engine;
+      const { deltaById } = this.engine.getCachedBagEval();
+      const sortedBag = [...save.bag].sort((a, b) => {
+        const ca = canEquipItem(save, a);
+        const cb = canEquipItem(save, b);
+        const da = deltaById.get(a.id) ?? ZERO;
+        const db = deltaById.get(b.id) ?? ZERO;
+        const rankA = ca && da.gt(0) ? 2 : da.gt(0) ? 1 : 0;
+        const rankB = cb && db.gt(0) ? 2 : db.gt(0) ? 1 : 0;
+        if (rankA !== rankB) return rankB - rankA;
+        return b.power - a.power;
+      });
+      const idx = sortedBag.findIndex((it) => it.id === itemId);
+      if (idx >= 0) {
+        this.bagPage = Math.floor(idx / Math.max(1, this.bagPageSize));
+      }
+      this.highlightedBagItemId = itemId;
+      if (this.highlightedBagTimerId !== null) {
+        window.clearTimeout(this.highlightedBagTimerId);
+      }
+      this.highlightedBagTimerId = window.setTimeout(() => {
+        this.highlightedBagTimerId = null;
+        this.highlightedBagItemId = null;
+        this.sideBodyEl
+          .querySelectorAll('.item-card.is-mythic-highlight')
+          .forEach((el) => el.classList.remove('is-mythic-highlight'));
+      }, 2200);
+    }
+
+    this.switchSideTab('bag', false);
+
+    if (itemId) {
+      const escaped = typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(itemId) : itemId.replace(/"/g, '\\"');
+      const card = this.sideBodyEl.querySelector<HTMLElement>(`[data-item-id="${escaped}"]`);
+      if (card) {
+        card.classList.add('is-mythic-highlight');
+        card.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      }
     }
   }
 
@@ -3729,34 +4232,39 @@ export class AppView {
 
     this.caveBtnEl.classList.toggle('cave-ready', caveReady);
     this.caveReadyDotEl.classList.toggle('on', caveReady);
-    const expLine =
-      readyExps > 0
-        ? `灵兽巡山：${readyExps} 队待一键收菜！`
-        : exps.length > 0
-          ? `灵兽巡山：${exps.length}/${stats.maxExpeditionSlots || 1} 队探索中`
-          : `灵兽巡山：空闲（可派驻 ${stats.maxExpeditionSlots || 1} 队）`;
-    setElementTooltip(
-      this.caveBtnEl,
-      `仙府洞天 · 本命法宝 / 灵脉丹房 / 灵兽巡山 / 天道誓约 / 开宗立派\n本命法宝：${artDef.name} Lv.${artLv}（灵韵 ${formatNum(essence)}）\n${expLine}`
-    );
 
     const slips = Math.max(0, Math.floor(save.encounterSlips ?? 0));
     const maxSlips = Math.max(1, stats.maxEncounterSlips || getMaxEncounterSlips(save));
     const hasSlips = slips > 0;
     const nextSlipTxt = hasSlips ? `${slips}` : '';
-    if (this.encSlipBadgeEl.textContent !== nextSlipTxt) {
-      this.encSlipBadgeEl.textContent = nextSlipTxt;
-    }
+    this.setTextIfChanged(this.encSlipBadgeEl, nextSlipTxt);
     this.encSlipBadgeEl.classList.toggle('has-slips', hasSlips);
     this.encounterBtnEl.classList.toggle('has-slips', hasSlips);
 
-    const elapsedSec = Math.max(0, save.encounterTimerSec ?? 0);
-    const remainSec = Math.max(0, ENCOUNTER_INTERVAL_SEC - elapsedSec);
-    const encTip =
-      slips >= maxSlips
-        ? `梦境奇遇玉简 · ${slips}/${maxSlips} 枚（已满）\n点击展开玉简，抉择诗意因果与丰厚机缘`
-        : `梦境奇遇玉简 · ${slips}/${maxSlips} 枚\n下枚玉简凝聚倒计时：${this.formatShortClock(remainSec)}\n已历奇遇：${save.totalEncounters ?? 0} 次`;
-    setElementTooltip(this.encounterBtnEl, encTip);
+    const stateSig = `${caveReady ? 1 : 0}:${readyExps}:${exps.length}:${artId}:${artLv}:${slips}:${maxSlips}:${save.totalEncounters ?? 0}`;
+    if (stateSig !== this.lastCaveEncStateSig || nowMs - this.lastCaveEncTipAt >= 1000) {
+      this.lastCaveEncStateSig = stateSig;
+      this.lastCaveEncTipAt = nowMs;
+
+      const expLine =
+        readyExps > 0
+          ? `灵兽巡山：${readyExps} 队待一键收菜！`
+          : exps.length > 0
+            ? `灵兽巡山：${exps.length}/${stats.maxExpeditionSlots || 1} 队探索中`
+            : `灵兽巡山：空闲（可派驻 ${stats.maxExpeditionSlots || 1} 队）`;
+      setElementTooltip(
+        this.caveBtnEl,
+        `仙府洞天 · 本命法宝 / 灵脉丹房 / 灵兽巡山 / 天道誓约 / 开宗立派\n本命法宝：${artDef.name} Lv.${artLv}（灵韵 ${formatNum(essence)}）\n${expLine}`
+      );
+
+      const elapsedSec = Math.max(0, save.encounterTimerSec ?? 0);
+      const remainSec = Math.max(0, ENCOUNTER_INTERVAL_SEC - elapsedSec);
+      const encTip =
+        slips >= maxSlips
+          ? `梦境奇遇玉简 · ${slips}/${maxSlips} 枚（已满）\n点击展开玉简，抉择诗意因果与丰厚机缘`
+          : `梦境奇遇玉简 · ${slips}/${maxSlips} 枚\n下枚玉简凝聚倒计时：${this.formatShortClock(remainSec)}\n已历奇遇：${save.totalEncounters ?? 0} 次`;
+      setElementTooltip(this.encounterBtnEl, encTip);
+    }
   }
 
   private syncStageStatusStrip(): void {
@@ -4219,7 +4727,7 @@ export class AppView {
           <div class="modal-card" data-save-modal>
             <div class="modal-head-row">
               <h2 class="serif">设置</h2>
-              <span class="version-tag mono">V1.0.1 · by Romantic-White</span>
+              <span class="version-tag mono">V1.1.0 · by Romantic-White</span>
             </div>
 
             <div class="settings-card-group">
@@ -4778,6 +5286,7 @@ export class AppView {
           this.lastPanelSig = this.computePanelSignature();
         }
         if (showBothPanes || this.mobilePane === 'battle') {
+          this.renderBountyStrip(true);
           this.renderSkillBar();
           this.renderLogs(true);
           this.renderQuickBuildStrip(true);
@@ -5170,6 +5679,25 @@ export class AppView {
 
   destroy(): void {
     document.body.classList.remove('modal-open');
+    this.unsubVisual?.();
+    this.unsubVisual = null;
+    this.clearMythicToasts();
+    for (const rafId of this.ghostBarRafIds.values()) {
+      window.cancelAnimationFrame(rafId);
+    }
+    this.ghostBarRafIds.clear();
+    if (this.pendingQuickBuildRafId !== null) {
+      window.cancelAnimationFrame(this.pendingQuickBuildRafId);
+      this.pendingQuickBuildRafId = null;
+    }
+    if (this.jiFlashTimerId !== null) {
+      window.clearTimeout(this.jiFlashTimerId);
+      this.jiFlashTimerId = null;
+    }
+    if (this.highlightedBagTimerId !== null) {
+      window.clearTimeout(this.highlightedBagTimerId);
+      this.highlightedBagTimerId = null;
+    }
     document.removeEventListener('pointerdown', this.handleDocumentPointerDown);
     window.removeEventListener('resize', this.handleWindowResize);
     window.removeEventListener('orientationchange', this.handleOrientationChange);
@@ -5189,6 +5717,7 @@ export class AppView {
     }
     this.skillReadyTimers.clear();
     this.prevSkillCooling.clear();
+    this.skillSlotRefs = [];
     this.talentModal?.unmount();
     this.floorJumpModal?.unmount();
     this.sideResizeObserver?.disconnect();

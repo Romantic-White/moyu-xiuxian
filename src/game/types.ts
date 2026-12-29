@@ -229,6 +229,44 @@ export interface SectSaveState {
   subArtifactId?: NatalArtifactId | null;
 }
 
+export type BountyKind =
+  | 'kill_mobs'
+  | 'kill_boss'
+  | 'combo_or_crit'
+  | 'shield_break'
+  | 'reforge_once'
+  | 'encounter_once'
+  | 'spend_upgrade'
+  | 'fever_trigger';
+
+export type BountyRewardKind = 'essence' | 'daoyun' | 'elixir' | 'slip';
+
+export interface BountySlotState {
+  id: string;
+  kind: BountyKind;
+  label: string;
+  target: number;
+  progress: number;
+  rewardKind: BountyRewardKind;
+  rewardAmt: number;
+}
+
+export interface BountySaveState {
+  slots: BountySlotState[];
+  completedCount: number;
+}
+
+export interface GoldenOrbState {
+  active: boolean;
+  x: number;
+  y: number;
+  vx: number;
+  age: number;
+  duration: number;
+  phase: number;
+  kind: 'gold' | 'jade';
+}
+
 export type PillId =
   | 'peiyuan'
   | 'juqi'
@@ -473,6 +511,9 @@ export interface ComputedStats {
   sectMult: BigNum;
   sectDaoYunPerMin: BigNum;
   sectLaws: SectLawId[];
+  // V1.1 预计算热点查询表（避免战斗热路径重复线性查找）
+  setTiers: Record<GearSetId, 0 | 2 | 4 | 6>;
+  inscriptionSet: ReadonlySet<ArtifactInscriptionId>;
 }
 
 export interface AutoSalvageConfig {
@@ -570,6 +611,8 @@ export interface SaveData {
   activeBuildSlot?: number | null;
   // V1.0 开宗立派（可选字段，100% 向后兼容）
   sect?: SectSaveState;
+  // V1.1 仙途悬赏（可选字段，100% 向后兼容）
+  bounties?: BountySaveState;
   numberFormat: NumberFormatMode;
   lastSavedAt: number;
   createdAt: number;
@@ -680,11 +723,19 @@ export interface VisualEvent {
     | 'boss_trait_proc'
     | 'artifact_burst'
     | 'immortal_trigger'
-    | 'encounter_ready';
+    | 'encounter_ready'
+    | 'finger_sword'
+    | 'fever_erupt'
+    | 'golden_orb_claim'
+    | 'bounty_claim';
   targetSlot?: number;
   targetSlots?: number[];
   value?: number | BigNum;
   isCrit?: boolean;
+  isProc?: boolean;
+  x?: number;
+  y?: number;
+  itemId?: string;
   rarity?: RarityId;
   color?: string;
   label?: string;
@@ -728,6 +779,14 @@ export interface RuntimeState {
   immortalInvulnTimer?: number;
   shieldDevourTimer?: number;
   vowMirrorFloorTracker?: number;
+  // V1.1 剑气天威、灵珠奇缘与宗门演武运行期状态
+  feverGauge?: number;
+  feverTimer?: number;
+  feverIdleSec?: number;
+  goldenOrb?: GoldenOrbState | null;
+  goldenOrbCooldown?: number;
+  sectSparCd?: number;
+  lastSectSparMsg?: string | null;
   dpsWindowDamage: BigNum;
   dpsSample: BigNum;
   damageMeter?: DamageMeterState;

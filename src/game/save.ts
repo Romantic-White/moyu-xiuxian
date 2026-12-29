@@ -62,6 +62,7 @@ import {
   createDefaultCaveAbode,
   createDefaultNatalArtifact,
   createDefaultSectState,
+  createInitialBounties,
   DEFAULT_SECT_NAME,
   ENCOUNTER_BY_ID,
   ENCOUNTER_INTERVAL_SEC,
@@ -76,6 +77,7 @@ import {
   isValidNatalArtifactId,
   isValidSectDoctrineId,
   isValidSectLawId,
+  sanitizeBounties,
   SECT_DISCIPLE_ORDER,
   TACTICAL_ELIXIR_ORDER,
 } from './worldSystems';
@@ -92,7 +94,7 @@ export function consumeLastStarRefundNotice(): number {
 
 export function createInitialSave(): SaveData {
   const now = Date.now();
-  return {
+  const save: SaveData = {
     version: 6,
     daoName: '摸鱼散修',
     playerLevel: 1,
@@ -268,6 +270,8 @@ export function createInitialSave(): SaveData {
     lastSavedAt: now,
     createdAt: now,
   };
+  save.bounties = createInitialBounties(save);
+  return save;
 }
 
 function sanitizeSave(raw: unknown): SaveData {
@@ -1075,6 +1079,8 @@ function sanitizeSave(raw: unknown): SaveData {
   // 防系统时钟倒拨导致 lastSavedAt 晚于当前时间而长期无法结算离线
   merged.lastSavedAt =
     Number.isFinite(rawLastSaved) && rawLastSaved > 0 ? Math.min(rawLastSaved, now) : now;
+  // V1.1 仙途三槽悬赏清洗与旧档补齐
+  merged.bounties = sanitizeBounties(obj.bounties, merged);
   // 载入时自动补全已满足条件的成就与法相皮肤（并校验 activeSkin 归属）
   evaluateAchievementsAndSkins(merged);
   return merged;

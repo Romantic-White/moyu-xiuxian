@@ -832,6 +832,20 @@ function computeStatsFromSnapshot(
   }
 
   // 流派套装 2/4/6 件效果（星图 setEffectMult 同步放大全部词条及独立乘区）
+  const toSetTier = (cnt: number): 0 | 2 | 4 | 6 =>
+    cnt >= 6 ? 6 : cnt >= 4 ? 4 : cnt >= 2 ? 2 : 0;
+  const setTiers: Record<GearSetId, 0 | 2 | 4 | 6> = {
+    qinglian: toSetTier(setCounts.qinglian),
+    jiuxiao: toSetTier(setCounts.jiuxiao),
+    xuanwu: toSetTier(setCounts.xuanwu),
+    taixu: toSetTier(setCounts.taixu),
+    chiyan: toSetTier(setCounts.chiyan),
+    youming: toSetTier(setCounts.youming),
+    xuanbing: toSetTier(setCounts.xuanbing),
+    hongmeng: toSetTier(setCounts.hongmeng),
+  };
+  const inscriptionSet: ReadonlySet<ArtifactInscriptionId> = new Set(activeInscriptions);
+
   const activeSets: ActiveSetStatus[] = [];
   for (const setId of GEAR_SET_ORDER) {
     const count = setCounts[setId];
@@ -1354,6 +1368,8 @@ function computeStatsFromSnapshot(
       sectMult,
       sectDaoYunPerMin,
       sectLaws,
+      setTiers,
+      inscriptionSet,
     },
     logStrength,
     logDps,

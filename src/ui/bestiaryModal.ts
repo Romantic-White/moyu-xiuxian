@@ -2,6 +2,8 @@ import {
   computeBestiarySummary,
   getBestiaryStar,
   getNextStarKills,
+  getRealmLoreTag,
+  getTowerSovereignLore,
   REALM_BESTIARY_GROUPS,
   UNIQUE_BESTIARY_ENTRIES,
   type BestiaryEntry,
@@ -168,6 +170,7 @@ export class BestiaryModal {
           <div class="bestiary-realm-tabs" data-b-tabs></div>
 
           <div class="bestiary-realm-bar" data-b-bar></div>
+          <p class="bestiary-lore-line hidden" data-b-lore></p>
 
           <div class="bestiary-grid" data-b-grid></div>
         </div>
@@ -434,6 +437,14 @@ export class BestiaryModal {
                 }
               }
 
+              let sovereignLoreHtml = '';
+              if (entry.isTowerExclusive && entry.exclusiveSource === 'tower') {
+                const lore = getTowerSovereignLore(entry.id);
+                sovereignLoreHtml = `<div class="bestiary-sovereign-lore">${
+                  unlocked && lore ? `「${lore}」` : '「封镇塔影深处，待破关一窥真容」'
+                }</div>`;
+              }
+
               return `
                 <div class="bestiary-card ${unlocked ? 'unlocked' : 'locked'} ${entry.isBoss ? 'is-boss' : ''} rarity-${entry.monsterRarity}"
                      style="${unlocked ? `border-color:${rMeta.border}` : ''}">
@@ -449,6 +460,7 @@ export class BestiaryModal {
                     <div class="bestiary-bonus mono">
                       ${unlocked ? bonusText : getLockedHint(entry)}
                     </div>
+                    ${sovereignLoreHtml}
                     <div class="bestiary-foot-row">
                       <div class="bestiary-prog">
                         <div class="bestiary-prog-bar"><div class="bestiary-prog-fill" style="width:${pct}%"></div></div>
@@ -489,6 +501,17 @@ export class BestiaryModal {
              <em class="mastery-tag ${realmUnlockedAll ? 'on' : ''}">${realmUnlockedAll ? '✓' : '○'} ${masteryLabelA}</em>
              <em class="mastery-tag ${realmMasteredAll ? 'on' : ''}">${realmMasteredAll ? '✓' : '○'} ${masteryLabelB}</em>
            </span>`;
+    }
+
+    const loreEl = host.querySelector<HTMLElement>('[data-b-lore]');
+    if (loreEl) {
+      if (!isFiltering && !activeGroup.isTowerGroup) {
+        loreEl.textContent = `「${getRealmLoreTag(activeGroup.realmIndex)}」`;
+        loreEl.classList.remove('hidden');
+      } else {
+        loreEl.textContent = '';
+        loreEl.classList.add('hidden');
+      }
     }
 
     if (gridEl) {

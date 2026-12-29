@@ -56,6 +56,7 @@ import {
   isValidTacticalElixirId,
   NATAL_ARTIFACT_ORDER,
   NATAL_ARTIFACTS,
+  pickSectAnecdotes,
   SECT_DISCIPLE_ORDER,
   SECT_DISCIPLES,
   SECT_DOCTRINE_ORDER,
@@ -78,6 +79,8 @@ const BULK_OPTIONS: ReadonlyArray<{ mode: CaveBulkMode; label: string }> = [
   { mode: '10', label: '×10' },
   { mode: 'max', label: '最高' },
 ];
+
+let sectAnecdoteSeed = 0;
 
 function escapeHtml(text: string): string {
   return text
@@ -486,6 +489,23 @@ export class CaveModal {
           if (added <= 0) {
             sound?.playUiClick();
           }
+          this.render(hostEl, engine, onClose);
+          return;
+        }
+        if (act === 'sect-spar') {
+          const res = engine.triggerSectSpar();
+          if (res.ok) {
+            sound?.playUiUpgrade();
+          } else {
+            sound?.playUiClick();
+          }
+          sectAnecdoteSeed += 1;
+          this.render(hostEl, engine, onClose);
+          return;
+        }
+        if (act === 'refresh-anecdotes') {
+          sound?.playUiClick();
+          sectAnecdoteSeed += 1;
           this.render(hostEl, engine, onClose);
           return;
         }
@@ -1549,6 +1569,17 @@ export class CaveModal {
       `;
     }).join('');
 
+    const sparCd = Math.max(0, engine.runtime.sectSparCd ?? 0);
+    const sparBtnHtml =
+      sparCd <= 0
+        ? `<button type="button" class="btn-sect-spar" data-cave-act="sect-spar">⚔ 宗门演武</button>`
+        : `<button type="button" class="btn-sect-spar is-cd" data-cave-act="sect-spar" disabled>演武 ${Math.ceil(sparCd)}s</button>`;
+    const lastSparMsg = engine.runtime.lastSectSparMsg;
+    const anecdotes = pickSectAnecdotes(save, 2, sectAnecdoteSeed);
+    const anecdoteRowsHtml = anecdotes
+      .map((line) => `<div class="sect-anecdote-row">${escapeHtml(line)}</div>`)
+      .join('');
+
     return `
       <section class="cave-sect-banner" style="--sect-accent:${curDoc.color}">
         <div class="sect-banner-top">
@@ -1576,9 +1607,18 @@ export class CaveModal {
             <span class="sect-stat-pill daoyun">宗门道韵 ${formatNum(daoYun)}</span>
             <span class="sect-stat-pill rate">+${formatNum(daoYunPerMin)}/分</span>
             <span class="sect-stat-pill array">宗门大阵 ${formatMult(sectMult)}</span>
+            ${sparBtnHtml}
           </div>
         </div>
         <div class="sect-doctrine-grid">${doctrineSwitcherHtml}</div>
+        <div class="sect-anecdote-feed">
+          ${lastSparMsg ? `<div class="sect-spar-msg">⚔ ${escapeHtml(lastSparMsg)}</div>` : ''}
+          <div class="sect-anecdote-head">
+            <span class="sect-anecdote-title">宗门风闻</span>
+            <button type="button" class="btn-sect-anecdote-refresh" data-cave-act="refresh-anecdotes">换一批</button>
+          </div>
+          <div class="sect-anecdote-list">${anecdoteRowsHtml}</div>
+        </div>
       </section>
 
       <section class="cave-section">

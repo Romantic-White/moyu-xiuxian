@@ -574,6 +574,9 @@ export function evaluateAchievementsAndSkins(save: SaveData): {
   const newlyUnlockedSkins: PlayerSkinDef[] = [];
 
   for (const ach of ACHIEVEMENTS) {
+    if (achSet.has(ach.id) && (!ach.rewardSkinId || skinSet.has(ach.rewardSkinId))) {
+      continue;
+    }
     const reached = ach.getCurrent(save) >= ach.target;
     if (reached && !achSet.has(ach.id)) {
       achSet.add(ach.id);

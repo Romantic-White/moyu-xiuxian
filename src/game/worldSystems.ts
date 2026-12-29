@@ -1,3 +1,4 @@
+import { getActiveSkillCombos } from './builds';
 import {
   canAddWithinBudgetDec,
   D,
@@ -14,6 +15,10 @@ import {
 } from './mathSafe';
 import type {
   ArtifactInscriptionId,
+  BountyKind,
+  BountyRewardKind,
+  BountySaveState,
+  BountySlotState,
   CaveAbodeSave,
   CaveArrayFocus,
   ExpeditionZoneId,
@@ -2830,4 +2835,551 @@ export function getSectPowerMult(sect: SectSaveState | null | undefined): Decima
     mult = mult.mul(1.8).mul(Decimal.pow(1.12, arrayTiers));
   }
   return mult;
+}
+
+// ============================================================================
+// 8. V1.1 仙途三槽悬赏（智能防卡死生成 + 随层缩放奖励计算与预览）
+// ============================================================================
+
+export const BOUNTY_KIND_ORDER: BountyKind[] = [
+  'kill_mobs',
+  'kill_boss',
+  'combo_or_crit',
+  'shield_break',
+  'reforge_once',
+  'encounter_once',
+  'spend_upgrade',
+  'fever_trigger',
+];
+
+export const BOUNTY_REWARD_KIND_ORDER: BountyRewardKind[] = [
+  'essence',
+  'daoyun',
+  'elixir',
+  'slip',
+];
+
+const BOUNTY_KIND_SET = new Set<string>(BOUNTY_KIND_ORDER);
+const BOUNTY_REWARD_KIND_SET = new Set<string>(BOUNTY_REWARD_KIND_ORDER);
+let bountyIdSeq = 1;
+
+export function isValidBountyKind(value: unknown): value is BountyKind {
+  return typeof value === 'string' && BOUNTY_KIND_SET.has(value);
+}
+
+export function isValidBountyRewardKind(value: unknown): value is BountyRewardKind {
+  return typeof value === 'string' && BOUNTY_REWARD_KIND_SET.has(value);
+}
+
+function calcBountyWorldEssenceBase(floor: number): Decimal {
+  const f = Math.max(1, Math.floor(safeNum(floor, 1, 1e9)));
+  const early = Math.min(f, 100);
+  const mid = Math.min(Math.max(0, f - 100), 500);
+  const late = Math.max(0, f - 600);
+  return D(20 + f * 0.85)
+    .mul(Decimal.pow(1.005, early))
+    .mul(Decimal.pow(1.002, mid))
+    .mul(Decimal.pow(1.0005, late));
+}
+
+function formatBountyCompactNum(d: Decimal): string {
+  const abs = safeDec(d, 0);
+  if (abs.lt(1e4)) return String(Math.round(abs.toNumber()));
+  if (abs.gte(1e24)) {
+    const e = Math.floor(abs.exponent);
+    const m = abs.mantissa;
+    return `${m.toFixed(1)}e${e}`;
+  }
+  const n = abs.toNumber();
+  const units: Array<[number, string]> = [
+    [1e20, '垓'],
+    [1e16, '京'],
+    [1e12, '兆'],
+    [1e8, '亿'],
+    [1e4, '万'],
+  ];
+  for (const [threshold, suffix] of units) {
+    if (n >= threshold) {
+      const val = n / threshold;
+      const str = val >= 100 ? val.toFixed(0) : val.toFixed(1).replace(/\.0$/, '');
+      return `${str}${suffix}`;
+    }
+  }
+  return String(Math.round(n));
+}
+
+export interface BountyRewardResult {
+  kind: BountyRewardKind;
+  amount: Decimal;
+  count: number;
+  text: string;
+  shortText: string;
+}
+
+/** 统一计算悬赏实际可领取奖励与展示文案（供引擎发奖与 UI 预览共用同一真相源） */
+export function calcBountyReward(
+  save: SaveData,
+  slot: BountySlotState,
+  isDoubleBonus = false
+): BountyRewardResult {
+  const bonusMult = isDoubleBonus ? 2 : 1;
+  const rawAmt = safeNum(slot.rewardAmt, 1, 1e6);
+  const tierMult = rawAmt > 10 ? rawAmt / 100 : Math.max(1, rawAmt);
+  const floor = Math.max(1, save.floor ?? 1);
+
+  if (slot.rewardKind === 'elixir') {
+    const count = Math.max(1, Math.min(20, Math.floor(rawAmt || 1))) * bonusMult;
+    return {
+      kind: 'elixir',
+      amount: D(count),
+      count,
+      text: `随机战术灵丹 ×${count}`,
+      shortText: `灵丹×${count}`,
+    };
+  }
+
+  if (slot.rewardKind === 'slip') {
+    const count = Math.max(1, Math.min(5, Math.floor(rawAmt || 1))) * bonusMult;
+    return {
+      kind: 'slip',
+      amount: D(count),
+      count,
+      text: `奇遇玉简 ×${count}`,
+      shortText: `玉简×${count}`,
+    };
+  }
+
+  if (slot.rewardKind === 'daoyun' && save.sect?.founded) {
+    const dyPerMin = getSectDaoYunPerMin(
+      save.sect,
+      Math.max(save.maxFloor ?? 1, save.ascensionBestFloor ?? 0)
+    );
+    const dyBoss = getSectBossDaoYunDrop(floor);
+    const baseDy = decMax(dyBoss.mul(2.5), dyPerMin.mul(0.8));
+    const amount = decMax(12, decRound(baseDy.mul(tierMult * bonusMult)));
+    const fmt = formatBountyCompactNum(amount);
+    return {
+      kind: 'daoyun',
+      amount,
+      count: 1,
+      text: `宗门道韵 +${fmt}`,
+      shortText: `道韵+${fmt}`,
+    };
+  }
+
+  const essAmount = decMax(
+    15,
+    decRound(calcBountyWorldEssenceBase(floor).mul(1.8 * tierMult * bonusMult))
+  );
+  const fmt = formatBountyCompactNum(essAmount);
+  return {
+    kind: 'essence',
+    amount: essAmount,
+    count: 1,
+    text: `法宝灵韵 +${fmt}`,
+    shortText: `灵韵+${fmt}`,
+  };
+}
+
+/** 获取单条悬赏随当前层数缩放的奖励预览文案 */
+export function getBountyRewardPreview(
+  save: SaveData,
+  slot: BountySlotState,
+  isDoubleBonus = false
+): { text: string; shortText: string } {
+  const res = calcBountyReward(save, slot, isDoubleBonus);
+  return { text: res.text, shortText: res.shortText };
+}
+
+function defaultBountyLabel(kind: BountyKind, target: number, hasCombo: boolean): string {
+  switch (kind) {
+    case 'kill_mobs':
+      return `斩杀 ${target} 只妖兽`;
+    case 'kill_boss':
+      return `斩杀 ${target} 位妖王`;
+    case 'combo_or_crit':
+      return hasCombo || target <= 5
+        ? `触发 ${target} 次神通连携`
+        : `触发 ${target} 次会心斩击`;
+    case 'shield_break':
+      return `击破 ${target} 次妖王护盾`;
+    case 'reforge_once':
+      return `洗炼 ${target} 次装备词条`;
+    case 'encounter_once':
+      return `完成 ${target} 次秘境奇遇`;
+    case 'spend_upgrade':
+      return '灵石升级任意项目';
+    case 'fever_trigger':
+      return `触发 ${target} 次万剑天威`;
+  }
+}
+
+function hasReforgeableEquippedItem(save: SaveData): boolean {
+  const eq = save.equipped;
+  if (!eq) return false;
+  for (const item of Object.values(eq)) {
+    if (item && Array.isArray(item.affixes) && item.affixes.length > 0) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** 智能防卡死生成下一条仙途悬赏（同池不重样，严格校验解锁/资源前置） */
+export function rollNextBounty(
+  save: SaveData,
+  existingKinds?: ReadonlySet<BountyKind>,
+  seqHint?: number
+): BountySlotState {
+  const hasCombo = getActiveSkillCombos(save.equippedSkills ?? []).length > 0;
+  const maxFloor = Math.max(1, save.maxFloor ?? 1);
+  const canReforge =
+    hasReforgeableEquippedItem(save) && safeDec(save.artifactEssence, 0).gte(15);
+  const hasSlip = (save.encounterSlips ?? 0) >= 1;
+
+  const eligible: BountyKind[] = [];
+  const tryPush = (k: BountyKind): void => {
+    if (existingKinds && existingKinds.has(k)) return;
+    eligible.push(k);
+  };
+
+  tryPush('kill_mobs');
+  tryPush('kill_boss');
+  tryPush('combo_or_crit');
+  if (maxFloor >= 15) tryPush('shield_break');
+  if (canReforge) tryPush('reforge_once');
+  if (hasSlip) tryPush('encounter_once');
+  tryPush('spend_upgrade');
+  tryPush('fever_trigger');
+
+  const kind: BountyKind =
+    eligible.length > 0
+      ? eligible[Math.floor(Math.random() * eligible.length)]
+      : 'kill_mobs';
+
+  let target = 1;
+  switch (kind) {
+    case 'kill_mobs': {
+      const choices = [20, 35, 50] as const;
+      target = choices[Math.floor(Math.random() * choices.length)];
+      break;
+    }
+    case 'kill_boss': {
+      const choices = [2, 3] as const;
+      target = choices[Math.floor(Math.random() * choices.length)];
+      break;
+    }
+    case 'combo_or_crit':
+      target = hasCombo ? 3 : 18;
+      break;
+    default:
+      target = 1;
+      break;
+  }
+
+  const label = defaultBountyLabel(kind, target, hasCombo);
+
+  // 奖励类型权重：45% 灵韵 / 20% 道韵（未开宗转灵韵） / 20% 战术灵丹 / 15% 奇遇玉简（满上限转灵韵）
+  const roll = Math.random();
+  let rewardKind: BountyRewardKind = 'essence';
+  if (roll < 0.45) {
+    rewardKind = 'essence';
+  } else if (roll < 0.65) {
+    rewardKind = save.sect?.founded ? 'daoyun' : 'essence';
+  } else if (roll < 0.85) {
+    rewardKind = 'elixir';
+  } else {
+    rewardKind = (save.encounterSlips ?? 0) < getMaxEncounterSlips(save) ? 'slip' : 'essence';
+  }
+
+  bountyIdSeq += 1;
+  const seqToken = (seqHint !== undefined ? seqHint : bountyIdSeq).toString(36);
+  return {
+    id: `bty_${Date.now().toString(36)}_${seqToken}_${Math.random().toString(36).slice(2, 5)}`,
+    kind,
+    label,
+    target,
+    progress: 0,
+    rewardKind,
+    rewardAmt: 1,
+  };
+}
+
+/** 初始化 3 槽互不重复的仙途悬赏 */
+export function createInitialBounties(save: SaveData): BountySaveState {
+  const slots: BountySlotState[] = [];
+  const used = new Set<BountyKind>();
+  for (let i = 0; i < 3; i += 1) {
+    const slot = rollNextBounty(save, used, i + 1);
+    used.add(slot.kind);
+    slots.push(slot);
+  }
+  return { slots, completedCount: 0 };
+}
+
+/** 清洗并补齐 3 槽仙途悬赏（100% 兼容旧档与异常存档） */
+export function sanitizeBounties(raw: unknown, save: SaveData): BountySaveState {
+  if (!raw || typeof raw !== 'object') {
+    return createInitialBounties(save);
+  }
+  const obj = raw as Partial<BountySaveState>;
+  const completedCount = Math.max(0, Math.floor(safeNum(obj.completedCount, 0, 1e12)));
+  const hasCombo = getActiveSkillCombos(save.equippedSkills ?? []).length > 0;
+  const cleanSlots: BountySlotState[] = [];
+  const usedKinds = new Set<BountyKind>();
+
+  if (Array.isArray(obj.slots)) {
+    for (let i = 0; i < obj.slots.length && cleanSlots.length < 3; i += 1) {
+      const s = obj.slots[i];
+      if (!s || typeof s !== 'object') continue;
+      if (!isValidBountyKind(s.kind) || usedKinds.has(s.kind)) continue;
+      const target = Math.max(1, Math.floor(safeNum(s.target, 1, 10000)));
+      const progress = Math.max(0, Math.min(target, Math.floor(safeNum(s.progress, 0, target))));
+      const rewardKind: BountyRewardKind = isValidBountyRewardKind(s.rewardKind)
+        ? s.rewardKind === 'daoyun' && !save.sect?.founded
+          ? 'essence'
+          : s.rewardKind
+        : 'essence';
+      const rewardAmt = Math.max(1, Math.floor(safeNum(s.rewardAmt, 1, 10000)));
+      const rawId = typeof s.id === 'string' ? s.id.trim().slice(0, 48) : '';
+      const rawLabel = typeof s.label === 'string' ? s.label.trim().slice(0, 32) : '';
+      usedKinds.add(s.kind);
+      cleanSlots.push({
+        id: rawId || `bty_s_${i}_${s.kind}`,
+        kind: s.kind,
+        label: rawLabel || defaultBountyLabel(s.kind, target, hasCombo),
+        target,
+        progress,
+        rewardKind,
+        rewardAmt,
+      });
+    }
+  }
+
+  while (cleanSlots.length < 3) {
+    const next = rollNextBounty(save, usedKinds, cleanSlots.length + 1);
+    usedKinds.add(next.kind);
+    cleanSlots.push(next);
+  }
+
+  return { slots: cleanSlots, completedCount };
+}
+
+// ============================================================================
+// 9. V1.1 宗门人间烟火 · 24 条鲜活日常轶事（宗旨 & 高重弟子加权 + 确定性种子）
+// ============================================================================
+
+export interface SectAnecdoteDef {
+  id: string;
+  template: string;
+  doctrine?: SectDoctrineId;
+  disciple?: SectDiscipleId;
+}
+
+export const SECT_ANECDOTES: readonly SectAnecdoteDef[] = [
+  {
+    id: 'anec_sword_1',
+    doctrine: 'sword_sect',
+    disciple: 'disciple_sword',
+    template: '{disciple}在后山竹林练剑三千式，顺手把隔壁峰飘来的落叶削成了{sect}门规。',
+  },
+  {
+    id: 'anec_sword_2',
+    doctrine: 'sword_sect',
+    disciple: 'disciple_sword',
+    template: '{sect}演武坪剑气冲霄，{disciple}表示这回真没加班，纯属剑意自己想练。',
+  },
+  {
+    id: 'anec_sword_3',
+    doctrine: 'sword_sect',
+    template: '外门弟子拿木剑比划第{floor}层妖王招式，结果把食堂大锅劈成了两半。',
+  },
+  {
+    id: 'anec_sword_4',
+    disciple: 'disciple_sword',
+    template: '{disciple}擦拭飞剑时顿悟一式「带薪斩」，号称一剑劈开周报与妖潮。',
+  },
+  {
+    id: 'anec_alchemy_1',
+    doctrine: 'alchemy_sect',
+    disciple: 'disciple_pill',
+    template: '{disciple}开炉炼出九转灵丹，药香飘满{sect}，连屋檐打盹的灵雀都胖了三斤。',
+  },
+  {
+    id: 'anec_alchemy_2',
+    doctrine: 'alchemy_sect',
+    disciple: 'disciple_pill',
+    template: '{disciple}悄悄往续命灵茶里添了两滴灵泉，全宗弟子下午悟道效率暴涨。',
+  },
+  {
+    id: 'anec_alchemy_3',
+    doctrine: 'alchemy_sect',
+    template: '丹房火候正旺，{sect}新酿的「防困悟道膏」在邻宗黑市已被炒至天价。',
+  },
+  {
+    id: 'anec_alchemy_4',
+    disciple: 'disciple_pill',
+    template: '{disciple}整理第{floor}层带回的灵草账簿，顺手记下：今日无炸炉，大吉。',
+  },
+  {
+    id: 'anec_forge_1',
+    doctrine: 'forge_sect',
+    disciple: 'disciple_forge',
+    template: '{disciple}抡锤锻器三百响，火星溅出「天工极品」四字，吓得炉灵当场鞠躬。',
+  },
+  {
+    id: 'anec_forge_2',
+    doctrine: 'forge_sect',
+    disciple: 'disciple_forge',
+    template: '{sect}器堂彻夜叮当，{disciple}宣称只要灵韵够足，木剑也能锤出大道光。',
+  },
+  {
+    id: 'anec_forge_3',
+    doctrine: 'forge_sect',
+    template: '炼器坊给第{floor}层前线送去新磨飞剑，附言：砍钝了免费回炉包售后。',
+  },
+  {
+    id: 'anec_forge_4',
+    disciple: 'disciple_forge',
+    template: '{disciple}盯着一块玄铁发呆半晌，默默刻上了「{sect}出品，必属极品」。',
+  },
+  {
+    id: 'anec_beast_1',
+    doctrine: 'beast_sect',
+    disciple: 'disciple_beast',
+    template: '{disciple}带着灵兽群巡山归来，小狐狸叼着半截灵草炫耀了整整一炷香。',
+  },
+  {
+    id: 'anec_beast_2',
+    doctrine: 'beast_sect',
+    disciple: 'disciple_beast',
+    template: '{sect}灵兽苑今日召开午睡大赛，{disciple}和玄甲灵龟并列第一名。',
+  },
+  {
+    id: 'anec_beast_3',
+    doctrine: 'beast_sect',
+    template: '巡山灵兽听说掌教已打到第{floor}层，连夜多衔回两筐灵果以示敬意。',
+  },
+  {
+    id: 'anec_beast_4',
+    disciple: 'disciple_beast',
+    template: '{disciple}教幼鹤认字，幼鹤第一句学会的竟然是「掌教早点下班」。',
+  },
+  {
+    id: 'anec_slack_1',
+    doctrine: 'slack_sect',
+    disciple: 'disciple_slack',
+    template: '{disciple}在藏经阁挂出横幅：「心若静，工位亦是{sect}洞天福地」。',
+  },
+  {
+    id: 'anec_slack_2',
+    doctrine: 'slack_sect',
+    disciple: 'disciple_slack',
+    template: '{disciple}研发出「一键切表格」护宗心法，全宗弟子纷纷点赞收藏。',
+  },
+  {
+    id: 'anec_slack_3',
+    doctrine: 'slack_sect',
+    template: '{sect}今日议事纪要：上午品茗、下午晒太阳、顺便帮掌教收完第{floor}层道韵。',
+  },
+  {
+    id: 'anec_slack_4',
+    disciple: 'disciple_slack',
+    template: '{disciple}摇着蒲扇算账：哪怕掌教去倒杯水，咱{sect}道韵也一文不会少。',
+  },
+  {
+    id: 'anec_general_1',
+    template: '山门石碑清晨凝出瑞霞，路过散修叹道：{sect}如今已是仙界顶流大派！',
+  },
+  {
+    id: 'anec_general_2',
+    template: '听说掌教已横推第{floor}层秘境，{sect}新收的外门小徒弟激动得连夜多打两套拳。',
+  },
+  {
+    id: 'anec_general_3',
+    template: '云海邮鹤衔来邻宗拜帖，打听{sect}究竟是如何做到「挂机也能飞升」的。',
+  },
+  {
+    id: 'anec_general_4',
+    template: '暮色漫过{sect}飞檐，灯火与剑光交织，众弟子齐声高呼：掌教仙福永享！',
+  },
+];
+
+function hashSeed(input: string, seed: number): number {
+  let h = (2166136261 ^ Math.floor(seed)) >>> 0;
+  for (let i = 0; i < input.length; i += 1) {
+    h ^= input.charCodeAt(i);
+    h = Math.imul(h, 16777619) >>> 0;
+  }
+  return h >>> 0;
+}
+
+function makeSeededRand(initialSeed: number): () => number {
+  let s = initialSeed >>> 0 || 1;
+  return () => {
+    s = (s + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(s ^ (s >>> 15), 1 | s);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/** 按宗门宗旨与最高重弟子加权挑选宗门日常轶事（同一 seed 下结果完全确定） */
+export function pickSectAnecdotes(save: SaveData, count = 2, seed = 0): string[] {
+  const targetCount = Math.max(1, Math.min(SECT_ANECDOTES.length, Math.floor(count)));
+  const sect = save.sect;
+  const sectName = sect?.name?.trim() || DEFAULT_SECT_NAME;
+  const doctrine = sect?.doctrine ?? 'slack_sect';
+  const floorStr = String(Math.max(1, Math.floor(save.floor ?? 1)));
+
+  let topDiscipleId: SectDiscipleId = 'disciple_sword';
+  let topLv = -1;
+  for (const did of SECT_DISCIPLE_ORDER) {
+    const lv = Math.max(0, Math.floor(safeNum(sect?.disciples?.[did], 0, WORLD_LEVEL_CAP)));
+    if (lv > topLv) {
+      topLv = lv;
+      topDiscipleId = did;
+    }
+  }
+  const topDiscipleName = SECT_DISCIPLES[topDiscipleId]?.name ?? '林青锋';
+
+  const rand = makeSeededRand(hashSeed(`${sectName}|${doctrine}|${topDiscipleId}`, seed));
+  const pool = SECT_ANECDOTES.map((item) => {
+    let w = 1;
+    if (item.doctrine === doctrine) w += 2.5;
+    if (item.disciple) {
+      const lv = Math.max(0, Math.floor(safeNum(sect?.disciples?.[item.disciple], 0, WORLD_LEVEL_CAP)));
+      if (item.disciple === topDiscipleId && topLv > 0) {
+        w += 2.2;
+      } else if (lv > 0) {
+        w += 0.9;
+      }
+    }
+    return { item, weight: w };
+  });
+
+  const picked: string[] = [];
+  for (let k = 0; k < targetCount && pool.length > 0; k += 1) {
+    let totalW = 0;
+    for (const entry of pool) totalW += entry.weight;
+    let r = rand() * totalW;
+    let chosenIdx = pool.length - 1;
+    for (let i = 0; i < pool.length; i += 1) {
+      r -= pool[i].weight;
+      if (r <= 0) {
+        chosenIdx = i;
+        break;
+      }
+    }
+    const chosen = pool.splice(chosenIdx, 1)[0].item;
+    const discName = chosen.disciple
+      ? (SECT_DISCIPLES[chosen.disciple]?.name ?? topDiscipleName)
+      : topDiscipleName;
+    const text = chosen.template
+      .replace(/\{sect\}/g, sectName)
+      .replace(/\{floor\}/g, floorStr)
+      .replace(/\{disciple\}/g, discName);
+    picked.push(text);
+  }
+  return picked;
 }

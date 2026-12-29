@@ -305,7 +305,6 @@ button:disabled {
   border: 1px solid rgba(212, 186, 132, 0.22);
   border-radius: 12px;
   box-shadow: var(--bevel-gold), var(--bevel-deep), 0 10px 26px rgba(2, 7, 10, 0.48);
-  backdrop-filter: blur(8px);
   flex-wrap: wrap;
 }
 
@@ -770,6 +769,31 @@ button:disabled {
   min-height: 110px;
   position: relative;
   background: #0d161a;
+  transition: box-shadow 0.35s ease;
+}
+
+.canvas-wrap.is-fever {
+  box-shadow:
+    0 0 0 1px rgba(244, 199, 102, 0.65),
+    0 0 22px rgba(244, 199, 102, 0.24),
+    inset 0 0 18px rgba(244, 199, 102, 0.14);
+  animation: feverAuraPulse 1.8s ease-in-out infinite;
+}
+
+@keyframes feverAuraPulse {
+  0%,
+  100% {
+    box-shadow:
+      0 0 0 1px rgba(244, 199, 102, 0.58),
+      0 0 18px rgba(244, 199, 102, 0.2),
+      inset 0 0 14px rgba(244, 199, 102, 0.12);
+  }
+  50% {
+    box-shadow:
+      0 0 0 1px rgba(255, 224, 134, 0.85),
+      0 0 28px rgba(244, 199, 102, 0.34),
+      inset 0 0 22px rgba(244, 199, 102, 0.2);
+  }
 }
 
 #battle-canvas {
@@ -777,6 +801,8 @@ button:disabled {
   width: 100%;
   height: 100%;
   max-width: 100%;
+  touch-action: manipulation;
+  cursor: pointer;
 }
 
 /* ===== 底部战斗 HUD ===== */
@@ -866,10 +892,13 @@ button:disabled {
   left: 0;
   top: 0;
   bottom: 0;
+  width: 100%;
   z-index: 1;
   border-radius: 3px;
   background: linear-gradient(90deg, rgba(255, 224, 168, 0.62), rgba(255, 236, 198, 0.78));
-  transition: width 0.44s cubic-bezier(0.22, 1, 0.36, 1);
+  transform-origin: left center;
+  will-change: transform;
+  transition: transform 0.44s cubic-bezier(0.22, 1, 0.36, 1);
   pointer-events: none;
 }
 
@@ -878,9 +907,29 @@ button:disabled {
   left: 0;
   top: 0;
   bottom: 0;
+  width: 100%;
   z-index: 2;
   border-radius: 3px;
-  transition: width 0.14s linear;
+  transform-origin: left center;
+  will-change: transform;
+  transition: transform 0.14s linear;
+}
+
+.hp-fill,
+.hp-ghost,
+.shield-fill,
+.qi-fill,
+.enemy-fill,
+.enemy-hp-fill,
+.enemy-hp-ghost,
+.enemy-shield-fill {
+  width: 100%;
+  transform-origin: left center;
+  will-change: transform;
+}
+
+.no-trans {
+  transition: none !important;
 }
 
 .hp-track {
@@ -1242,10 +1291,13 @@ button:disabled {
   left: 0;
   right: 0;
   bottom: 0;
+  height: 100%;
   z-index: 1;
   background: linear-gradient(180deg, rgba(6, 12, 16, 0.68), rgba(4, 9, 12, 0.84));
   pointer-events: none;
-  transition: height 0.12s linear;
+  transform-origin: bottom center;
+  will-change: transform;
+  transition: transform 0.12s linear;
 }
 
 .skill-pill.cooling .skill-cd-mask,
@@ -6583,13 +6635,16 @@ button:disabled {
 .enemy-shield-fill {
   position: absolute;
   inset: 0 auto auto 0;
+  width: 100%;
   height: 4px;
   background: linear-gradient(90deg, #63d8ff, #d4f7ff);
   box-shadow: 0 0 8px rgba(104, 224, 255, 0.72);
   border-radius: 3px;
   z-index: 3;
   pointer-events: none;
-  transition: width 0.16s ease-out;
+  transform-origin: left center;
+  will-change: transform;
+  transition: transform 0.16s ease-out;
 }
 
 .boss-traits-row {
@@ -13288,6 +13343,645 @@ button:disabled {
   }
 }
 
+/* =====================================================================
+ * V1.1 仙盟悬赏令 · 词条评级与极品闪耀 · 神话掉宝庆典 · 宗门演武 · 万妖风物志
+ * ===================================================================== */
+
+/* --- 1. 仙盟悬赏条（战场 HUD 与神通栏之间） --- */
+.bounty-strip {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: 10px;
+  background: linear-gradient(180deg, rgba(16, 26, 31, 0.94), rgba(10, 17, 21, 0.97));
+  border: 1px solid rgba(212, 186, 132, 0.22);
+  box-shadow:
+    inset 0 1px 0 rgba(244, 216, 152, 0.08),
+    0 4px 12px rgba(2, 7, 10, 0.36);
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+}
+
+.bounty-strip.hidden {
+  display: none;
+}
+
+.bounty-cards,
+.bounty-grid {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.bounty-card {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 3px;
+  padding: 5px 8px;
+  border-radius: 8px;
+  border: 1px solid rgba(182, 198, 192, 0.14);
+  background: linear-gradient(180deg, rgba(14, 24, 29, 0.9), rgba(8, 15, 19, 0.96));
+  color: var(--ink-primary);
+  text-align: left;
+  position: relative;
+  overflow: hidden;
+  transition: border-color 0.18s ease, background 0.18s ease, box-shadow 0.18s ease, transform 0.14s ease;
+}
+
+.bounty-card-top,
+.bounty-row,
+.bounty-title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  min-width: 0;
+}
+
+.bounty-title,
+.bounty-name {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--ink-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.bounty-prog-text,
+.bounty-progress-text,
+.bounty-reward,
+.bounty-meta {
+  font-size: 10.5px;
+  color: var(--ink-secondary);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.bounty-bar,
+.bounty-prog-bar,
+.bounty-track {
+  width: 100%;
+  height: 3.5px;
+  border-radius: 99px;
+  background: rgba(4, 10, 13, 0.85);
+  overflow: hidden;
+}
+
+.bounty-bar-fill,
+.bounty-prog-fill,
+.bounty-fill {
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  transform-origin: left center;
+  will-change: transform;
+  background: linear-gradient(90deg, #3ba88b, #68d9bb);
+  transition: transform 0.2s ease;
+}
+
+.bounty-card.is-ready {
+  cursor: pointer;
+  border-color: rgba(244, 199, 102, 0.78);
+  background: linear-gradient(135deg, rgba(178, 126, 38, 0.28) 0%, rgba(112, 76, 22, 0.24) 55%, rgba(22, 24, 18, 0.94) 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 246, 210, 0.26),
+    0 0 12px rgba(240, 194, 92, 0.24);
+  animation: bountyReadyPulse 2s ease-in-out infinite;
+}
+
+.bounty-card.is-ready:hover {
+  border-color: #ffe39b;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 250, 228, 0.36),
+    0 0 16px rgba(244, 199, 102, 0.42);
+  transform: translateY(-1px);
+}
+
+.bounty-card.is-ready .bounty-title,
+.bounty-card.is-ready .bounty-name {
+  color: #fff3d2;
+}
+
+.bounty-card.is-ready .bounty-bar-fill,
+.bounty-card.is-ready .bounty-prog-fill,
+.bounty-card.is-ready .bounty-fill {
+  background: linear-gradient(90deg, #d89b32, #ffe28a);
+}
+
+.bounty-card.is-claimed {
+  opacity: 0.62;
+  border-color: rgba(94, 196, 168, 0.26);
+}
+
+.bounty-claim-tag,
+.bounty-cta {
+  font-size: 10.5px;
+  font-weight: 800;
+  color: #1b1205;
+  background: var(--btn-cta-bg);
+  padding: 1px 6px;
+  border-radius: 4px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.bounty-streak,
+.bounty-streak-pill,
+.bounty-mult-pill {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  padding: 4px 8px;
+  border-radius: 99px;
+  border: 1px solid rgba(226, 188, 114, 0.38);
+  background: linear-gradient(180deg, rgba(164, 118, 42, 0.24), rgba(92, 62, 18, 0.28));
+  color: #f8dfa4;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+@keyframes bountyReadyPulse {
+  0%,
+  100% {
+    box-shadow:
+      inset 0 1px 0 rgba(255, 246, 210, 0.24),
+      0 0 10px rgba(240, 194, 92, 0.2);
+  }
+  50% {
+    box-shadow:
+      inset 0 1px 0 rgba(255, 250, 224, 0.36),
+      0 0 18px rgba(244, 199, 102, 0.42);
+  }
+}
+
+/* --- 2. 装备词条品质评级徽章 + 极品洗炼爆闪 --- */
+.affix-tier {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10px;
+  font-weight: 700;
+  padding: 0 4px;
+  border-radius: 3px;
+  margin-right: 4px;
+  line-height: 1.4;
+  border: 1px solid transparent;
+  vertical-align: middle;
+  flex-shrink: 0;
+}
+
+.affix-tier.tier-ji {
+  color: #ffd55c;
+  border-color: rgba(255, 213, 92, 0.58);
+  background: linear-gradient(180deg, rgba(255, 213, 92, 0.22), rgba(186, 132, 34, 0.16));
+  box-shadow: 0 0 8px rgba(255, 213, 92, 0.24);
+  text-shadow: 0 0 6px rgba(255, 213, 92, 0.34);
+}
+
+.affix-tier.tier-you {
+  color: #c78bff;
+  border-color: rgba(199, 139, 255, 0.48);
+  background: rgba(164, 98, 232, 0.18);
+}
+
+.affix-tier.tier-liang {
+  color: #5ee6a8;
+  border-color: rgba(94, 230, 168, 0.44);
+  background: rgba(46, 164, 122, 0.16);
+}
+
+.affix-tier.tier-fan {
+  color: #98a8b4;
+  border-color: rgba(152, 168, 180, 0.3);
+  background: rgba(98, 118, 132, 0.14);
+}
+
+@keyframes jiRollBurst {
+  0% {
+    transform: scale(0.96);
+    border-color: #fff2b2;
+    box-shadow:
+      0 0 0 0 rgba(255, 213, 92, 0.85),
+      inset 0 0 14px rgba(255, 213, 92, 0.48);
+  }
+  40% {
+    transform: scale(1.06);
+    border-color: #ffd55c;
+    box-shadow:
+      0 0 0 4px rgba(255, 213, 92, 0.35),
+      0 0 18px rgba(255, 213, 92, 0.55),
+      inset 0 0 10px rgba(255, 213, 92, 0.28);
+  }
+  100% {
+    transform: scale(1);
+    border-color: rgba(255, 213, 92, 0.58);
+    box-shadow:
+      0 0 0 8px transparent,
+      0 0 0 transparent,
+      inset 0 1px 0 rgba(255, 248, 224, 0.05);
+  }
+}
+
+.equip-affix-chip.just-rolled-ji {
+  border-color: rgba(255, 213, 92, 0.65);
+  background: linear-gradient(135deg, rgba(212, 156, 48, 0.24), rgba(14, 24, 29, 0.92));
+  animation: jiRollBurst 0.65s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* --- 3. 神话/鸿蒙掉宝庆典浮窗 --- */
+.mythic-loot-toast-stack {
+  position: fixed;
+  top: max(58px, calc(env(safe-area-inset-top) + 50px));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 120;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  width: min(92vw, 340px);
+  pointer-events: none;
+}
+
+.mythic-loot-toast {
+  position: relative;
+  width: 100%;
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 13px;
+  border-radius: 11px;
+  background:
+    linear-gradient(180deg, rgba(255, 232, 174, 0.13) 0%, transparent 42%),
+    linear-gradient(180deg, rgba(20, 31, 37, 0.97) 0%, rgba(10, 17, 21, 0.99) 100%);
+  border: 1px solid var(--toast-accent, rgba(244, 199, 102, 0.75));
+  box-shadow:
+    inset 0 1px 0 rgba(255, 244, 208, 0.28),
+    0 10px 28px rgba(2, 7, 10, 0.68),
+    0 0 20px color-mix(in srgb, var(--toast-accent, #f4c766) 28%, transparent);
+  color: var(--ink-primary);
+  overflow: hidden;
+  cursor: pointer;
+  animation: mythicToastIn 0.32s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.mythic-loot-toast::before {
+  content: '';
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  top: 0;
+  height: 1.5px;
+  background: linear-gradient(90deg, transparent, var(--toast-accent, #ffd55c), transparent);
+  pointer-events: none;
+}
+
+.mythic-loot-toast.is-leaving,
+.mythic-loot-toast.leaving {
+  animation: mythicToastOut 0.28s ease forwards;
+}
+
+.mythic-loot-icon {
+  flex: 0 0 32px;
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  display: grid;
+  place-items: center;
+  font-size: 17px;
+  background: color-mix(in srgb, var(--toast-accent, #ffd55c) 18%, rgba(8, 14, 18, 0.9));
+  border: 1px solid color-mix(in srgb, var(--toast-accent, #ffd55c) 52%, transparent);
+}
+
+.mythic-loot-body {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.mythic-loot-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.mythic-loot-badge {
+  font-size: 10px;
+  font-weight: 800;
+  padding: 0 5px;
+  border-radius: 4px;
+  color: var(--toast-accent, #ffd55c);
+  border: 1px solid color-mix(in srgb, var(--toast-accent, #ffd55c) 52%, transparent);
+  background: color-mix(in srgb, var(--toast-accent, #ffd55c) 16%, transparent);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.mythic-loot-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--toast-accent, #ffe6a2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mythic-loot-sub {
+  font-size: 11px;
+  color: var(--ink-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+@keyframes mythicToastIn {
+  0% {
+    opacity: 0;
+    transform: translateY(-12px) scale(0.95);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes mythicToastOut {
+  0% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-8px) scale(0.96);
+  }
+}
+
+/* --- 4. 鲜活宗门：宗门演武按钮 + 宗门风闻 --- */
+.btn-sect-spar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 4px 11px;
+  min-height: 28px;
+  border-radius: 7px;
+  border: 1px solid var(--btn-cta-border);
+  background: var(--btn-cta-bg);
+  color: var(--btn-cta-ink);
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  white-space: nowrap;
+  text-shadow: 0 1px 0 rgba(255, 248, 224, 0.42);
+  box-shadow: var(--btn-cta-shadow);
+  cursor: pointer;
+  transition: background 0.15s ease, box-shadow 0.15s ease, transform 0.12s ease;
+}
+
+.btn-sect-spar:hover:not(:disabled) {
+  background: var(--btn-cta-bg-hover);
+  border-color: #fff2c4;
+  color: #120c03;
+  box-shadow: var(--btn-cta-shadow-hover);
+  transform: translateY(-1px);
+}
+
+.btn-sect-spar.is-cd,
+.btn-sect-spar:disabled {
+  background: var(--btn-disabled-bg);
+  border-color: var(--btn-disabled-border);
+  color: var(--btn-disabled-ink);
+  text-shadow: none;
+  box-shadow: none;
+  cursor: not-allowed;
+  transform: none;
+}
+
+.sect-anecdote-feed {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 11px;
+  border-radius: 9px;
+  background: rgba(7, 13, 17, 0.68);
+  border: 1px solid rgba(212, 186, 132, 0.16);
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.42);
+}
+
+.sect-spar-msg {
+  padding: 5px 9px;
+  border-radius: 6px;
+  background: linear-gradient(90deg, rgba(232, 186, 94, 0.2), rgba(232, 186, 94, 0.04));
+  border-left: 2px solid #f4c766;
+  color: #ffe8ad;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.45;
+}
+
+.sect-anecdote-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.sect-anecdote-title {
+  font-family: var(--font-serif);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: #e4cfa2;
+}
+
+.btn-sect-anecdote-refresh {
+  padding: 2px 8px;
+  border-radius: 5px;
+  border: 1px solid rgba(168, 196, 194, 0.24);
+  background: rgba(20, 32, 38, 0.85);
+  color: var(--ink-secondary);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.14s ease, color 0.14s ease, background 0.14s ease;
+}
+
+.btn-sect-anecdote-refresh:hover {
+  border-color: rgba(232, 188, 98, 0.56);
+  color: #ffedb8;
+  background: rgba(34, 46, 50, 0.92);
+}
+
+.sect-anecdote-list {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.sect-anecdote-row {
+  position: relative;
+  padding-left: 11px;
+  font-size: 12px;
+  line-height: 1.48;
+  color: var(--ink-secondary);
+}
+
+.sect-anecdote-row::before {
+  content: '·';
+  position: absolute;
+  left: 2px;
+  top: 0;
+  color: var(--accent-gold);
+  font-weight: 900;
+}
+
+/* --- 5. 万妖图鉴风物志：秘境诗笺 + 镇妖塔至尊古碑铭文 --- */
+.bestiary-lore-line {
+  margin: -4px 0 10px;
+  padding: 2px 6px;
+  font-family: var(--font-serif);
+  font-style: italic;
+  font-size: 13px;
+  line-height: 1.45;
+  letter-spacing: 0.08em;
+  color: rgba(206, 220, 212, 0.8);
+  text-align: center;
+}
+
+.bestiary-lore-line.hidden {
+  display: none;
+}
+
+.bestiary-sovereign-lore {
+  margin-top: 2px;
+  font-family: var(--font-serif);
+  font-style: italic;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: rgba(238, 214, 162, 0.86);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.bestiary-card.locked .bestiary-sovereign-lore {
+  color: var(--ink-muted);
+}
+
+/* --- V1.1 移动端竖屏响应式（<= 680px） --- */
+@media (max-width: 680px) {
+  .bounty-strip {
+    flex-wrap: wrap;
+    padding: 5px 6px;
+    gap: 5px;
+  }
+  .bounty-cards,
+  .bounty-grid {
+    flex: 1 1 100%;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 4px;
+  }
+  .bounty-card {
+    flex: 1 1 calc(33.333% - 4px);
+    padding: 5px 6px;
+  }
+  .bounty-card.is-ready {
+    min-height: 44px;
+  }
+  .bounty-title,
+  .bounty-name {
+    font-size: 11px;
+  }
+  .bounty-prog-text,
+  .bounty-progress-text,
+  .bounty-reward,
+  .bounty-meta {
+    font-size: 10px;
+  }
+  .bounty-streak,
+  .bounty-streak-pill,
+  .bounty-mult-pill {
+    padding: 2px 7px;
+    font-size: 10.5px;
+  }
+  .bestiary-lore-line {
+    font-size: 12px;
+    margin: -3px 0 8px;
+  }
+}
+
+/* --- V1.1 移动端横屏掌机响应式（<= 480px 横屏 / <= 540px 宽屏掌机） --- */
+@media (max-height: 540px) and (min-width: 560px),
+  (max-height: 480px) and (orientation: landscape) {
+  .bounty-strip {
+    flex-wrap: nowrap;
+    padding: 3px 6px;
+    gap: 4px;
+    border-radius: 7px;
+  }
+  .bounty-cards,
+  .bounty-grid {
+    flex: 1 1 auto;
+    gap: 4px;
+  }
+  .bounty-card {
+    padding: 2px 5px;
+    gap: 1px;
+    min-height: 0;
+    border-radius: 5px;
+  }
+  .bounty-card.is-ready {
+    min-height: 0;
+  }
+  .bounty-title,
+  .bounty-name {
+    font-size: 10px;
+  }
+  .bounty-prog-text,
+  .bounty-progress-text,
+  .bounty-reward,
+  .bounty-meta {
+    font-size: 9.5px;
+  }
+  .bounty-bar,
+  .bounty-prog-bar,
+  .bounty-track {
+    height: 2.5px;
+  }
+  .bounty-streak,
+  .bounty-streak-pill,
+  .bounty-mult-pill {
+    padding: 1px 6px;
+    font-size: 9.5px;
+  }
+  .sect-anecdote-feed {
+    padding: 5px 8px;
+    gap: 4px;
+  }
+  .sect-spar-msg,
+  .sect-anecdote-row {
+    font-size: 11px;
+  }
+}
+
 /* ===== 减少动态效果无障碍支持 ===== */
 @media (prefers-reduced-motion: reduce) {
   .break-btn.ready,
@@ -13298,6 +13992,10 @@ button:disabled {
   .encounter-btn.has-slips,
   .qi-track.is-full .qi-fill::after,
   .skill-pill.just-ready,
+  .canvas-wrap.is-fever,
+  .bounty-card.is-ready,
+  .equip-affix-chip.just-rolled-ji,
+  .mythic-loot-toast,
   .modal-card,
   .talent-shell,
   .equip-detail-panel,

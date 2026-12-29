@@ -48,6 +48,62 @@ export interface BestiaryMilestone {
 export const STAR_THRESHOLDS = [1, 20, 100, 400, 1500] as const;
 export const TOWER_STAR_THRESHOLDS = [1, 3, 10, 25, 60] as const;
 
+/** 28 大秘境古韵卷首诗笺（按 SECRET_REALMS 的 realmIndex 0..27 索引） */
+export const REALM_LORE_TAGS: Record<number, string> = {
+  0: '松风拂竹涧，青狐踏雾闻钟来',
+  1: '幽篁寒潭静，古蛟潜影霜夜寒',
+  2: '炉火千年沸，赤羽啼焰炼丹魂',
+  3: '万剑埋荒冢，霜锋犹带太古鸣',
+  4: '星河垂玉阙，应龙枕月渡太虚',
+  5: '朔风吹玉岭，冰凰掠雪照寒穹',
+  6: '鬼灯照忘川，白骨执戈守冥关',
+  7: '紫电裂苍穹，古雷轰岳震九天',
+  8: '鸿蒙未判处，混沌初开气如渊',
+  9: '蓬莱仙雾暖，金鹏栖岛戏云霞',
+  10: '红潮翻冥岸，修罗浴血泣长风',
+  11: '灼桃迷翠谷，暗香深处藏灵狐',
+  12: '毒瘴笼千林，碧蝎潜泥噬古藤',
+  13: '地心翻赤浪，炎龙吐息熔玄铁',
+  14: '珊瑚映碧殿，四海龙吟动沧溟',
+  15: '黄沙埋古刹，金蝎巡碑听暮禅',
+  16: '青铜封旧殿，剑气穿廊镇千秋',
+  17: '罡风凌九阙，云海金凰踏玉霄',
+  18: '裂界生紫电，域外天魔窥星途',
+  19: '道源初显迹，一气化生万古春',
+  20: '昆仑瑶水碧，青鸾衔桃宴玉京',
+  21: '万水归幽壑，沧渊古龙卧深冥',
+  22: '断岳擎天柱，古猿撼山余怒存',
+  23: '紫气绕仙宫，玉清剑阵卫天衡',
+  24: '虚空凝万刃，无极剑意断星河',
+  25: '冥海浮残灯，血潮拍岸渡轮回',
+  26: '古刹琉璃明，金刚镇魔诵梵音',
+  27: '天门开玉宇，鸿蒙瑞兽护九重',
+};
+
+/** 镇妖塔 12 重至尊古碑铭文（匹配 TOWER_STAGES 的 tower_1..tower_12） */
+export const TOWER_SOVEREIGN_LORE: Record<string, string> = {
+  tower_1: '九尾生青焰，曾于月下惑尽群仙',
+  tower_2: '一尾掀沧海，玄霜锁尽万里寒江',
+  tower_3: '九阳焚金羽，浴火重生照彻赤天',
+  tower_4: '残碑立剑冢，一剑诛仙万刃臣服',
+  tower_5: '庚金生白煞，长啸一声群岳尽崩',
+  tower_6: '黄泉执冥册，十殿幽魂皆听号令',
+  tower_7: '墨玉踏祥云，太初瑞气化煞为威',
+  tower_8: '紫电掌天刑，九霄神雷随念而降',
+  tower_9: '血海炼魔躯，万劫杀意铸就修罗',
+  tower_10: '星穹盘祖龙，吐纳之间日月易轨',
+  tower_11: '无相演混沌，万法皆空独尊魔渊',
+  tower_12: '鸿蒙开太初，执掌大道俯瞰万界',
+};
+
+export function getRealmLoreTag(realmIndex: number): string {
+  return REALM_LORE_TAGS[realmIndex] ?? '山海无尽处，剑影长伴仙途行';
+}
+
+export function getTowerSovereignLore(entryId: string): string | null {
+  return TOWER_SOVEREIGN_LORE[entryId] ?? null;
+}
+
 /** 万妖图鉴 6 阶收集里程碑（每达成一阶叠加永久独立攻血与收益倍率） */
 export const BESTIARY_MILESTONES: readonly BestiaryMilestone[] = [
   { target: 30, name: '山海初览', dmgBonus: 0.06, hpBonus: 0.06, resBonus: 0.05 },
@@ -270,18 +326,27 @@ export interface BestiarySummary {
 }
 
 interface BestiaryCacheEntry {
-  totalKills: number;
+  version: number;
+  keyCount: number;
   towerCleared: number;
   swordCleared: number;
   huntCleared: number;
   value: BestiarySummary;
 }
 
+const bestiaryVersionMap = new WeakMap<Record<string, number>, number>();
 const bestiarySummaryCache = new WeakMap<Record<string, number>, BestiaryCacheEntry>();
+
+/** 当图鉴升星、离线批量结算或导入存档变动时主动递增版本，避免按 totalKills 每击杀必失效 */
+export function invalidateBestiaryCache(bestiary?: Record<string, number> | null): void {
+  if (!bestiary) return;
+  bestiaryVersionMap.set(bestiary, (bestiaryVersionMap.get(bestiary) ?? 0) + 1);
+}
 
 export function computeBestiarySummary(save: SaveData): BestiarySummary {
   const bestiaryRef = save.bestiary;
-  const totalKills = save.totalKills ?? 0;
+  const version = bestiaryRef ? (bestiaryVersionMap.get(bestiaryRef) ?? 0) : 0;
+  const keyCount = bestiaryRef ? Object.keys(bestiaryRef).length : 0;
   const towerCleared = save.towerCleared ?? 0;
   const swordCleared = save.swordCleared ?? 0;
   const huntCleared = save.huntCleared ?? 0;
@@ -289,7 +354,8 @@ export function computeBestiarySummary(save: SaveData): BestiarySummary {
     const cached = bestiarySummaryCache.get(bestiaryRef);
     if (
       cached &&
-      cached.totalKills === totalKills &&
+      cached.version === version &&
+      cached.keyCount === keyCount &&
       cached.towerCleared === towerCleared &&
       cached.swordCleared === swordCleared &&
       cached.huntCleared === huntCleared
@@ -390,7 +456,8 @@ export function computeBestiarySummary(save: SaveData): BestiarySummary {
 
   if (bestiaryRef) {
     bestiarySummaryCache.set(bestiaryRef, {
-      totalKills,
+      version,
+      keyCount,
       towerCleared,
       swordCleared,
       huntCleared,

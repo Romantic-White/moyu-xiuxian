@@ -59,6 +59,7 @@ interface FloatingText {
   x: number;
   y: number;
   targetY?: number;
+  ribbonW?: number;
   vx: number;
   vy: number;
   gravity: number;
@@ -336,6 +337,36 @@ interface AmbientMote {
 const FONT_SERIF = '"Noto Serif SC", "Songti SC", "PingFang SC", "Microsoft YaHei", serif';
 const FONT_NUM = '"PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif';
 
+const ENEMY_COORDS_NARROW: ReadonlyArray<readonly [number, number]> = [
+  [0.66, 0.78],
+  [0.76, 0.71],
+  [0.78, 0.85],
+  [0.86, 0.77],
+];
+
+const ENEMY_COORDS_WIDE: ReadonlyArray<readonly [number, number]> = [
+  [0.64, 0.78],
+  [0.77, 0.71],
+  [0.78, 0.85],
+  [0.89, 0.77],
+];
+
+const DRAW_SLOT_ORDER = [1, 3, 0, 2] as const;
+
+const CAP_BOLTS = 8;
+const CAP_FLAME_PILLARS = 4;
+const CAP_ICE_SPIKES = 4;
+const CAP_CRESCENT_WAVES = 4;
+const CAP_CROSS_SLASHES = 4;
+const CAP_METEORS = 6;
+const CAP_HOMING_ORBS = 8;
+const CAP_SKY_PORTALS = 2;
+const CAP_LOTUS_BLOOMS = 2;
+const CAP_SLASHES = 14;
+const CAP_BASIC_IMPACTS = 14;
+const CAP_RINGS = 12;
+const CAP_WEAPON_PROJECTILES = 16;
+
 export class BattleCanvas {
   private canvas: HTMLCanvasElement;
   private ctx: CanvasRenderingContext2D;
@@ -376,6 +407,7 @@ export class BattleCanvas {
   private playerFlash = 0;
   private petLunge = 0;
   private breakthroughFlash = 0;
+  private mythicFlash = 0;
   private artifactBurstFlash = 0;
   private immortalPillarTimer = 0;
   private encounterGlintTimer = 0;
@@ -383,12 +415,52 @@ export class BattleCanvas {
   private tribulationStormDuration = 2.2;
   private tribulationBoltAccum = 0;
   private tribulationLabel = '';
+  private feverMaxDuration = 10;
+  private feverSwordAccum = 0;
+  private feverBanner: { text: string; life: number; maxLife: number } | null = null;
   private lastBossId: number | null = null;
   private bossBanner: BossEntranceBanner | null = null;
   private slotSnapshots: Array<EnemySlotSnapshot | null> = [null, null, null, null];
-  private vignetteGrad: CanvasGradient | null = null;
-  private groundShadowGrad: CanvasGradient | null = null;
+  private bgCacheCanvas: HTMLCanvasElement | null = null;
+  private bgCacheKey = '';
   private heartDemonSpriteCache = new Map<string, HTMLCanvasElement>();
+
+  private readonly handlePointerDown = (ev: PointerEvent): void => {
+    if (this.paused || this.engine.isDisguised()) return;
+    const rect = this.canvas.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    const cx = ((ev.clientX - rect.left) / rect.width) * this.width;
+    const cy = ((ev.clientY - rect.top) / rect.height) * this.height;
+
+    // 优先级 1：聚灵金珠命中检测
+    const orb = this.engine.runtime.goldenOrb;
+    if (orb?.active) {
+      const ox = orb.x * this.width;
+      const oy = (orb.y + Math.sin(orb.age * 2.4 + orb.phase) * 0.045) * this.height;
+      const hitR = this.isMobile ? 42 : 34;
+      if (Math.hypot(cx - ox, cy - oy) <= hitR) {
+        this.engine.claimGoldenOrb();
+        return;
+      }
+    }
+
+    // 优先级 2：指尖剑气锁定最近存活妖兽
+    let nearestSlot: number | undefined;
+    let bestDist = Infinity;
+    const enemies = this.engine.runtime.enemies;
+    for (let i = 0; i < enemies.length; i += 1) {
+      const en = enemies[i];
+      if (!en.hp.gt(0)) continue;
+      const slot = Math.max(0, Math.min(3, en.slotIndex));
+      const anchor = this.getEnemyAnchor(slot);
+      const dist = Math.hypot(cx - anchor.x, cy - (anchor.y - 20));
+      if (dist < bestDist) {
+        bestDist = dist;
+        nearestSlot = slot;
+      }
+    }
+    this.engine.triggerFingerSword(nearestSlot, cx, cy);
+  };
 
   private texts: FloatingText[] = [];
   private particles: Particle[] = [];
@@ -460,27 +532,9 @@ export class BattleCanvas {
       this.resizeObserver.observe(canvas.parentElement);
     }
     window.addEventListener('orientationchange', this.handleOrientationChange);
+    this.canvas.addEventListener('pointerdown', this.handlePointerDown);
 
     this.unsubVisual = engine.onVisualEvent((ev) => this.handleVisualEvent(ev));
-  }
-
-  private rebuildStageGradients(): void {
-    const ctx = this.ctx;
-    const w = this.width;
-    const h = this.height;
-    const innerR = Math.min(w, h) * 0.34;
-    const outerR = Math.hypot(w, h) * 0.62;
-    const vig = ctx.createRadialGradient(w * 0.5, h * 0.46, innerR, w * 0.5, h * 0.5, outerR);
-    vig.addColorStop(0, 'rgba(6, 11, 14, 0.02)');
-    vig.addColorStop(0.62, 'rgba(6, 11, 14, 0.14)');
-    vig.addColorStop(1, 'rgba(4, 8, 11, 0.56)');
-    this.vignetteGrad = vig;
-
-    const gnd = ctx.createLinearGradient(0, h * 0.7, 0, h);
-    gnd.addColorStop(0, 'rgba(5, 9, 13, 0)');
-    gnd.addColorStop(0.58, 'rgba(5, 9, 13, 0.18)');
-    gnd.addColorStop(1, 'rgba(4, 7, 10, 0.46)');
-    this.groundShadowGrad = gnd;
   }
 
   private resize(): void {
@@ -502,7 +556,7 @@ export class BattleCanvas {
     this.canvas.height = Math.floor(this.height * this.dpr);
     this.ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     this.ctx.imageSmoothingEnabled = false;
-    this.rebuildStageGradients();
+    this.bgCacheKey = '';
     this.drawAccum = 1;
     // 修改 canvas.width 会立即清空像素缓冲，当场补绘一帧避免切屏/缩放后出现短暂黑屏
     if (!this.engine.isDisguised()) {
@@ -576,8 +630,11 @@ export class BattleCanvas {
       this.orientationRafId = null;
     }
     window.removeEventListener('orientationchange', this.handleOrientationChange);
+    this.canvas.removeEventListener('pointerdown', this.handlePointerDown);
     this.unsubVisual?.();
     this.resizeObserver?.disconnect();
+    this.bgCacheCanvas = null;
+    this.bgCacheKey = '';
   }
 
   /** 画布自适应缩放因子（矮横屏平滑下探至 0.46 防裁顶，移动 0.62，桌面 0.92~1.80，2K/4K 大屏可达 1.95） */
@@ -606,22 +663,37 @@ export class BattleCanvas {
 
   /** 1vN 右侧妖兽编队 4 站位（稳落石台，极窄竖屏收紧后排防右侧裁切） */
   private getEnemyAnchor(slotIndex: number): { x: number; y: number } {
-    const coords: Array<[number, number]> =
-      this.width < 340
-        ? [
-            [0.66, 0.78],
-            [0.76, 0.71],
-            [0.78, 0.85],
-            [0.86, 0.77],
-          ]
-        : [
-            [0.64, 0.78],
-            [0.77, 0.71],
-            [0.78, 0.85],
-            [0.89, 0.77],
-          ];
+    const coords = this.width < 340 ? ENEMY_COORDS_NARROW : ENEMY_COORDS_WIDE;
     const [rx, ry] = coords[Math.max(0, Math.min(3, slotIndex))];
     return { x: this.width * rx, y: this.height * ry };
+  }
+
+  private pushCapped<T>(arr: T[], item: T, cap: number): void {
+    if (cap <= 0) return;
+    if (arr.length >= cap) {
+      arr.shift();
+    }
+    arr.push(item);
+  }
+
+  private getMaxSlashes(powerSaver: boolean): number {
+    return powerSaver ? 4 : this.isMobile ? 10 : CAP_SLASHES;
+  }
+
+  private getMaxBasicImpacts(powerSaver: boolean): number {
+    return powerSaver ? 4 : this.isMobile ? 10 : CAP_BASIC_IMPACTS;
+  }
+
+  private getMaxRings(): number {
+    return this.isMobile ? 8 : CAP_RINGS;
+  }
+
+  private getMaxBolts(): number {
+    return this.isMobile ? 6 : CAP_BOLTS;
+  }
+
+  private getMaxProjectiles(): number {
+    return this.isMobile ? 8 : CAP_WEAPON_PROJECTILES;
   }
 
   private spawnBurst(x: number, y: number, color: string, count: number, speed = 110): void {
@@ -647,18 +719,24 @@ export class BattleCanvas {
     }
   }
 
-  /** V0.8 叠光星火花爆发（法宝器灵爆发 / 不灭金身 / 机缘玉简） */
+  /** V0.8 叠光星火花爆发（法宝器灵爆发 / 不灭金身 / 机缘玉简 / 聚灵金珠 / 鸿蒙光柱） */
   private spawnAdditiveSparks(
     x: number,
     y: number,
     color: string,
     count: number,
     speed = 145,
-    vyBias = -24
+    vyBias = -24,
+    allowPowerSaver = false
   ): void {
-    if (this.isPowerSaver()) return;
-    const maxParticles = this.isMobile ? 48 : 112;
-    const effCount = this.isMobile ? Math.max(4, Math.round(count * 0.55)) : count;
+    const powerSaver = this.isPowerSaver();
+    if (powerSaver && !allowPowerSaver) return;
+    const maxParticles = powerSaver ? 16 : this.isMobile ? 48 : 112;
+    const effCount = powerSaver
+      ? count
+      : this.isMobile
+        ? Math.max(4, Math.round(count * 0.55))
+        : count;
     const overflow = this.particles.length + effCount - maxParticles;
     if (overflow > 0) {
       this.particles.splice(0, Math.min(overflow, this.particles.length));
@@ -696,7 +774,7 @@ export class BattleCanvas {
     if (this.isShakeDisabled()) return;
     if (!bypassCooldown && this.hitStopCooldown > 0) return;
     this.hitStopTimer = Math.min(0.065, Math.max(this.hitStopTimer, duration));
-    this.hitStopCooldown = Math.max(this.hitStopCooldown, 0.18);
+    this.hitStopCooldown = Math.max(this.hitStopCooldown, 0.65);
   }
 
   private addCameraKick(traumaDelta: number, kickX = 0, kickY = 0, floorTrauma = 0): void {
@@ -749,11 +827,16 @@ export class BattleCanvas {
         : Math.max(76, Math.min(96, this.height * 0.36));
       const spacing = isShort ? 16 : 20;
       const rx = this.width - 12;
+      const textScale = Math.min(1.28, 0.84 + this.getStageScale() * 0.28);
+      const fontSize = Math.round(size * Math.min(1.1, textScale));
+      this.ctx.font = `${isCrit ? '800' : '700'} ${fontSize}px ${FONT_SERIF}`;
+      const ribbonW = this.ctx.measureText(text).width + 20;
       this.texts.push({
         lane: 'reward',
         x: rx,
         y: bottomY + 12,
         targetY: bottomY,
+        ribbonW,
         vx: 0,
         vy: 0,
         gravity: 0,
@@ -915,7 +998,20 @@ export class BattleCanvas {
   }
 
   private spawnLootOrb(x: number, y: number, rarity: number, color: string): void {
-    if (this.isPowerSaver()) return;
+    const powerSaver = this.isPowerSaver();
+    const isMythic = rarity >= 8;
+    if (powerSaver && !isMythic) return;
+    if (isMythic) {
+      const sparkCount = powerSaver ? 4 : 14;
+      const goldHalf = Math.ceil(sparkCount * 0.5);
+      const prismHalf = sparkCount - goldHalf;
+      this.spawnAdditiveSparks(x, y - 16, '#ffe588', goldHalf, 168, -46, powerSaver);
+      if (prismHalf > 0) {
+        this.spawnAdditiveSparks(x, y - 16, color, prismHalf, 152, -34, powerSaver);
+      }
+      this.mythicFlash = Math.max(this.mythicFlash, powerSaver ? 0.42 : 0.72);
+    }
+    if (powerSaver) return;
     while (this.lootOrbs.length >= 12) {
       this.lootOrbs.shift();
     }
@@ -930,9 +1026,9 @@ export class BattleCanvas {
       rarity,
       color,
       life: 0,
-      maxLife: isHigh ? 1.55 : 1.15,
+      maxLife: isMythic ? 2.8 : isHigh ? 1.55 : 1.15,
       pillarLife: 0,
-      pillarMaxLife: isHigh ? 0.95 : 0,
+      pillarMaxLife: isMythic ? 2.2 : isHigh ? 0.95 : 0,
     });
   }
 
@@ -945,7 +1041,7 @@ export class BattleCanvas {
       const jitter = i === 0 || i === segs ? 0 : (Math.random() - 0.5) * 30;
       pts.push({ x: x + jitter, y: t * targetY });
     }
-    this.bolts.push({ points: pts, color, life: 0, maxLife: 0.34 });
+    this.pushCapped(this.bolts, { points: pts, color, life: 0, maxLife: 0.34 }, this.getMaxBolts());
   }
 
   private createChainBolt(x1: number, y1: number, x2: number, y2: number, color: string): void {
@@ -960,7 +1056,7 @@ export class BattleCanvas {
         y: y1 + (y2 - y1) * t + jitter * 0.6,
       });
     }
-    this.bolts.push({ points: pts, color, life: 0, maxLife: 0.36 });
+    this.pushCapped(this.bolts, { points: pts, color, life: 0, maxLife: 0.36 }, this.getMaxBolts());
   }
 
   private hasTribulationWard(): boolean {
@@ -977,9 +1073,6 @@ export class BattleCanvas {
     maxLife = 0.34
   ): void {
     if (this.isPowerSaver()) return;
-    if (this.bolts.length >= (this.isMobile ? 12 : 20)) {
-      this.bolts.splice(0, this.bolts.length - (this.isMobile ? 10 : 16));
-    }
     const pts: Array<{ x: number; y: number }> = [];
     const segs = 8;
     for (let i = 0; i <= segs; i += 1) {
@@ -991,7 +1084,7 @@ export class BattleCanvas {
         y: y1 + (y2 - y1) * t + (i === 0 || i === segs ? 0 : (Math.random() - 0.5) * 6),
       });
     }
-    this.bolts.push({ points: pts, color, life: 0, maxLife });
+    this.pushCapped(this.bolts, { points: pts, color, life: 0, maxLife }, this.getMaxBolts());
   }
 
   /** V0.9 九重紫霄天劫单道落雷：紫金双股雷龙自劫云门轰落（持渡劫符时触发八卦太极盾偏折） */
@@ -1042,11 +1135,9 @@ export class BattleCanvas {
 
     this.addCameraKick(0.22, (Math.random() - 0.5) * 3.8, 2.4, 0.32);
 
-    const maxRings = this.isMobile ? 10 : 22;
-    if (this.rings.length > maxRings - 2) {
-      this.rings.splice(0, this.rings.length - (maxRings - 2));
-    }
-    this.rings.push(
+    const maxRings = this.getMaxRings();
+    this.pushCapped(
+      this.rings,
       {
         x: strikeX,
         y: strikeY,
@@ -1057,6 +1148,10 @@ export class BattleCanvas {
         maxLife: 0.44,
         isGround: hasWard,
       },
+      maxRings
+    );
+    this.pushCapped(
+      this.rings,
       {
         x: strikeX,
         y: hasWard ? shieldY : p.y + 14 * st,
@@ -1066,7 +1161,8 @@ export class BattleCanvas {
         life: 0,
         maxLife: 0.52,
         isGround: true,
-      }
+      },
+      maxRings
     );
 
     this.spawnAdditiveSparks(strikeX, strikeY, '#ffe48a', 9, 160, hasWard ? -40 : -26);
@@ -1076,11 +1172,12 @@ export class BattleCanvas {
   private handleVisualEvent(ev: VisualEvent): void {
     if (this.paused || this.engine.isDisguised()) return;
     const powerSaver = this.isPowerSaver();
-    // 严格限制高攻速多段触发时的特效队列长度，防止移动端内存与渲染雪崩
-    const maxSlashes = powerSaver ? 4 : this.isMobile ? 10 : 24;
-    const maxImpacts = powerSaver ? 4 : this.isMobile ? 10 : 22;
-    const maxProj = this.isMobile ? 6 : 14;
-    const maxRings = this.isMobile ? 8 : 20;
+    const isProc = Boolean(ev.isProc);
+    // 严格封顶全部特效队列长度，防止高攻速与高频触发导致帧率雪崩
+    const maxSlashes = this.getMaxSlashes(powerSaver);
+    const maxImpacts = this.getMaxBasicImpacts(powerSaver);
+    const maxProj = this.getMaxProjectiles();
+    const maxRings = this.getMaxRings();
     const maxFlashes = this.isMobile ? 4 : 8;
     const maxSwords = this.isMobile ? 16 : 36;
     if (this.slashes.length > maxSlashes) this.slashes.splice(0, this.slashes.length - maxSlashes);
@@ -1096,6 +1193,31 @@ export class BattleCanvas {
         this.flashBursts.splice(0, this.flashBursts.length - maxFlashes);
       }
       if (this.rainSwords.length > maxSwords) this.rainSwords.splice(0, this.rainSwords.length - maxSwords);
+      if (this.bolts.length > CAP_BOLTS) this.bolts.splice(0, this.bolts.length - CAP_BOLTS);
+      if (this.flamePillars.length > CAP_FLAME_PILLARS) {
+        this.flamePillars.splice(0, this.flamePillars.length - CAP_FLAME_PILLARS);
+      }
+      if (this.iceSpikes.length > CAP_ICE_SPIKES) {
+        this.iceSpikes.splice(0, this.iceSpikes.length - CAP_ICE_SPIKES);
+      }
+      if (this.crescentWaves.length > CAP_CRESCENT_WAVES) {
+        this.crescentWaves.splice(0, this.crescentWaves.length - CAP_CRESCENT_WAVES);
+      }
+      if (this.crossSlashes.length > CAP_CROSS_SLASHES) {
+        this.crossSlashes.splice(0, this.crossSlashes.length - CAP_CROSS_SLASHES);
+      }
+      if (this.meteors.length > CAP_METEORS) {
+        this.meteors.splice(0, this.meteors.length - CAP_METEORS);
+      }
+      if (this.homingOrbs.length > CAP_HOMING_ORBS) {
+        this.homingOrbs.splice(0, this.homingOrbs.length - CAP_HOMING_ORBS);
+      }
+      if (this.skyPortals.length > CAP_SKY_PORTALS) {
+        this.skyPortals.splice(0, this.skyPortals.length - CAP_SKY_PORTALS);
+      }
+      if (this.lotusBlooms.length > CAP_LOTUS_BLOOMS) {
+        this.lotusBlooms.splice(0, this.lotusBlooms.length - CAP_LOTUS_BLOOMS);
+      }
       if (this.artifactBeams.length > 6) {
         this.artifactBeams.splice(0, this.artifactBeams.length - 6);
       }
@@ -1113,7 +1235,7 @@ export class BattleCanvas {
       case 'damage_pop': {
         this.enemyFlash[slot] = 0.95;
         this.enemyRecoil[slot] = Math.max(this.enemyRecoil[slot], ev.isCrit ? 1.25 : 0.72);
-        if (ev.isCrit) {
+        if (ev.isCrit && !isProc) {
           this.addCameraKick(0.18, 2.6);
         }
         if (ev.label) {
@@ -1139,9 +1261,11 @@ export class BattleCanvas {
         this.playerLunge = 1;
         this.enemyFlash[slot] = 1;
         this.enemyRecoil[slot] = ev.isCrit ? 1.35 : 0.82;
-        this.addCameraKick(ev.isCrit ? 0.34 : 0.14, ev.isCrit ? 4.8 : 2.4);
-        if (ev.isCrit) {
-          this.triggerHitStop(0.024, false);
+        if (!isProc) {
+          this.addCameraKick(ev.isCrit ? 0.34 : 0.14, ev.isCrit ? 4.8 : 2.4);
+          if (ev.isCrit) {
+            this.triggerHitStop(0.024, false);
+          }
         }
         this.spawnBasicAttackVfx(skin, p, e, Boolean(ev.isCrit), false, powerSaver, slashColor);
         this.spawnBurst(e.x, e.y - 20, slashColor, ev.isCrit ? 12 : 5, ev.isCrit ? 135 : 110);
@@ -1169,9 +1293,11 @@ export class BattleCanvas {
         this.enemyFlash[slot] = 1;
         this.enemyRecoil[slot] = ev.isCrit ? 1.35 : 1.12;
         const comboPrimary = swordColor;
-        this.addCameraKick(ev.isCrit ? 0.34 : 0.22, ev.isCrit ? 4.6 : 3.2);
-        if (ev.isCrit) {
-          this.triggerHitStop(0.024, false);
+        if (!isProc) {
+          this.addCameraKick(ev.isCrit ? 0.34 : 0.22, ev.isCrit ? 4.6 : 3.2);
+          if (ev.isCrit) {
+            this.triggerHitStop(0.024, false);
+          }
         }
         if (!powerSaver) {
           this.spawnBurst(e.x, e.y - 20, comboPrimary, 9, 125);
@@ -1192,17 +1318,23 @@ export class BattleCanvas {
         this.petLunge = 1;
         this.enemyFlash[slot] = 0.85;
         this.enemyRecoil[slot] = 0.82;
-        this.addCameraKick(0.12, 1.8);
-        this.slashes.push({
-          x: e.x,
-          y: e.y - 22,
-          radius: 32,
-          angle: 0.2,
-          color: col,
-          life: 0,
-          maxLife: 0.24,
-          width: 3,
-        });
+        if (!isProc) {
+          this.addCameraKick(0.12, 1.8);
+        }
+        this.pushCapped(
+          this.slashes,
+          {
+            x: e.x,
+            y: e.y - 22,
+            radius: 32,
+            angle: 0.2,
+            color: col,
+            life: 0,
+            maxLife: 0.24,
+            width: 3,
+          },
+          maxSlashes
+        );
         this.spawnBurst(e.x, e.y - 20, col, 8, 120);
         this.addText(
           e.x - 8,
@@ -1222,19 +1354,31 @@ export class BattleCanvas {
         const wavePrimary = skin.swordColor;
         const waveSecondary = skin.id !== 'default' ? skin.swordGlow : '#f2c15a';
         if (powerSaver) {
-          this.slashes.push({ x: lead.x, y: lead.y - 20, radius: 36, angle: -0.4, color: wavePrimary, life: 0, maxLife: 0.22, width: 3.2 });
+          this.pushCapped(
+            this.slashes,
+            { x: lead.x, y: lead.y - 20, radius: 36, angle: -0.4, color: wavePrimary, life: 0, maxLife: 0.22, width: 3.2 },
+            maxSlashes
+          );
           break;
         }
-        this.addCameraKick(0.36, 4.2);
+        if (!isProc) {
+          this.addCameraKick(0.36, 4.2);
+        }
         const dx = lead.x - p.x;
         const dy = lead.y - p.y;
-        this.crescentWaves.push(
+        this.pushCapped(
+          this.crescentWaves,
           { x: p.x + 26, y: p.y - 28, vx: dx * 2.9, vy: dy * 2.9 - 18, size: 42, color: wavePrimary, life: 0, maxLife: 0.34 },
-          { x: p.x + 12, y: p.y - 16, vx: dx * 2.5, vy: dy * 2.5 + 14, size: 34, color: waveSecondary, life: 0, maxLife: 0.38 }
+          CAP_CRESCENT_WAVES
+        );
+        this.pushCapped(
+          this.crescentWaves,
+          { x: p.x + 12, y: p.y - 16, vx: dx * 2.5, vy: dy * 2.5 + 14, size: 34, color: waveSecondary, life: 0, maxLife: 0.38 },
+          CAP_CRESCENT_WAVES
         );
         targets.forEach((s) => {
           const anchor = this.getEnemyAnchor(s);
-          this.spawnBurst(anchor.x, anchor.y - 22, wavePrimary, 10, 140);
+          this.spawnBurst(anchor.x, anchor.y - 22, wavePrimary, isProc ? 5 : 10, 140);
         });
         break;
       }
@@ -1243,17 +1387,34 @@ export class BattleCanvas {
         const targets = ev.targetSlots && ev.targetSlots.length > 0 ? ev.targetSlots : [0];
         const first = this.getEnemyAnchor(targets[0]);
         if (powerSaver) {
-          this.slashes.push({ x: first.x, y: first.y - 20, radius: 36, angle: 0.6, color: '#a8dcff', life: 0, maxLife: 0.22, width: 3.2 });
+          this.pushCapped(
+            this.slashes,
+            { x: first.x, y: first.y - 20, radius: 36, angle: 0.6, color: '#a8dcff', life: 0, maxLife: 0.22, width: 3.2 },
+            maxSlashes
+          );
           break;
         }
-        this.triggerHitStop(0.036, true);
-        this.addCameraKick(0.48, 3.8, 3.2);
+        if (!isProc) {
+          this.triggerHitStop(0.036, false);
+          this.addCameraKick(0.48, 3.8, 3.2);
+        } else {
+          // 被动会心引雷触发：跳过顿帧与重震，高负载时限量生成电弧
+          if (this.bolts.length >= this.getMaxBolts()) break;
+        }
         this.createBolt(first.x - 6, first.y - 10, '#a8dcff');
-        this.createBolt(first.x + 8, first.y - 4, '#fff0a6');
+        if (!isProc) {
+          this.createBolt(first.x + 8, first.y - 4, '#fff0a6');
+        }
         for (let i = 0; i < targets.length; i += 1) {
           const cur = this.getEnemyAnchor(targets[i]);
-          this.rings.push({ x: cur.x, y: cur.y + 4, radius: 8, maxRadius: 56, color: '#8ac8ff', life: 0, maxLife: 0.38 });
-          this.spawnBurst(cur.x, cur.y - 16, '#9ed4ff', 12, 155);
+          if (!isProc || i === 0) {
+            this.pushCapped(
+              this.rings,
+              { x: cur.x, y: cur.y + 4, radius: 8, maxRadius: 56, color: '#8ac8ff', life: 0, maxLife: 0.38 },
+              maxRings
+            );
+          }
+          this.spawnBurst(cur.x, cur.y - 16, '#9ed4ff', isProc ? 5 : 12, 155);
           if (i + 1 < targets.length) {
             const nxt = this.getEnemyAnchor(targets[i + 1]);
             this.createChainBolt(cur.x, cur.y - 18, nxt.x, nxt.y - 18, '#8fd0ff');
@@ -1264,8 +1425,12 @@ export class BattleCanvas {
       case 'skill_lotus': {
         // 3. 太虚吐纳：脚下绽放八瓣青莲法阵 + 上升灵光羽
         if (!powerSaver) {
-          this.lotusBlooms.push({ x: p.x, y: p.y + 10, life: 0, maxLife: 0.95 });
-          this.rings.push({ x: p.x, y: p.y - 18, radius: 12, maxRadius: 72, color: '#5ec28f', life: 0, maxLife: 0.55 });
+          this.pushCapped(this.lotusBlooms, { x: p.x, y: p.y + 10, life: 0, maxLife: 0.95 }, CAP_LOTUS_BLOOMS);
+          this.pushCapped(
+            this.rings,
+            { x: p.x, y: p.y - 18, radius: 12, maxRadius: 72, color: '#5ec28f', life: 0, maxLife: 0.55 },
+            maxRings
+          );
           this.spawnBurst(p.x, p.y - 22, '#78f0ba', 16, 85);
         }
         this.addText(p.x, p.y - 68, ev.label ?? '太虚吐纳', '#6de0a8', 14.5, {
@@ -1279,15 +1444,25 @@ export class BattleCanvas {
         const targets = ev.targetSlots && ev.targetSlots.length > 0 ? ev.targetSlots : [0];
         if (powerSaver) {
           const lead = this.getEnemyAnchor(targets[0]);
-          this.slashes.push({ x: lead.x, y: lead.y - 20, radius: 36, angle: -0.3, color: '#ff7043', life: 0, maxLife: 0.22, width: 3.2 });
+          this.pushCapped(
+            this.slashes,
+            { x: lead.x, y: lead.y - 20, radius: 36, angle: -0.3, color: '#ff7043', life: 0, maxLife: 0.22, width: 3.2 },
+            maxSlashes
+          );
           break;
         }
-        this.addCameraKick(0.42, 4.0, -2.0);
+        if (!isProc) {
+          this.addCameraKick(0.42, 4.0, -2.0);
+        }
         targets.forEach((s) => {
           const anchor = this.getEnemyAnchor(s);
-          this.flamePillars.push({ x: anchor.x, y: anchor.y + 12, life: 0, maxLife: 0.62 });
-          this.rings.push({ x: anchor.x, y: anchor.y + 6, radius: 6, maxRadius: 54, color: '#ff7043', life: 0, maxLife: 0.44 });
-          this.spawnBurst(anchor.x, anchor.y - 16, '#ff8552', 14, 145);
+          this.pushCapped(this.flamePillars, { x: anchor.x, y: anchor.y + 12, life: 0, maxLife: 0.62 }, CAP_FLAME_PILLARS);
+          this.pushCapped(
+            this.rings,
+            { x: anchor.x, y: anchor.y + 6, radius: 6, maxRadius: 54, color: '#ff7043', life: 0, maxLife: 0.44 },
+            maxRings
+          );
+          this.spawnBurst(anchor.x, anchor.y - 16, '#ff8552', isProc ? 6 : 14, 145);
         });
         break;
       }
@@ -1296,27 +1471,46 @@ export class BattleCanvas {
         const targets = ev.targetSlots && ev.targetSlots.length > 0 ? ev.targetSlots : [0];
         if (powerSaver) {
           const lead = this.getEnemyAnchor(targets[0]);
-          this.slashes.push({ x: lead.x, y: lead.y - 20, radius: 40, angle: -0.5, color: '#f2c15a', life: 0, maxLife: 0.22, width: 3.4 });
+          this.pushCapped(
+            this.slashes,
+            { x: lead.x, y: lead.y - 20, radius: 40, angle: -0.5, color: '#f2c15a', life: 0, maxLife: 0.22, width: 3.4 },
+            maxSlashes
+          );
           break;
         }
-        this.triggerHitStop(0.036, true);
-        this.addCameraKick(0.52, 5.2, 2.8);
-        this.skyPortals.push({ x: this.width * 0.58, y: 26, radius: 44, color: '#f2c15a', life: 0, maxLife: 0.72 });
+        if (!isProc) {
+          this.triggerHitStop(0.036, false);
+          this.addCameraKick(0.52, 5.2, 2.8);
+        }
+        this.pushCapped(
+          this.skyPortals,
+          { x: this.width * 0.58, y: 26, radius: 44, color: '#f2c15a', life: 0, maxLife: 0.72 },
+          CAP_SKY_PORTALS
+        );
         targets.forEach((s) => {
           const anchor = this.getEnemyAnchor(s);
-          for (let i = 0; i < 5; i += 1) {
-            this.rainSwords.push({
-              x: anchor.x - 105 + i * 22 + (Math.random() - 0.5) * 14,
-              y: 12 - i * 16,
-              vx: 195,
-              vy: 440,
-              color: i % 2 === 0 ? '#f2c15a' : skin.swordColor,
-              life: 0,
-              maxLife: 0.46,
-            });
+          const swordCount = isProc ? 3 : 5;
+          for (let i = 0; i < swordCount; i += 1) {
+            this.pushCapped(
+              this.rainSwords,
+              {
+                x: anchor.x - 105 + i * 22 + (Math.random() - 0.5) * 14,
+                y: 12 - i * 16,
+                vx: 195,
+                vy: 440,
+                color: i % 2 === 0 ? '#f2c15a' : skin.swordColor,
+                life: 0,
+                maxLife: 0.46,
+              },
+              maxSwords
+            );
           }
-          this.rings.push({ x: anchor.x, y: anchor.y - 6, radius: 8, maxRadius: 62, color: '#f2c15a', life: 0, maxLife: 0.42 });
-          this.spawnBurst(anchor.x, anchor.y - 20, '#ffd26b', 12, 160);
+          this.pushCapped(
+            this.rings,
+            { x: anchor.x, y: anchor.y - 6, radius: 8, maxRadius: 62, color: '#f2c15a', life: 0, maxLife: 0.42 },
+            maxRings
+          );
+          this.spawnBurst(anchor.x, anchor.y - 20, '#ffd26b', isProc ? 6 : 12, 160);
         });
         break;
       }
@@ -1326,24 +1520,38 @@ export class BattleCanvas {
         this.enemyFlash[slot] = 1;
         this.enemyRecoil[slot] = 1.6;
         if (powerSaver) {
-          this.slashes.push({ x: e.x, y: e.y - 20, radius: 38, angle: -0.55, color: '#f04a62', life: 0, maxLife: 0.24, width: 3.4 });
+          this.pushCapped(
+            this.slashes,
+            { x: e.x, y: e.y - 20, radius: 38, angle: -0.55, color: '#f04a62', life: 0, maxLife: 0.24, width: 3.4 },
+            maxSlashes
+          );
         } else {
-          this.triggerHitStop(0.036, true);
-          this.addCameraKick(0.48, 5.4);
-          this.crossSlashes.push({ x: e.x, y: e.y - 20, size: 48, color: '#f04a62', life: 0, maxLife: 0.38 });
-          for (let i = 0; i < 4; i += 1) {
-            this.homingOrbs.push({
-              sx: e.x + (Math.random() - 0.5) * 20,
-              sy: e.y - 20 + (Math.random() - 0.5) * 20,
-              tx: p.x,
-              ty: p.y - 22,
-              ctrlY: Math.min(e.y, p.y) - 65 - i * 16,
-              color: '#ff5c77',
-              life: -i * 0.04,
-              maxLife: 0.48,
-            });
+          if (!isProc) {
+            this.triggerHitStop(0.036, false);
+            this.addCameraKick(0.48, 5.4);
           }
-          this.spawnBurst(e.x, e.y - 22, '#f05668', 16, 160);
+          this.pushCapped(
+            this.crossSlashes,
+            { x: e.x, y: e.y - 20, size: 48, color: '#f04a62', life: 0, maxLife: 0.38 },
+            CAP_CROSS_SLASHES
+          );
+          for (let i = 0; i < 4; i += 1) {
+            this.pushCapped(
+              this.homingOrbs,
+              {
+                sx: e.x + (Math.random() - 0.5) * 20,
+                sy: e.y - 20 + (Math.random() - 0.5) * 20,
+                tx: p.x,
+                ty: p.y - 22,
+                ctrlY: Math.min(e.y, p.y) - 65 - i * 16,
+                color: '#ff5c77',
+                life: -i * 0.04,
+                maxLife: 0.48,
+              },
+              CAP_HOMING_ORBS
+            );
+          }
+          this.spawnBurst(e.x, e.y - 22, '#f05668', isProc ? 8 : 16, 160);
         }
         if (ev.label) {
           this.addText(e.x, e.y - 62, ev.label, '#ff7a8a', 17.5, {
@@ -1364,15 +1572,25 @@ export class BattleCanvas {
         const targets = ev.targetSlots && ev.targetSlots.length > 0 ? ev.targetSlots : [0];
         if (powerSaver) {
           const lead = this.getEnemyAnchor(targets[0]);
-          this.slashes.push({ x: lead.x, y: lead.y - 20, radius: 36, angle: 0.3, color: '#78dcff', life: 0, maxLife: 0.22, width: 3.2 });
+          this.pushCapped(
+            this.slashes,
+            { x: lead.x, y: lead.y - 20, radius: 36, angle: 0.3, color: '#78dcff', life: 0, maxLife: 0.22, width: 3.2 },
+            maxSlashes
+          );
           break;
         }
-        this.addCameraKick(0.4, 3.5);
+        if (!isProc) {
+          this.addCameraKick(0.4, 3.5);
+        }
         targets.forEach((s) => {
           const anchor = this.getEnemyAnchor(s);
-          this.iceSpikes.push({ x: anchor.x, y: anchor.y + 14, life: 0, maxLife: 0.72 });
-          this.rings.push({ x: anchor.x, y: anchor.y - 6, radius: 6, maxRadius: 56, color: '#78dcff', life: 0, maxLife: 0.5 });
-          this.spawnBurst(anchor.x, anchor.y - 18, '#c2f2ff', 14, 120);
+          this.pushCapped(this.iceSpikes, { x: anchor.x, y: anchor.y + 14, life: 0, maxLife: 0.72 }, CAP_ICE_SPIKES);
+          this.pushCapped(
+            this.rings,
+            { x: anchor.x, y: anchor.y - 6, radius: 6, maxRadius: 56, color: '#78dcff', life: 0, maxLife: 0.5 },
+            maxRings
+          );
+          this.spawnBurst(anchor.x, anchor.y - 18, '#c2f2ff', isProc ? 6 : 14, 120);
         });
         break;
       }
@@ -1381,34 +1599,58 @@ export class BattleCanvas {
         const targets = ev.targetSlots && ev.targetSlots.length > 0 ? ev.targetSlots : [0];
         if (powerSaver) {
           const lead = this.getEnemyAnchor(targets[0]);
-          this.slashes.push({ x: lead.x, y: lead.y - 20, radius: 42, angle: -0.45, color: '#c79eff', life: 0, maxLife: 0.24, width: 3.5 });
+          this.pushCapped(
+            this.slashes,
+            { x: lead.x, y: lead.y - 20, radius: 42, angle: -0.45, color: '#c79eff', life: 0, maxLife: 0.24, width: 3.5 },
+            maxSlashes
+          );
           break;
         }
-        this.triggerHitStop(0.036, true);
-        this.addCameraKick(0.62, 5.8, 4.5);
-        this.skyPortals.push({ x: this.width * 0.55, y: 24, radius: 54, color: '#c79eff', life: 0, maxLife: 0.78 });
+        if (!isProc) {
+          this.triggerHitStop(0.036, false);
+          this.addCameraKick(0.62, 5.8, 4.5);
+        }
+        this.pushCapped(
+          this.skyPortals,
+          { x: this.width * 0.55, y: 24, radius: 54, color: '#c79eff', life: 0, maxLife: 0.78 },
+          CAP_SKY_PORTALS
+        );
         targets.forEach((s, idx) => {
           const anchor = this.getEnemyAnchor(s);
-          this.meteors.push({
-            sx: anchor.x - 135 - idx * 14,
-            sy: -24 - idx * 16,
-            tx: anchor.x,
-            ty: anchor.y - 12,
-            life: -idx * 0.04,
-            maxLife: 0.36,
-          });
-          this.rings.push(
-            { x: anchor.x, y: anchor.y - 8, radius: 8, maxRadius: 78, color: '#c79eff', life: 0, maxLife: 0.55 },
-            { x: anchor.x, y: anchor.y - 8, radius: 4, maxRadius: 50, color: '#ffd778', life: 0, maxLife: 0.46 }
+          this.pushCapped(
+            this.meteors,
+            {
+              sx: anchor.x - 135 - idx * 14,
+              sy: -24 - idx * 16,
+              tx: anchor.x,
+              ty: anchor.y - 12,
+              life: -idx * 0.04,
+              maxLife: 0.36,
+            },
+            CAP_METEORS
           );
-          this.spawnBurst(anchor.x, anchor.y - 18, '#e1c4ff', 18, 190);
+          this.pushCapped(
+            this.rings,
+            { x: anchor.x, y: anchor.y - 8, radius: 8, maxRadius: 78, color: '#c79eff', life: 0, maxLife: 0.55 },
+            maxRings
+          );
+          this.pushCapped(
+            this.rings,
+            { x: anchor.x, y: anchor.y - 8, radius: 4, maxRadius: 50, color: '#ffd778', life: 0, maxLife: 0.46 },
+            maxRings
+          );
+          this.spawnBurst(anchor.x, anchor.y - 18, '#e1c4ff', isProc ? 8 : 18, 190);
         });
         break;
       }
       case 'player_dodge': {
         this.enemyLunge[slot] = 1;
         if (!powerSaver) {
-          this.rings.push({ x: p.x, y: p.y - 22, radius: 8, maxRadius: 46, color: '#8fd0ff', life: 0, maxLife: 0.35 });
+          this.pushCapped(
+            this.rings,
+            { x: p.x, y: p.y - 22, radius: 8, maxRadius: 46, color: '#8fd0ff', life: 0, maxLife: 0.35 },
+            maxRings
+          );
         }
         this.addText(p.x, p.y - 60, ev.label ?? '身法闪避', '#9ed6ff', 14, {
           lane: 'status',
@@ -1436,19 +1678,29 @@ export class BattleCanvas {
         const deadSnap = this.spawnDeathGhost(slot);
         const wasBoss = Boolean(deadSnap?.isBoss);
         if (wasBoss) {
-          this.triggerHitStop(0.055, true);
+          this.triggerHitStop(0.02, false);
           this.addCameraKick(0.55, 7.5, 2.5, 0.88);
           if (!powerSaver) {
             this.spawnBurst(e.x, e.y - 24, '#ffd778', 32, 185);
             this.spawnBurst(e.x, e.y - 18, '#fff6d6', 14, 140);
-            this.rings.push(
+            this.pushCapped(
+              this.rings,
               { x: e.x, y: e.y - 16, radius: 10, maxRadius: 104, color: '#ffd778', life: 0, maxLife: 0.56 },
-              { x: e.x, y: e.y - 16, radius: 6, maxRadius: 68, color: '#ff8a6b', life: 0, maxLife: 0.44 }
+              maxRings
+            );
+            this.pushCapped(
+              this.rings,
+              { x: e.x, y: e.y - 16, radius: 6, maxRadius: 68, color: '#ff8a6b', life: 0, maxLife: 0.44 },
+              maxRings
             );
           }
         } else if (!powerSaver) {
           this.spawnBurst(e.x, e.y - 20, '#e6dfd1', 16, 135);
-          this.rings.push({ x: e.x, y: e.y - 14, radius: 8, maxRadius: 52, color: '#4eb89d', life: 0, maxLife: 0.38 });
+          this.pushCapped(
+            this.rings,
+            { x: e.x, y: e.y - 14, radius: 8, maxRadius: 52, color: '#4eb89d', life: 0, maxLife: 0.38 },
+            maxRings
+          );
         }
         if (ev.label) {
           this.addText(this.width - 12, 30, ev.label, '#7ee8c6', 12, {
@@ -1462,8 +1714,14 @@ export class BattleCanvas {
         const rarity = ev.rarity ?? 0;
         const col = RARITIES[rarity].color;
         if (!powerSaver) {
-          this.rings.push({ x: e.x, y: e.y + 2, radius: 8, maxRadius: rarity >= 3 ? 64 : 46, color: col, life: 0, maxLife: 0.48 });
+          this.pushCapped(
+            this.rings,
+            { x: e.x, y: e.y + 2, radius: 8, maxRadius: rarity >= 8 ? 84 : rarity >= 3 ? 64 : 46, color: col, life: 0, maxLife: 0.48 },
+            maxRings
+          );
           this.spawnBurst(e.x, e.y - 10, col, rarity >= 3 ? 16 : 10, 118);
+          this.spawnLootOrb(e.x, e.y, rarity, col);
+        } else if (rarity >= 8) {
           this.spawnLootOrb(e.x, e.y, rarity, col);
         }
         if (ev.label) {
@@ -1471,7 +1729,7 @@ export class BattleCanvas {
             lane: 'reward',
             isCrit: rarity >= 4,
             isTitle: true,
-            maxLife: rarity >= 3 ? 1.9 : 1.6,
+            maxLife: rarity >= 8 ? 2.2 : rarity >= 3 ? 1.9 : 1.6,
           });
         }
         break;
@@ -1482,9 +1740,15 @@ export class BattleCanvas {
         this.addCameraKick(0.55, 0, -4.0, 0.88);
         if (!powerSaver) {
           this.createBolt(p.x, p.y - 24, '#ffd778');
-          this.rings.push(
+          this.pushCapped(
+            this.rings,
             { x: p.x, y: p.y - 20, radius: 10, maxRadius: 124, color: '#ffd778', life: 0, maxLife: 0.72 },
-            { x: p.x, y: p.y - 20, radius: 6, maxRadius: 88, color: '#58e0ba', life: 0, maxLife: 0.6 }
+            maxRings
+          );
+          this.pushCapped(
+            this.rings,
+            { x: p.x, y: p.y - 20, radius: 6, maxRadius: 88, color: '#58e0ba', life: 0, maxLife: 0.6 },
+            maxRings
           );
           this.spawnBurst(p.x, p.y - 30, '#ffd778', 34, 210);
         }
@@ -1498,11 +1762,15 @@ export class BattleCanvas {
       }
       case 'breakthrough_fail': {
         this.playerFlash = 1;
-        this.triggerHitStop(0.042, true);
+        this.triggerHitStop(0.042, false);
         this.addCameraKick(0.45, -4.5, 2.5, 0.78);
         if (!powerSaver) {
           this.createBolt(p.x, p.y - 24, '#ff6b5e');
-          this.rings.push({ x: p.x, y: p.y - 20, radius: 8, maxRadius: 92, color: '#de6352', life: 0, maxLife: 0.55 });
+          this.pushCapped(
+            this.rings,
+            { x: p.x, y: p.y - 20, radius: 8, maxRadius: 92, color: '#de6352', life: 0, maxLife: 0.55 },
+            maxRings
+          );
           this.spawnBurst(p.x, p.y - 26, '#eb7365', 22, 175);
         }
         this.addText(this.width * 0.5, this.height * 0.31, ev.label ?? '渡劫失败', '#ff8c80', 20, {
@@ -1515,7 +1783,11 @@ export class BattleCanvas {
       }
       case 'player_recover': {
         if (!powerSaver) {
-          this.rings.push({ x: p.x, y: p.y - 18, radius: 10, maxRadius: 60, color: '#58e0ba', life: 0, maxLife: 0.45 });
+          this.pushCapped(
+            this.rings,
+            { x: p.x, y: p.y - 18, radius: 10, maxRadius: 60, color: '#58e0ba', life: 0, maxLife: 0.45 },
+            maxRings
+          );
         }
         this.addText(p.x, p.y - 56, '调息圆满', '#6de0a8', 14.5, {
           lane: 'status',
@@ -1529,22 +1801,29 @@ export class BattleCanvas {
         const primarySlot = Math.max(0, Math.min(3, targets[0]));
         const focus = this.getEnemyAnchor(primarySlot);
         const jadeAccent = ev.color ?? '#68f0cf';
-        this.triggerHitStop(0.026, true);
-        this.addCameraKick(0.32, 4.4, -1.6);
+        if (!isProc) {
+          this.triggerHitStop(0.026, false);
+          this.addCameraKick(0.32, 4.4, -1.6);
+        }
         this.enemyFlash[primarySlot] = Math.max(this.enemyFlash[primarySlot], 0.85);
         if (powerSaver) {
-          this.slashes.push({
-            x: focus.x,
-            y: focus.y - 22,
-            radius: 40,
-            angle: -0.35,
-            color: '#ffe88a',
-            life: 0,
-            maxLife: 0.24,
-            width: 3.2,
-          });
+          this.pushCapped(
+            this.slashes,
+            {
+              x: focus.x,
+              y: focus.y - 22,
+              radius: 40,
+              angle: -0.35,
+              color: '#ffe88a',
+              life: 0,
+              maxLife: 0.24,
+              width: 3.2,
+            },
+            maxSlashes
+          );
         } else {
-          this.rings.push(
+          this.pushCapped(
+            this.rings,
             {
               x: focus.x,
               y: focus.y - 18,
@@ -1554,6 +1833,10 @@ export class BattleCanvas {
               life: 0,
               maxLife: 0.46,
             },
+            maxRings
+          );
+          this.pushCapped(
+            this.rings,
             {
               x: focus.x,
               y: focus.y - 18,
@@ -1562,31 +1845,40 @@ export class BattleCanvas {
               color: jadeAccent,
               life: 0,
               maxLife: 0.38,
-            }
+            },
+            maxRings
           );
-          this.flashBursts.push({
-            x: focus.x,
-            y: focus.y - 20,
-            radius: 54,
-            color: '#ffe88a',
-            coreColor: jadeAccent,
-            kind: 'combo',
-            life: 0,
-            maxLife: 0.3,
-          });
+          this.pushCapped(
+            this.flashBursts,
+            {
+              x: focus.x,
+              y: focus.y - 20,
+              radius: 54,
+              color: '#ffe88a',
+              coreColor: jadeAccent,
+              kind: 'combo',
+              life: 0,
+              maxLife: 0.3,
+            },
+            maxFlashes
+          );
           this.spawnBurst(focus.x, focus.y - 22, '#ffe88a', 14, 165);
           this.spawnBurst(focus.x, focus.y - 20, jadeAccent, 10, 135);
           for (let i = 1; i < targets.length; i += 1) {
             const sec = this.getEnemyAnchor(Math.max(0, Math.min(3, targets[i])));
-            this.rings.push({
-              x: sec.x,
-              y: sec.y - 16,
-              radius: 6,
-              maxRadius: 52,
-              color: jadeAccent,
-              life: 0,
-              maxLife: 0.36,
-            });
+            this.pushCapped(
+              this.rings,
+              {
+                x: sec.x,
+                y: sec.y - 16,
+                radius: 6,
+                maxRadius: 52,
+                color: jadeAccent,
+                life: 0,
+                maxLife: 0.36,
+              },
+              maxRings
+            );
           }
         }
         const comboRaw = ev.label ?? '神通连携！';
@@ -1602,25 +1894,32 @@ export class BattleCanvas {
         break;
       }
       case 'shield_break': {
-        this.triggerHitStop(0.042, true);
-        this.addCameraKick(0.52, 6.2, 2.2, 0.52);
+        if (!isProc) {
+          this.triggerHitStop(0.042, false);
+          this.addCameraKick(0.52, 6.2, 2.2, 0.52);
+        }
         this.enemyFlash[slot] = 1;
         this.enemyRecoil[slot] = Math.max(this.enemyRecoil[slot], 1.45);
         if (powerSaver) {
-          this.slashes.push({
-            x: e.x,
-            y: e.y - 22,
-            radius: 42,
-            angle: -0.25,
-            color: '#7cf7ff',
-            life: 0,
-            maxLife: 0.26,
-            width: 3.4,
-          });
+          this.pushCapped(
+            this.slashes,
+            {
+              x: e.x,
+              y: e.y - 22,
+              radius: 42,
+              angle: -0.25,
+              color: '#7cf7ff',
+              life: 0,
+              maxLife: 0.26,
+              width: 3.4,
+            },
+            maxSlashes
+          );
         } else {
           this.spawnBurst(e.x, e.y - 22, '#7cf7ff', 14, 185);
           this.spawnBurst(e.x, e.y - 22, '#ffe072', 10, 160);
-          this.rings.push(
+          this.pushCapped(
+            this.rings,
             {
               x: e.x,
               y: e.y - 20,
@@ -1630,6 +1929,10 @@ export class BattleCanvas {
               life: 0,
               maxLife: 0.48,
             },
+            maxRings
+          );
+          this.pushCapped(
+            this.rings,
             {
               x: e.x,
               y: e.y - 20,
@@ -1638,18 +1941,23 @@ export class BattleCanvas {
               color: '#ffe072',
               life: 0,
               maxLife: 0.38,
-            }
+            },
+            maxRings
           );
-          this.flashBursts.push({
-            x: e.x,
-            y: e.y - 22,
-            radius: 66,
-            color: '#7cf7ff',
-            coreColor: '#ffffff',
-            kind: 'shatter',
-            life: 0,
-            maxLife: 0.28,
-          });
+          this.pushCapped(
+            this.flashBursts,
+            {
+              x: e.x,
+              y: e.y - 22,
+              radius: 66,
+              color: '#7cf7ff',
+              coreColor: '#ffffff',
+              kind: 'shatter',
+              life: 0,
+              maxLife: 0.28,
+            },
+            maxFlashes
+          );
         }
         const breakRaw = ev.label ?? '破盾瘫痪！';
         const breakText = breakRaw.includes('⚡') ? breakRaw : `⚡ ${breakRaw}`;
@@ -1664,10 +1972,13 @@ export class BattleCanvas {
       }
       case 'boss_trait_proc': {
         const traitColor = ev.color ?? '#ff8b7b';
-        this.addCameraKick(0.26, -2.8, 1.4, 0.26);
+        if (!isProc) {
+          this.addCameraKick(0.26, -2.8, 1.4, 0.26);
+        }
         this.enemyLunge[slot] = Math.max(this.enemyLunge[slot], 0.72);
         if (!powerSaver) {
-          this.rings.push(
+          this.pushCapped(
+            this.rings,
             {
               x: e.x,
               y: e.y + 8,
@@ -1678,6 +1989,10 @@ export class BattleCanvas {
               maxLife: 0.52,
               isGround: true,
             },
+            maxRings
+          );
+          this.pushCapped(
+            this.rings,
             {
               x: e.x,
               y: e.y + 8,
@@ -1687,18 +2002,23 @@ export class BattleCanvas {
               life: 0,
               maxLife: 0.42,
               isGround: true,
-            }
+            },
+            maxRings
           );
-          this.flashBursts.push({
-            x: e.x,
-            y: e.y - 12,
-            radius: 48,
-            color: traitColor,
-            coreColor: '#c084fc',
-            kind: 'trait',
-            life: 0,
-            maxLife: 0.32,
-          });
+          this.pushCapped(
+            this.flashBursts,
+            {
+              x: e.x,
+              y: e.y - 12,
+              radius: 48,
+              color: traitColor,
+              coreColor: '#c084fc',
+              kind: 'trait',
+              life: 0,
+              maxLife: 0.32,
+            },
+            maxFlashes
+          );
           this.spawnBurst(e.x, e.y - 14, traitColor, 10, 125);
         }
         if (ev.label) {
@@ -1725,25 +2045,32 @@ export class BattleCanvas {
         const focus = this.getEnemyAnchor(primarySlot);
 
         this.artifactBurstFlash = 1;
-        this.triggerHitStop(0.032, true);
-        this.addCameraKick(0.38, 4.6, -1.8, 0.38);
+        if (!isProc) {
+          this.triggerHitStop(0.032, false);
+          this.addCameraKick(0.38, 4.6, -1.8, 0.38);
+        }
         this.enemyFlash[primarySlot] = Math.max(this.enemyFlash[primarySlot], 0.95);
         this.enemyRecoil[primarySlot] = Math.max(this.enemyRecoil[primarySlot], 1.15);
 
         if (powerSaver) {
-          this.slashes.push({
-            x: focus.x,
-            y: focus.y - 22,
-            radius: 40,
-            angle: -0.35,
-            color: artColor,
-            life: 0,
-            maxLife: 0.24,
-            width: 3.4,
-          });
+          this.pushCapped(
+            this.slashes,
+            {
+              x: focus.x,
+              y: focus.y - 22,
+              radius: 40,
+              angle: -0.35,
+              color: artColor,
+              life: 0,
+              maxLife: 0.24,
+              width: 3.4,
+            },
+            maxSlashes
+          );
         } else {
           // 法宝本位径向金辉 + 法宝本色双冲击波
-          this.rings.push(
+          this.pushCapped(
+            this.rings,
             {
               x: artX,
               y: artY,
@@ -1753,6 +2080,10 @@ export class BattleCanvas {
               life: 0,
               maxLife: 0.46,
             },
+            maxRings
+          );
+          this.pushCapped(
+            this.rings,
             {
               x: artX,
               y: artY,
@@ -1761,7 +2092,8 @@ export class BattleCanvas {
               color: '#ffe588',
               life: 0,
               maxLife: 0.36,
-            }
+            },
+            maxRings
           );
 
           // 自法宝锚点扫向目标妖兽的弧光灵束（支持多目标并发，最多 3 道）
@@ -1772,39 +2104,51 @@ export class BattleCanvas {
             const tx = tAnchor.x;
             const ty = tAnchor.y - 20 * st;
             const arcLift = (i === 0 ? 44 : 24 + i * 26) * st;
-            this.artifactBeams.push({
-              sx: artX,
-              sy: artY,
-              tx,
-              ty,
-              ctrlX: (artX + tx) * 0.5 + (i - 0.5) * 14 * st,
-              ctrlY: Math.min(artY, ty) - arcLift,
-              color: artColor,
-              glow: artDef.glow,
-              life: -i * 0.03,
-              maxLife: 0.38,
-            });
-            this.rings.push({
-              x: tx,
-              y: ty,
-              radius: 8,
-              maxRadius: i === 0 ? 68 : 48,
-              color: i === 0 ? artColor : '#ffe588',
-              life: 0,
-              maxLife: 0.4,
-            });
+            this.pushCapped(
+              this.artifactBeams,
+              {
+                sx: artX,
+                sy: artY,
+                tx,
+                ty,
+                ctrlX: (artX + tx) * 0.5 + (i - 0.5) * 14 * st,
+                ctrlY: Math.min(artY, ty) - arcLift,
+                color: artColor,
+                glow: artDef.glow,
+                life: -i * 0.03,
+                maxLife: 0.38,
+              },
+              6
+            );
+            this.pushCapped(
+              this.rings,
+              {
+                x: tx,
+                y: ty,
+                radius: 8,
+                maxRadius: i === 0 ? 68 : 48,
+                color: i === 0 ? artColor : '#ffe588',
+                life: 0,
+                maxLife: 0.4,
+              },
+              maxRings
+            );
           }
 
-          this.flashBursts.push({
-            x: artX,
-            y: artY,
-            radius: 48,
-            color: artColor,
-            coreColor: '#ffe588',
-            kind: 'combo',
-            life: 0,
-            maxLife: 0.28,
-          });
+          this.pushCapped(
+            this.flashBursts,
+            {
+              x: artX,
+              y: artY,
+              radius: 48,
+              color: artColor,
+              coreColor: '#ffe588',
+              kind: 'combo',
+              life: 0,
+              maxLife: 0.28,
+            },
+            maxFlashes
+          );
           // 22 枚叠光星火花（14 枚自法宝灵位炸裂 + 8 枚于目标处迸发）
           this.spawnAdditiveSparks(artX, artY, artColor, 14, 155, -18);
           this.spawnAdditiveSparks(focus.x, focus.y - 20 * st, '#ffe588', 8, 140, -24);
@@ -1828,7 +2172,8 @@ export class BattleCanvas {
         if (!powerSaver) {
           this.immortalPillarTimer = 0.85;
           // 修士周身双层璀璨金莲冲击波 + 脚下金莲阵环
-          this.rings.push(
+          this.pushCapped(
+            this.rings,
             {
               x: p.x,
               y: p.y - 22,
@@ -1838,6 +2183,10 @@ export class BattleCanvas {
               life: 0,
               maxLife: 0.68,
             },
+            maxRings
+          );
+          this.pushCapped(
+            this.rings,
             {
               x: p.x,
               y: p.y - 22,
@@ -1847,6 +2196,10 @@ export class BattleCanvas {
               life: 0,
               maxLife: 0.56,
             },
+            maxRings
+          );
+          this.pushCapped(
+            this.rings,
             {
               x: p.x,
               y: p.y + 14,
@@ -1856,18 +2209,23 @@ export class BattleCanvas {
               life: 0,
               maxLife: 0.62,
               isGround: true,
-            }
+            },
+            maxRings
           );
-          this.flashBursts.push({
-            x: p.x,
-            y: p.y - 22,
-            radius: 68,
-            color: '#ffe588',
-            coreColor: '#ffffff',
-            kind: 'combo',
-            life: 0,
-            maxLife: 0.34,
-          });
+          this.pushCapped(
+            this.flashBursts,
+            {
+              x: p.x,
+              y: p.y - 22,
+              radius: 68,
+              color: '#ffe588',
+              coreColor: '#ffffff',
+              kind: 'combo',
+              life: 0,
+              maxLife: 0.34,
+            },
+            maxFlashes
+          );
           this.spawnAdditiveSparks(p.x, p.y - 20, '#ffe588', 20, 165, -75);
         }
         const immRaw = ev.label ?? '不灭金身！';
@@ -1892,15 +2250,19 @@ export class BattleCanvas {
         const cy = Math.max(38, this.height * 0.22);
         if (!powerSaver) {
           this.encounterGlintTimer = 1.45;
-          this.rings.push({
-            x: cx,
-            y: cy,
-            radius: 4,
-            maxRadius: 42,
-            color: '#8cf7d4',
-            life: 0,
-            maxLife: 0.54,
-          });
+          this.pushCapped(
+            this.rings,
+            {
+              x: cx,
+              y: cy,
+              radius: 4,
+              maxRadius: 42,
+              color: '#8cf7d4',
+              life: 0,
+              maxLife: 0.54,
+            },
+            maxRings
+          );
           this.spawnAdditiveSparks(cx, cy, '#8cf7d4', 5, 62, -16);
           this.spawnAdditiveSparks(cx, cy, '#ffe588', 4, 54, -18);
         }
@@ -1921,17 +2283,172 @@ export class BattleCanvas {
         this.tribulationLabel = ev.label ?? '大境突破';
         this.breakthroughFlash = 1;
         this.shakeTrauma = this.isShakeDisabled() ? 0 : 0.9;
-        this.hitStopTimer = this.isShakeDisabled() ? 0 : 0.05;
+        this.triggerHitStop(0.05, false);
         if (!powerSaver) {
-          this.skyPortals.push({
-            x: p.x,
-            y: Math.max(18, this.height * 0.11),
-            radius: 56,
-            color: '#d89cff',
-            life: 0,
-            maxLife: dur,
-          });
+          this.pushCapped(
+            this.skyPortals,
+            {
+              x: p.x,
+              y: Math.max(18, this.height * 0.11),
+              radius: 56,
+              color: '#d89cff',
+              life: 0,
+              maxLife: dur,
+            },
+            CAP_SKY_PORTALS
+          );
           this.spawnTribulationStrike();
+        }
+        break;
+      }
+      case 'finger_sword': {
+        this.enemyFlash[slot] = Math.max(this.enemyFlash[slot], 0.88);
+        this.enemyRecoil[slot] = Math.max(this.enemyRecoil[slot], ev.isCrit ? 1.05 : 0.62);
+        const targetY = e.y - 22;
+        const clickX = ev.x;
+        const clickY = ev.y;
+        const sweepAngle =
+          clickX !== undefined && clickY !== undefined
+            ? Math.atan2(targetY - clickY, e.x - clickX)
+            : -0.42 + (Math.random() - 0.5) * 0.45;
+        this.pushCapped(
+          this.slashes,
+          {
+            x: e.x,
+            y: targetY,
+            radius: ev.isCrit ? 40 : 34,
+            angle: sweepAngle,
+            color: ev.color ?? (ev.isCrit ? '#d8ffff' : '#78f5ff'),
+            life: 0,
+            maxLife: 0.22,
+            width: 3.2,
+          },
+          maxSlashes
+        );
+        if (!powerSaver) {
+          this.spawnAdditiveSparks(e.x, targetY, '#78f5ff', 6, 132, -16);
+          if (clickX !== undefined && clickY !== undefined) {
+            this.pushCapped(
+              this.rings,
+              {
+                x: clickX,
+                y: clickY,
+                radius: 4,
+                maxRadius: 22,
+                color: '#d8ffff',
+                life: 0,
+                maxLife: 0.22,
+              },
+              maxRings
+            );
+          }
+        }
+        if (ev.label) {
+          this.addText(e.x, e.y - 54, ev.label, ev.color ?? '#9ef8ff', ev.isCrit ? 16.5 : 14.5, {
+            lane: 'damage',
+            isCrit: Boolean(ev.isCrit),
+            isTitle: true,
+          });
+        } else if (ev.value !== undefined) {
+          const valText = formatNum(ev.value);
+          this.addText(
+            e.x,
+            e.y - 46,
+            ev.isCrit ? `剑指会心 ${valText}` : valText,
+            ev.color ?? (ev.isCrit ? '#d8ffff' : '#78f5ff'),
+            ev.isCrit ? 17 : 14,
+            { lane: 'damage', isCrit: Boolean(ev.isCrit) }
+          );
+        }
+        break;
+      }
+      case 'golden_orb_claim': {
+        const rawX = ev.x;
+        const rawY = ev.y;
+        const ox =
+          rawX !== undefined
+            ? rawX >= 0 && rawX <= 1
+              ? rawX * this.width
+              : rawX
+            : this.width * 0.5;
+        const oy =
+          rawY !== undefined
+            ? rawY >= 0 && rawY <= 1
+              ? rawY * this.height
+              : rawY
+            : this.height * 0.36;
+        const orbColor = ev.color ?? '#ffd86b';
+        this.pushCapped(
+          this.rings,
+          {
+            x: ox,
+            y: oy,
+            radius: 6,
+            maxRadius: powerSaver ? 52 : 76,
+            color: orbColor,
+            life: 0,
+            maxLife: 0.46,
+          },
+          powerSaver ? 4 : maxRings
+        );
+        this.spawnAdditiveSparks(ox, oy, orbColor, powerSaver ? 6 : 16, 155, -24, powerSaver);
+        const orbText = ev.label ?? '✦ 聚灵仙缘！';
+        this.addText(ox, Math.max(28, oy - 14), orbText, '#ffe588', 16.5, {
+          lane: 'status',
+          isCrit: true,
+          isTitle: true,
+          maxLife: 1.35,
+        });
+        break;
+      }
+      case 'fever_erupt': {
+        this.pushCapped(
+          this.rings,
+          {
+            x: p.x,
+            y: p.y - 18,
+            radius: 10,
+            maxRadius: 122,
+            color: '#ffd86b',
+            life: 0,
+            maxLife: 0.62,
+          },
+          powerSaver ? 4 : maxRings
+        );
+        if (!powerSaver) {
+          this.pushCapped(
+            this.rings,
+            {
+              x: p.x,
+              y: p.y - 18,
+              radius: 6,
+              maxRadius: 84,
+              color: '#fff4c2',
+              life: 0,
+              maxLife: 0.5,
+            },
+            maxRings
+          );
+          this.spawnAdditiveSparks(p.x, p.y - 22, '#ffd86b', 16, 175, -36);
+        }
+        this.addCameraKick(0.28, 0, -2.5, 0.28);
+        if (!this.isBannersDisabled()) {
+          this.feverBanner = {
+            text: ev.label || '万剑天威 · 暴走时刻',
+            life: 0,
+            maxLife: 1.2,
+          };
+        }
+        break;
+      }
+      case 'bounty_claim': {
+        if (ev.label) {
+          this.addText(this.width - 12, 30, `✦ ${ev.label}`, ev.color ?? '#ffd86b', 12.5, {
+            lane: 'reward',
+            isCrit: true,
+            isTitle: true,
+            maxLife: 1.8,
+          });
         }
         break;
       }
@@ -1955,35 +2472,47 @@ export class BattleCanvas {
         ? -0.58 + (Math.random() - 0.5) * 0.35
         : -0.55 + (Math.random() - 0.5) * 0.75;
 
+    const maxImpacts = this.getMaxBasicImpacts(powerSaver);
+    const maxProj = this.getMaxProjectiles();
+    const maxRings = this.getMaxRings();
+
     // 命中表现（即便省电模式也保留一套简洁的专属命中，突出皮肤差异）
-    this.basicImpacts.push({
-      x: e.x,
-      y: e.y - 22,
-      style: skin.attackStyle,
-      color: primaryColor,
-      glow: glowColor,
-      size: baseSize,
-      angle: impactAngle,
-      isCrit,
-      life: 0,
-      maxLife: isCombo ? 0.26 : 0.23,
-    });
+    this.pushCapped(
+      this.basicImpacts,
+      {
+        x: e.x,
+        y: e.y - 22,
+        style: skin.attackStyle,
+        color: primaryColor,
+        glow: glowColor,
+        size: baseSize,
+        angle: impactAngle,
+        isCrit,
+        life: 0,
+        maxLife: isCombo ? 0.26 : 0.23,
+      },
+      maxImpacts
+    );
 
     if (powerSaver) return;
 
     if (isCombo) {
-      this.basicImpacts.push({
-        x: e.x + (Math.random() - 0.5) * 14,
-        y: e.y - 18,
-        style: skin.attackStyle,
-        color: glowColor,
-        glow: primaryColor,
-        size: baseSize * 0.88,
-        angle: -impactAngle + 0.35,
-        isCrit,
-        life: -0.05,
-        maxLife: 0.24,
-      });
+      this.pushCapped(
+        this.basicImpacts,
+        {
+          x: e.x + (Math.random() - 0.5) * 14,
+          y: e.y - 18,
+          style: skin.attackStyle,
+          color: glowColor,
+          glow: primaryColor,
+          size: baseSize * 0.88,
+          angle: -impactAngle + 0.35,
+          isCrit,
+          life: -0.05,
+          maxLife: 0.24,
+        },
+        maxImpacts
+      );
     }
 
     // 专属灵器飞射 / 虚影投射物
@@ -1999,22 +2528,26 @@ export class BattleCanvas {
         const count = isCombo ? 3 : 2;
         for (let i = 0; i < count; i += 1) {
           const spread = (i - (count - 1) / 2) * 18;
-          this.weaponProjectiles.push({
-            sx: startX - 10,
-            sy: startY + spread * 0.65,
-            tx: targetX,
-            ty: targetY + spread * 0.35,
-            ctrlY: midY + spread * 0.8,
-            weaponKey: skin.weaponKey,
-            orientation: skin.weaponOrientation,
-            style: skin.attackStyle,
-            color: primaryColor,
-            glow: glowColor,
-            scale: isCrit ? 0.92 : 0.82,
-            spinSpeed: 0,
-            life: -i * 0.03,
-            maxLife: 0.16,
-          });
+          this.pushCapped(
+            this.weaponProjectiles,
+            {
+              sx: startX - 10,
+              sy: startY + spread * 0.65,
+              tx: targetX,
+              ty: targetY + spread * 0.35,
+              ctrlY: midY + spread * 0.8,
+              weaponKey: skin.weaponKey,
+              orientation: skin.weaponOrientation,
+              style: skin.attackStyle,
+              color: primaryColor,
+              glow: glowColor,
+              scale: isCrit ? 0.92 : 0.82,
+              spinSpeed: 0,
+              life: -i * 0.03,
+              maxLife: 0.16,
+            },
+            maxProj
+          );
         }
         break;
       }
@@ -2023,22 +2556,26 @@ export class BattleCanvas {
         // 金丹八卦印 / 鸿蒙太极轮：高速自旋飞轮/法印弧线飞出
         const count = isCombo ? 2 : 1;
         for (let i = 0; i < count; i += 1) {
-          this.weaponProjectiles.push({
-            sx: startX,
-            sy: startY - i * 10,
-            tx: targetX,
-            ty: targetY,
-            ctrlY: midY - 26 + i * 44,
-            weaponKey: skin.weaponKey,
-            orientation: 'round',
-            style: skin.attackStyle,
-            color: primaryColor,
-            glow: glowColor,
-            scale: isCrit ? 1.05 : 0.92,
-            spinSpeed: (i % 2 === 0 ? 1 : -1) * 16,
-            life: -i * 0.04,
-            maxLife: 0.21,
-          });
+          this.pushCapped(
+            this.weaponProjectiles,
+            {
+              sx: startX,
+              sy: startY - i * 10,
+              tx: targetX,
+              ty: targetY,
+              ctrlY: midY - 26 + i * 44,
+              weaponKey: skin.weaponKey,
+              orientation: 'round',
+              style: skin.attackStyle,
+              color: primaryColor,
+              glow: glowColor,
+              scale: isCrit ? 1.05 : 0.92,
+              spinSpeed: (i % 2 === 0 ? 1 : -1) * 16,
+              life: -i * 0.04,
+              maxLife: 0.21,
+            },
+            maxProj
+          );
         }
         break;
       }
@@ -2046,22 +2583,26 @@ export class BattleCanvas {
         // 血海修罗：回旋飞镰（上下双弧回旋斩击）
         const count = isCombo ? 2 : 1;
         for (let i = 0; i < count; i += 1) {
-          this.weaponProjectiles.push({
-            sx: startX,
-            sy: startY,
-            tx: targetX,
-            ty: targetY,
-            ctrlY: midY + (i === 0 ? -38 : 34),
-            weaponKey: skin.weaponKey,
-            orientation: 'diag45',
-            style: skin.attackStyle,
-            color: primaryColor,
-            glow: glowColor,
-            scale: isCrit ? 1.08 : 0.96,
-            spinSpeed: (i === 0 ? 1 : -1) * 24,
-            life: -i * 0.04,
-            maxLife: 0.2,
-          });
+          this.pushCapped(
+            this.weaponProjectiles,
+            {
+              sx: startX,
+              sy: startY,
+              tx: targetX,
+              ty: targetY,
+              ctrlY: midY + (i === 0 ? -38 : 34),
+              weaponKey: skin.weaponKey,
+              orientation: 'diag45',
+              style: skin.attackStyle,
+              color: primaryColor,
+              glow: glowColor,
+              scale: isCrit ? 1.08 : 0.96,
+              spinSpeed: (i === 0 ? 1 : -1) * 24,
+              life: -i * 0.04,
+              maxLife: 0.2,
+            },
+            maxProj
+          );
         }
         break;
       }
@@ -2069,106 +2610,130 @@ export class BattleCanvas {
         // 周天星君：直线极速星矛贯虹
         const count = isCombo ? 2 : 1;
         for (let i = 0; i < count; i += 1) {
-          this.weaponProjectiles.push({
-            sx: startX - 6,
-            sy: startY - 8 + i * 16,
-            tx: targetX,
-            ty: targetY - 4 + i * 8,
-            ctrlY: midY - 6 + i * 12,
-            weaponKey: skin.weaponKey,
-            orientation: 'diag45',
-            style: skin.attackStyle,
-            color: primaryColor,
-            glow: glowColor,
-            scale: isCrit ? 1.05 : 0.94,
-            spinSpeed: 0,
-            life: -i * 0.035,
-            maxLife: 0.14,
-          });
+          this.pushCapped(
+            this.weaponProjectiles,
+            {
+              sx: startX - 6,
+              sy: startY - 8 + i * 16,
+              tx: targetX,
+              ty: targetY - 4 + i * 8,
+              ctrlY: midY - 6 + i * 12,
+              weaponKey: skin.weaponKey,
+              orientation: 'diag45',
+              style: skin.attackStyle,
+              color: primaryColor,
+              glow: glowColor,
+              scale: isCrit ? 1.05 : 0.94,
+              spinSpeed: 0,
+              life: -i * 0.035,
+              maxLife: 0.14,
+            },
+            maxProj
+          );
         }
         break;
       }
       case 'flame_halberd':
       case 'demon_cleave': {
         // 洪荒战尊 / 镇魔剑仙：重兵破空虚影突进劈斩
-        this.weaponProjectiles.push({
-          sx: startX,
-          sy: startY - 12,
-          tx: targetX,
-          ty: targetY,
-          ctrlY: midY - 22,
-          weaponKey: skin.weaponKey,
-          orientation: 'diag45',
-          style: skin.attackStyle,
-          color: primaryColor,
-          glow: glowColor,
-          scale: isCrit ? 1.12 : 1.0,
-          spinSpeed: skin.attackStyle === 'flame_halberd' ? 14 : 5,
-          life: 0,
-          maxLife: 0.18,
-        });
-        if (skin.attackStyle === 'demon_cleave') {
-          this.rings.push({
-            x: targetX,
-            y: targetY + 12,
-            radius: 6,
-            maxRadius: isCrit ? 42 : 30,
-            color: glowColor,
+        this.pushCapped(
+          this.weaponProjectiles,
+          {
+            sx: startX,
+            sy: startY - 12,
+            tx: targetX,
+            ty: targetY,
+            ctrlY: midY - 22,
+            weaponKey: skin.weaponKey,
+            orientation: 'diag45',
+            style: skin.attackStyle,
+            color: primaryColor,
+            glow: glowColor,
+            scale: isCrit ? 1.12 : 1.0,
+            spinSpeed: skin.attackStyle === 'flame_halberd' ? 14 : 5,
             life: 0,
-            maxLife: 0.28,
-          });
+            maxLife: 0.18,
+          },
+          maxProj
+        );
+        if (skin.attackStyle === 'demon_cleave') {
+          this.pushCapped(
+            this.rings,
+            {
+              x: targetX,
+              y: targetY + 12,
+              radius: 6,
+              maxRadius: isCrit ? 42 : 30,
+              color: glowColor,
+              life: 0,
+              maxLife: 0.28,
+            },
+            maxRings
+          );
         }
         break;
       }
       case 'jade_claw': {
         // 万妖共主：青灵御兽铃声波脉冲扩散 + 妖爪突袭
-        this.rings.push({
-          x: p.x + 8,
-          y: p.y - 46,
-          radius: 5,
-          maxRadius: 34,
-          color: primaryColor,
-          life: 0,
-          maxLife: 0.26,
-        });
-        this.weaponProjectiles.push({
-          sx: startX,
-          sy: startY - 6,
-          tx: targetX,
-          ty: targetY,
-          ctrlY: midY - 18,
-          weaponKey: skin.weaponKey,
-          orientation: 'upright',
-          style: skin.attackStyle,
-          color: primaryColor,
-          glow: glowColor,
-          scale: isCrit ? 0.92 : 0.82,
-          spinSpeed: 0,
-          life: 0,
-          maxLife: 0.18,
-        });
+        this.pushCapped(
+          this.rings,
+          {
+            x: p.x + 8,
+            y: p.y - 46,
+            radius: 5,
+            maxRadius: 34,
+            color: primaryColor,
+            life: 0,
+            maxLife: 0.26,
+          },
+          maxRings
+        );
+        this.pushCapped(
+          this.weaponProjectiles,
+          {
+            sx: startX,
+            sy: startY - 6,
+            tx: targetX,
+            ty: targetY,
+            ctrlY: midY - 18,
+            weaponKey: skin.weaponKey,
+            orientation: 'upright',
+            style: skin.attackStyle,
+            color: primaryColor,
+            glow: glowColor,
+            scale: isCrit ? 0.92 : 0.82,
+            spinSpeed: 0,
+            life: 0,
+            maxLife: 0.18,
+          },
+          maxProj
+        );
         break;
       }
       default: {
         // 青衫剑修：青莲飞剑破空直刺
         const count = isCombo ? 2 : 1;
         for (let i = 0; i < count; i += 1) {
-          this.weaponProjectiles.push({
-            sx: startX - 8,
-            sy: startY + (i === 0 ? -4 : 10),
-            tx: targetX,
-            ty: targetY + (i === 0 ? -2 : 6),
-            ctrlY: midY + (i === 0 ? -12 : 10),
-            weaponKey: skin.weaponKey,
-            orientation: 'diag45',
-            style: skin.attackStyle,
-            color: primaryColor,
-            glow: glowColor,
-            scale: isCrit ? 0.98 : 0.88,
-            spinSpeed: 0,
-            life: -i * 0.04,
-            maxLife: 0.16,
-          });
+          this.pushCapped(
+            this.weaponProjectiles,
+            {
+              sx: startX - 8,
+              sy: startY + (i === 0 ? -4 : 10),
+              tx: targetX,
+              ty: targetY + (i === 0 ? -2 : 6),
+              ctrlY: midY + (i === 0 ? -12 : 10),
+              weaponKey: skin.weaponKey,
+              orientation: 'diag45',
+              style: skin.attackStyle,
+              color: primaryColor,
+              glow: glowColor,
+              scale: isCrit ? 0.98 : 0.88,
+              spinSpeed: 0,
+              life: -i * 0.04,
+              maxLife: 0.16,
+            },
+            maxProj
+          );
         }
         break;
       }
@@ -2176,11 +2741,11 @@ export class BattleCanvas {
   }
 
   private clearHeavyVfx(): void {
-    if (this.particles.length > 0) this.particles.length = 0;
+    if (this.particles.length > 16) this.particles.length = 16;
     if (this.weaponProjectiles.length > 0) this.weaponProjectiles.length = 0;
     if (this.bolts.length > 0) this.bolts.length = 0;
     if (this.rainSwords.length > 0) this.rainSwords.length = 0;
-    if (this.rings.length > 0) this.rings.length = 0;
+    if (this.rings.length > 4) this.rings.length = 4;
     if (this.flashBursts.length > 0) this.flashBursts.length = 0;
     if (this.crescentWaves.length > 0) this.crescentWaves.length = 0;
     if (this.lotusBlooms.length > 0) this.lotusBlooms.length = 0;
@@ -2221,8 +2786,10 @@ export class BattleCanvas {
         };
         if (!powerSaver) {
           const bossAnchor = this.getEnemyAnchor(Math.max(0, Math.min(3, primary.slotIndex)));
+          const maxRings = this.getMaxRings();
           this.addCameraKick(0.28, 3.2, 2.0, 0.34);
-          this.rings.push(
+          this.pushCapped(
+            this.rings,
             {
               x: bossAnchor.x,
               y: bossAnchor.y + 8,
@@ -2232,6 +2799,10 @@ export class BattleCanvas {
               life: 0,
               maxLife: 0.56,
             },
+            maxRings
+          );
+          this.pushCapped(
+            this.rings,
             {
               x: bossAnchor.x,
               y: bossAnchor.y + 8,
@@ -2240,7 +2811,8 @@ export class BattleCanvas {
               color: '#ffe5a3',
               life: 0,
               maxLife: 0.42,
-            }
+            },
+            maxRings
           );
           this.spawnBurst(bossAnchor.x, bossAnchor.y - 10, color, 16, 130);
         }
@@ -2259,6 +2831,13 @@ export class BattleCanvas {
       this.bossBanner.life += dt;
       if (this.bossBanner.life >= this.bossBanner.maxLife) {
         this.bossBanner = null;
+      }
+    }
+
+    if (this.feverBanner) {
+      this.feverBanner.life += dt;
+      if (this.feverBanner.life >= this.feverBanner.maxLife) {
+        this.feverBanner = null;
       }
     }
 
@@ -2295,9 +2874,42 @@ export class BattleCanvas {
     this.playerFlash = Math.max(0, this.playerFlash - simDt * 5.0);
     this.petLunge = Math.max(0, this.petLunge - simDt * 5.5);
     this.breakthroughFlash = Math.max(0, this.breakthroughFlash - simDt * 1.4);
+    this.mythicFlash = Math.max(0, this.mythicFlash - simDt * 1.8);
     this.artifactBurstFlash = Math.max(0, this.artifactBurstFlash - simDt * 2.4);
     this.immortalPillarTimer = Math.max(0, this.immortalPillarTimer - simDt);
     this.encounterGlintTimer = Math.max(0, this.encounterGlintTimer - simDt);
+
+    // V1.1 剑势狂热（万剑天威）：每 0.18s 降下一柄斜向金色飞剑雨
+    const feverTimer = this.engine.runtime.feverTimer ?? 0;
+    if (feverTimer > 0) {
+      if (feverTimer > this.feverMaxDuration) {
+        this.feverMaxDuration = feverTimer;
+      }
+      if (!powerSaver) {
+        this.feverSwordAccum += simDt;
+        const maxRain = this.isMobile ? 16 : 36;
+        while (this.feverSwordAccum >= 0.18) {
+          this.feverSwordAccum -= 0.18;
+          const startX = this.width * (0.12 + Math.random() * 0.72);
+          this.pushCapped(
+            this.rainSwords,
+            {
+              x: startX,
+              y: -14,
+              vx: 165 + Math.random() * 65,
+              vy: 380 + Math.random() * 90,
+              color: Math.random() < 0.7 ? '#ffd86b' : '#fff2b0',
+              life: 0,
+              maxLife: 0.62,
+            },
+            maxRain
+          );
+        }
+      }
+    } else {
+      this.feverSwordAccum = 0;
+      this.feverMaxDuration = 10;
+    }
 
     if (this.tribulationStormTimer > 0) {
       this.tribulationStormTimer = Math.max(0, this.tribulationStormTimer - simDt);
@@ -2339,12 +2951,44 @@ export class BattleCanvas {
 
     for (let i = this.slashes.length - 1; i >= 0; i -= 1) {
       this.slashes[i].life += simDt;
-      if (this.slashes[i].life >= this.slashes[i].maxLife) this.slashes.splice(i, 1);
+      if (this.slashes[i].life >= this.slashes[i].maxLife) {
+        const last = this.slashes.length - 1;
+        if (i !== last) this.slashes[i] = this.slashes[last];
+        this.slashes.pop();
+      }
     }
 
     for (let i = this.basicImpacts.length - 1; i >= 0; i -= 1) {
       this.basicImpacts[i].life += simDt;
-      if (this.basicImpacts[i].life >= this.basicImpacts[i].maxLife) this.basicImpacts.splice(i, 1);
+      if (this.basicImpacts[i].life >= this.basicImpacts[i].maxLife) {
+        const last = this.basicImpacts.length - 1;
+        if (i !== last) this.basicImpacts[i] = this.basicImpacts[last];
+        this.basicImpacts.pop();
+      }
+    }
+
+    for (let i = this.particles.length - 1; i >= 0; i -= 1) {
+      const pt = this.particles[i];
+      pt.life += simDt;
+      pt.x += pt.vx * simDt;
+      pt.y += pt.vy * simDt;
+      pt.vy += 120 * simDt;
+      if (pt.life >= pt.maxLife) {
+        const last = this.particles.length - 1;
+        if (i !== last) this.particles[i] = this.particles[last];
+        this.particles.pop();
+      }
+    }
+
+    for (let i = this.rings.length - 1; i >= 0; i -= 1) {
+      const r = this.rings[i];
+      r.life += simDt;
+      r.radius = (r.life / r.maxLife) * r.maxRadius;
+      if (r.life >= r.maxLife) {
+        const last = this.rings.length - 1;
+        if (i !== last) this.rings[i] = this.rings[last];
+        this.rings.pop();
+      }
     }
 
     if (powerSaver) {
@@ -2365,7 +3009,7 @@ export class BattleCanvas {
     for (let i = this.lootOrbs.length - 1; i >= 0; i -= 1) {
       const orb = this.lootOrbs[i];
       orb.life += simDt;
-      const glideStart = orb.maxLife * 0.62;
+      const glideStart = orb.maxLife * (orb.rarity >= 8 ? 0.78 : 0.62);
       if (orb.life < glideStart) {
         orb.vy += 520 * simDt;
         orb.x += orb.vx * simDt;
@@ -2403,7 +3047,9 @@ export class BattleCanvas {
     for (let i = this.weaponProjectiles.length - 1; i >= 0; i -= 1) {
       this.weaponProjectiles[i].life += simDt;
       if (this.weaponProjectiles[i].life >= this.weaponProjectiles[i].maxLife) {
-        this.weaponProjectiles.splice(i, 1);
+        const last = this.weaponProjectiles.length - 1;
+        if (i !== last) this.weaponProjectiles[i] = this.weaponProjectiles[last];
+        this.weaponProjectiles.pop();
       }
     }
 
@@ -2423,18 +3069,13 @@ export class BattleCanvas {
       }
     }
 
-    for (let i = this.particles.length - 1; i >= 0; i -= 1) {
-      const pt = this.particles[i];
-      pt.life += simDt;
-      pt.x += pt.vx * simDt;
-      pt.y += pt.vy * simDt;
-      pt.vy += 120 * simDt;
-      if (pt.life >= pt.maxLife) this.particles.splice(i, 1);
-    }
-
     for (let i = this.bolts.length - 1; i >= 0; i -= 1) {
       this.bolts[i].life += simDt;
-      if (this.bolts[i].life >= this.bolts[i].maxLife) this.bolts.splice(i, 1);
+      if (this.bolts[i].life >= this.bolts[i].maxLife) {
+        const last = this.bolts.length - 1;
+        if (i !== last) this.bolts[i] = this.bolts[last];
+        this.bolts.pop();
+      }
     }
 
     for (let i = this.rainSwords.length - 1; i >= 0; i -= 1) {
@@ -2442,20 +3083,19 @@ export class BattleCanvas {
       s.life += simDt;
       s.x += s.vx * simDt;
       s.y += s.vy * simDt;
-      if (s.life >= s.maxLife) this.rainSwords.splice(i, 1);
-    }
-
-    for (let i = this.rings.length - 1; i >= 0; i -= 1) {
-      const r = this.rings[i];
-      r.life += simDt;
-      r.radius = (r.life / r.maxLife) * r.maxRadius;
-      if (r.life >= r.maxLife) this.rings.splice(i, 1);
+      if (s.life >= s.maxLife) {
+        const last = this.rainSwords.length - 1;
+        if (i !== last) this.rainSwords[i] = this.rainSwords[last];
+        this.rainSwords.pop();
+      }
     }
 
     for (let i = this.flashBursts.length - 1; i >= 0; i -= 1) {
       this.flashBursts[i].life += simDt;
       if (this.flashBursts[i].life >= this.flashBursts[i].maxLife) {
-        this.flashBursts.splice(i, 1);
+        const last = this.flashBursts.length - 1;
+        if (i !== last) this.flashBursts[i] = this.flashBursts[last];
+        this.flashBursts.pop();
       }
     }
 
@@ -2464,48 +3104,82 @@ export class BattleCanvas {
       wv.life += simDt;
       wv.x += wv.vx * simDt;
       wv.y += wv.vy * simDt;
-      if (wv.life >= wv.maxLife) this.crescentWaves.splice(i, 1);
+      if (wv.life >= wv.maxLife) {
+        const last = this.crescentWaves.length - 1;
+        if (i !== last) this.crescentWaves[i] = this.crescentWaves[last];
+        this.crescentWaves.pop();
+      }
     }
 
     for (let i = this.lotusBlooms.length - 1; i >= 0; i -= 1) {
       this.lotusBlooms[i].life += simDt;
-      if (this.lotusBlooms[i].life >= this.lotusBlooms[i].maxLife) this.lotusBlooms.splice(i, 1);
+      if (this.lotusBlooms[i].life >= this.lotusBlooms[i].maxLife) {
+        const last = this.lotusBlooms.length - 1;
+        if (i !== last) this.lotusBlooms[i] = this.lotusBlooms[last];
+        this.lotusBlooms.pop();
+      }
     }
 
     for (let i = this.flamePillars.length - 1; i >= 0; i -= 1) {
       this.flamePillars[i].life += simDt;
-      if (this.flamePillars[i].life >= this.flamePillars[i].maxLife) this.flamePillars.splice(i, 1);
+      if (this.flamePillars[i].life >= this.flamePillars[i].maxLife) {
+        const last = this.flamePillars.length - 1;
+        if (i !== last) this.flamePillars[i] = this.flamePillars[last];
+        this.flamePillars.pop();
+      }
     }
 
     for (let i = this.skyPortals.length - 1; i >= 0; i -= 1) {
       this.skyPortals[i].life += simDt;
-      if (this.skyPortals[i].life >= this.skyPortals[i].maxLife) this.skyPortals.splice(i, 1);
+      if (this.skyPortals[i].life >= this.skyPortals[i].maxLife) {
+        const last = this.skyPortals.length - 1;
+        if (i !== last) this.skyPortals[i] = this.skyPortals[last];
+        this.skyPortals.pop();
+      }
     }
 
     for (let i = this.crossSlashes.length - 1; i >= 0; i -= 1) {
       this.crossSlashes[i].life += simDt;
-      if (this.crossSlashes[i].life >= this.crossSlashes[i].maxLife) this.crossSlashes.splice(i, 1);
+      if (this.crossSlashes[i].life >= this.crossSlashes[i].maxLife) {
+        const last = this.crossSlashes.length - 1;
+        if (i !== last) this.crossSlashes[i] = this.crossSlashes[last];
+        this.crossSlashes.pop();
+      }
     }
 
     for (let i = this.homingOrbs.length - 1; i >= 0; i -= 1) {
       this.homingOrbs[i].life += simDt;
-      if (this.homingOrbs[i].life >= this.homingOrbs[i].maxLife) this.homingOrbs.splice(i, 1);
+      if (this.homingOrbs[i].life >= this.homingOrbs[i].maxLife) {
+        const last = this.homingOrbs.length - 1;
+        if (i !== last) this.homingOrbs[i] = this.homingOrbs[last];
+        this.homingOrbs.pop();
+      }
     }
 
     for (let i = this.iceSpikes.length - 1; i >= 0; i -= 1) {
       this.iceSpikes[i].life += simDt;
-      if (this.iceSpikes[i].life >= this.iceSpikes[i].maxLife) this.iceSpikes.splice(i, 1);
+      if (this.iceSpikes[i].life >= this.iceSpikes[i].maxLife) {
+        const last = this.iceSpikes.length - 1;
+        if (i !== last) this.iceSpikes[i] = this.iceSpikes[last];
+        this.iceSpikes.pop();
+      }
     }
 
     for (let i = this.meteors.length - 1; i >= 0; i -= 1) {
       this.meteors[i].life += simDt;
-      if (this.meteors[i].life >= this.meteors[i].maxLife) this.meteors.splice(i, 1);
+      if (this.meteors[i].life >= this.meteors[i].maxLife) {
+        const last = this.meteors.length - 1;
+        if (i !== last) this.meteors[i] = this.meteors[last];
+        this.meteors.pop();
+      }
     }
 
     for (let i = this.artifactBeams.length - 1; i >= 0; i -= 1) {
       this.artifactBeams[i].life += simDt;
       if (this.artifactBeams[i].life >= this.artifactBeams[i].maxLife) {
-        this.artifactBeams.splice(i, 1);
+        const last = this.artifactBeams.length - 1;
+        if (i !== last) this.artifactBeams[i] = this.artifactBeams[last];
+        this.artifactBeams.pop();
       }
     }
   }
@@ -2580,33 +3254,52 @@ export class BattleCanvas {
       this.drawDeathGhosts();
     }
 
-    // 按纵深顺序绘制全部存活妖兽（后排先画、前排后画），并刷新槽位精灵快照
-    const primary = getPrimaryEnemy(this.engine.runtime.enemies);
-    const drawOrder = [...this.engine.runtime.enemies]
-      .filter((e) => e.hp.gt(0))
-      .sort((a, b) => this.getEnemyAnchor(a.slotIndex).y - this.getEnemyAnchor(b.slotIndex).y);
-    for (const enemy of drawOrder) {
-      const slot = Math.max(0, Math.min(3, enemy.slotIndex));
-      this.slotSnapshots[slot] = {
-        id: enemy.id,
-        spriteId: enemy.spriteId,
-        paletteHue: enemy.paletteHue ?? 0,
-        paletteSat: enemy.paletteSat ?? 1,
-        shape: enemy.shape,
-        color: enemy.color,
-        isBoss: enemy.isBoss,
-        monsterRarity: enemy.monsterRarity,
-        name: enemy.name,
-      };
-      this.drawEnemy(enemy, primary?.id === enemy.id, powerSaver);
+    // 按固定后排到前排槽位顺序绘制全部存活妖兽（零数组复制与排序），并刷新槽位精灵快照
+    const enemies = this.engine.runtime.enemies;
+    const primary = getPrimaryEnemy(enemies);
+    for (let oi = 0; oi < DRAW_SLOT_ORDER.length; oi += 1) {
+      const targetSlot = DRAW_SLOT_ORDER[oi];
+      for (let ei = 0; ei < enemies.length; ei += 1) {
+        const enemy = enemies[ei];
+        if (!enemy.hp.gt(0)) continue;
+        const slot = Math.max(0, Math.min(3, enemy.slotIndex));
+        if (slot !== targetSlot) continue;
+        this.slotSnapshots[slot] = {
+          id: enemy.id,
+          spriteId: enemy.spriteId,
+          paletteHue: enemy.paletteHue ?? 0,
+          paletteSat: enemy.paletteSat ?? 1,
+          shape: enemy.shape,
+          color: enemy.color,
+          isBoss: enemy.isBoss,
+          monsterRarity: enemy.monsterRarity,
+          name: enemy.name,
+        };
+        this.drawEnemy(enemy, primary?.id === enemy.id, powerSaver);
+      }
     }
 
     this.drawEffects(powerSaver);
+
+    // V1.1 聚灵金珠交互浮球（特效层之上、飘字与横幅之下）
+    this.drawGoldenOrb(w, h, powerSaver);
 
     if (this.breakthroughFlash > 0) {
       ctx.fillStyle = `rgba(242, 203, 107, ${this.breakthroughFlash * 0.24})`;
       ctx.fillRect(0, 0, w, h);
     }
+
+    if (this.mythicFlash > 0) {
+      ctx.fillStyle = `rgba(255, 242, 198, ${(this.mythicFlash * 0.16).toFixed(4)})`;
+      ctx.fillRect(0, 0, w, h);
+    }
+
+    // V1.1 万剑天威边缘呼吸金辉 + 顶部墨金剑势槽
+    const feverTimer = this.engine.runtime.feverTimer ?? 0;
+    if (feverTimer > 0) {
+      this.drawFeverEdgeGlow(w, h, feverTimer, powerSaver);
+    }
+    this.drawFeverGauge(w, h);
 
     // 历练循环 / 推图跨层水墨卷轴过渡横幅
     const transTimer = this.engine.runtime.floorTransitionTimer ?? 0;
@@ -2644,6 +3337,19 @@ export class BattleCanvas {
       );
     }
 
+    // V1.1 剑势狂热暴走卷轴横幅
+    if (!noBanners && this.feverBanner) {
+      const fb = this.feverBanner;
+      const p = Math.max(0, Math.min(1, fb.life / fb.maxLife));
+      const fadeEnv = p < 0.14 ? p / 0.14 : p > 0.78 ? Math.max(0, (1 - p) / 0.22) : 1;
+      if (fadeEnv > 0.01) {
+        ctx.save();
+        ctx.globalAlpha = fadeEnv;
+        this.drawInkScrollBanner(w, h, fb.text, '#ffe078', 1 - p, true);
+        ctx.restore();
+      }
+    }
+
     // 妖王 / 古神 / 镇妖至尊降临书法卷轴横幅
     if (!noBanners && this.bossBanner) {
       this.drawBossEntranceBanner(w, h, powerSaver);
@@ -2659,6 +3365,216 @@ export class BattleCanvas {
       this.drawFloatingTexts();
     }
 
+    ctx.restore();
+  }
+
+  /** V1.1 聚灵金珠交互浮球（仙缘可点） */
+  private drawGoldenOrb(w: number, h: number, powerSaver: boolean): void {
+    const orb = this.engine.runtime.goldenOrb;
+    if (!orb?.active) return;
+    const ctx = this.ctx;
+    const st = this.getStageScale();
+    const u = this.getArtPx();
+    const ox = orb.x * w;
+    const oy = (orb.y + Math.sin(orb.age * 2.4 + orb.phase) * 0.045) * h;
+    const isJade = orb.kind === 'jade';
+    const mainColor = isJade ? '#5ef2c8' : '#ffd86b';
+    const rimColor = isJade ? '#c8fff2' : '#fff4c2';
+    const accentColor = isJade ? '#28c49a' : '#f2a93b';
+    const pulse = 0.5 + 0.5 * Math.sin(this.elapsed * 6.2 + orb.phase);
+    const rem = Math.max(0, orb.duration - orb.age);
+    const fadeIn = Math.min(1, orb.age / 0.28);
+    const fadeOut = rem < 0.8 ? (rem / 0.8) * (0.65 + 0.35 * Math.sin(this.elapsed * 22)) : 1;
+    const env = Math.max(0, Math.min(1, fadeIn * fadeOut));
+    if (env <= 0.02) return;
+
+    ctx.save();
+    ctx.globalAlpha = env;
+
+    if (powerSaver) {
+      const r = (9 + pulse * 1.6) * Math.min(1.25, st);
+      ctx.strokeStyle = mainColor;
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.arc(ox, oy, r + 4, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.fillStyle = mainColor;
+      ctx.beginPath();
+      ctx.arc(ox, oy, r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(ox - r * 0.28, oy - r * 0.28, r * 0.32, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      const glow = getSoftGlowStamp(mainColor);
+      const gSz = (48 + pulse * 10) * Math.min(1.3, st);
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = env * (0.58 + pulse * 0.24);
+      ctx.drawImage(glow, ox - gSz * 0.5, oy - gSz * 0.5, gSz, gSz);
+
+      const tailDir = orb.vx >= 0 ? -1 : 1;
+      for (let i = 1; i <= 4; i += 1) {
+        const tx = ox + tailDir * (i * 7.5 + Math.sin(this.elapsed * 7 + i * 1.8) * 2.5) * st;
+        const ty = oy + Math.sin(this.elapsed * 5.2 + i * 2.1 + orb.phase) * 5 * st;
+        ctx.globalAlpha = env * (0.68 - i * 0.13);
+        if (i % 2 === 1) {
+          drawPixelSparkU(ctx, tx, ty, 1, u, mainColor, '#ffffff');
+        } else {
+          ctx.fillStyle = rimColor;
+          ctx.fillRect(snapU(tx, u), snapU(ty, u), u, u);
+        }
+      }
+      ctx.restore();
+
+      const ringR = (15.5 + pulse * 1.8) * Math.min(1.25, st);
+      ctx.globalAlpha = env * (0.78 + pulse * 0.2);
+      drawPixelEllipseRingU(ctx, ox, oy, ringR, ringR, u, mainColor, this.elapsed * 2.3, true);
+      drawPixelEllipseRingU(ctx, ox, oy, ringR * 0.72, ringR * 0.72, u, rimColor, -this.elapsed * 3.1, true);
+
+      const coreR = (8.5 + pulse * 1.1) * Math.min(1.25, st);
+      ctx.globalAlpha = env;
+      ctx.fillStyle = 'rgba(12, 10, 6, 0.72)';
+      ctx.beginPath();
+      ctx.arc(ox, oy, coreR + 1.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = accentColor;
+      ctx.beginPath();
+      ctx.arc(ox, oy, coreR, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = mainColor;
+      ctx.beginPath();
+      ctx.arc(ox - coreR * 0.12, oy - coreR * 0.12, coreR * 0.76, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(ox - coreR * 0.3, oy - coreR * 0.3, coreR * 0.32, 0, Math.PI * 2);
+      ctx.fill();
+      drawPixelSparkU(ctx, ox, oy, 2, u, rimColor, '#ffffff');
+    }
+
+    const labelY = Math.max(14, oy - (powerSaver ? 20 : 25) * Math.min(1.2, st));
+    const fontSize = this.isMobile ? 10.5 : 11;
+    ctx.globalAlpha = env * (0.86 + pulse * 0.14);
+    ctx.font = `700 ${fontSize}px ${FONT_SERIF}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.strokeStyle = 'rgba(8, 10, 14, 0.94)';
+    ctx.lineWidth = 3;
+    ctx.lineJoin = 'round';
+    ctx.strokeText('点·仙缘', ox, labelY);
+    ctx.fillStyle = rimColor;
+    ctx.fillText('点·仙缘', ox, labelY);
+
+    ctx.restore();
+  }
+
+  /** V1.1 剑势狂热边缘呼吸金光晕（零渐变分配） */
+  private drawFeverEdgeGlow(w: number, h: number, feverTimer: number, powerSaver: boolean): void {
+    const ctx = this.ctx;
+    const fadeOut = feverTimer < 0.8 ? Math.max(0, feverTimer / 0.8) : 1;
+    const pulse = powerSaver ? 0.65 : 0.55 + 0.45 * Math.sin(this.elapsed * 5.2);
+    const alphaBase = (0.1 + pulse * 0.09) * fadeOut;
+    const band1 = powerSaver ? 3 : 5;
+    const band2 = powerSaver ? 0 : 12;
+
+    ctx.save();
+    ctx.fillStyle = `rgba(255, 214, 96, ${alphaBase.toFixed(4)})`;
+    ctx.fillRect(0, 0, w, band1);
+    ctx.fillRect(0, h - band1, w, band1);
+    ctx.fillRect(0, band1, band1, h - band1 * 2);
+    ctx.fillRect(w - band1, band1, band1, h - band1 * 2);
+
+    if (band2 > 0) {
+      ctx.fillStyle = `rgba(255, 196, 68, ${(alphaBase * 0.4).toFixed(4)})`;
+      ctx.fillRect(band1, band1, w - band1 * 2, band2);
+      ctx.fillRect(band1, h - band1 - band2, w - band1 * 2, band2);
+      ctx.fillRect(band1, band1 + band2, band2, h - (band1 + band2) * 2);
+      ctx.fillRect(w - band1 - band2, band1 + band2, band2, h - (band1 + band2) * 2);
+    }
+
+    ctx.strokeStyle = `rgba(255, 232, 138, ${(0.46 * fadeOut * (0.7 + pulse * 0.3)).toFixed(4)})`;
+    ctx.lineWidth = 1;
+    ctx.strokeRect(0.5, 0.5, w - 1, h - 1);
+    ctx.restore();
+  }
+
+  /** V1.1 顶部居中墨金剑势槽（充能 / 万剑天威倒计时） */
+  private drawFeverGauge(w: number, h: number): void {
+    const feverTimer = this.engine.runtime.feverTimer ?? 0;
+    const feverGauge = Math.max(0, Math.min(100, this.engine.runtime.feverGauge ?? 0));
+    const hasEnemies = this.engine.runtime.enemies.length > 0;
+    if (feverTimer <= 0 && feverGauge <= 0 && !hasEnemies) return;
+
+    const ctx = this.ctx;
+    const isNarrow = this.isMobile || w < 420 || h < 165;
+    const gaugeW = Math.max(104, Math.min(184, Math.floor(w * 0.36)));
+    const gaugeH = isNarrow ? 10 : 11;
+    const gx = Math.round((w - gaugeW) * 0.5);
+    const gy = 7;
+    const isFever = feverTimer > 0;
+    const fillRatio = isFever
+      ? Math.max(0, Math.min(1, feverTimer / Math.max(1, this.feverMaxDuration)))
+      : feverGauge / 100;
+    const innerW = Math.max(0, gaugeW - 2);
+    const fillW = Math.round(innerW * fillRatio);
+
+    ctx.save();
+    // 深墨槽底
+    ctx.fillStyle = isFever ? 'rgba(28, 18, 6, 0.84)' : 'rgba(8, 13, 17, 0.72)';
+    ctx.fillRect(gx, gy, gaugeW, gaugeH);
+
+    // 填充条（零渐变分配：翡翠→暖金分段或炽金流光）
+    if (fillW > 0) {
+      if (isFever) {
+        const pulse = 0.5 + 0.5 * Math.sin(this.elapsed * 9.5);
+        ctx.fillStyle = '#e89b24';
+        ctx.fillRect(gx + 1, gy + 1, fillW, gaugeH - 2);
+        ctx.fillStyle = pulse > 0.5 ? '#ffe072' : '#ffcf54';
+        ctx.fillRect(gx + 1, gy + 1, fillW, Math.max(2, gaugeH - 4));
+        ctx.fillStyle = 'rgba(255, 252, 224, 0.65)';
+        ctx.fillRect(gx + 1, gy + 1, fillW, 1.5);
+      } else {
+        const seg1 = Math.min(fillW, Math.round(innerW * 0.45));
+        const seg2 = Math.min(Math.max(0, fillW - seg1), Math.round(innerW * 0.35));
+        const seg3 = Math.max(0, fillW - seg1 - seg2);
+        if (seg1 > 0) {
+          ctx.fillStyle = '#3dc49e';
+          ctx.fillRect(gx + 1, gy + 1, seg1, gaugeH - 2);
+        }
+        if (seg2 > 0) {
+          ctx.fillStyle = '#8fd47e';
+          ctx.fillRect(gx + 1 + seg1, gy + 1, seg2, gaugeH - 2);
+        }
+        if (seg3 > 0) {
+          ctx.fillStyle = '#ecc056';
+          ctx.fillRect(gx + 1 + seg1 + seg2, gy + 1, seg3, gaugeH - 2);
+        }
+        ctx.fillStyle = 'rgba(255, 250, 224, 0.28)';
+        ctx.fillRect(gx + 1, gy + 1, fillW, 1.5);
+      }
+    }
+
+    // 1px 古金外框 + 两端微金点
+    ctx.strokeStyle = isFever ? 'rgba(255, 226, 128, 0.94)' : 'rgba(214, 178, 102, 0.64)';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(gx + 0.5, gy + 0.5, gaugeW - 1, gaugeH - 1);
+
+    // 居中清晰小字标签
+    const label = isFever
+      ? `万剑天威 ${feverTimer.toFixed(1)}s`
+      : `剑势 ${Math.floor(feverGauge)}%`;
+    ctx.font = `700 ${isNarrow ? 8.5 : 9.5}px ${FONT_SERIF}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.strokeStyle = 'rgba(6, 9, 12, 0.92)';
+    ctx.lineWidth = 2.6;
+    ctx.lineJoin = 'round';
+    const textY = gy + gaugeH * 0.5 + 0.5;
+    ctx.strokeText(label, gx + gaugeW * 0.5, textY);
+    ctx.fillStyle = isFever ? '#fff6cc' : '#e6dec8';
+    ctx.fillText(label, gx + gaugeW * 0.5, textY);
     ctx.restore();
   }
 
@@ -2744,6 +3660,27 @@ export class BattleCanvas {
     }
 
     const emberGlow = weather === 'embers' ? getSoftGlowStamp('#ff8a3d') : null;
+    if (weather === 'embers' && emberGlow) {
+      // 合并全部近景余烬叠光到单次 lighter 批次，消除逐粒状态切换
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      const gSz = u * 7;
+      for (let i = 0; i < this.motes.length; i += 1) {
+        const m = this.motes[i];
+        if (m.layer !== 1) continue;
+        const prog = Math.max(0, Math.min(1, 1 - m.y));
+        const easedY = 1 - (0.45 * prog + 0.55 * prog * prog);
+        const curl = Math.sin(t * m.drift * 1.65 + m.phase) * (9 + prog * 17);
+        const mx = snapU(((m.x * w + curl) % w + w) % w, u);
+        const my = snapU(easedY * h, u);
+        const fade = Math.sin(prog * Math.PI);
+        const flicker = 0.7 + 0.3 * Math.sin(t * 9.5 + m.phase);
+        const alpha = Math.max(0.08, fade * 0.92 * flicker);
+        ctx.globalAlpha = alpha * 0.48;
+        ctx.drawImage(emberGlow, mx - gSz * 0.5, my - gSz * 0.5, gSz, gSz);
+      }
+      ctx.restore();
+    }
 
     for (let i = 0; i < this.motes.length; i += 1) {
       const m = this.motes[i];
@@ -2784,14 +3721,6 @@ export class BattleCanvas {
         const fade = Math.sin(prog * Math.PI);
         const flicker = 0.7 + 0.3 * Math.sin(t * 9.5 + m.phase);
         const alpha = Math.max(0.08, fade * (near ? 0.92 : 0.58) * flicker);
-        if (near && emberGlow) {
-          ctx.save();
-          ctx.globalCompositeOperation = 'lighter';
-          ctx.globalAlpha = alpha * 0.48;
-          const gSz = u * 7;
-          ctx.drawImage(emberGlow, mx - gSz * 0.5, my - gSz * 0.5, gSz, gSz);
-          ctx.restore();
-        }
         ctx.globalAlpha = alpha;
         ctx.fillStyle = near ? '#ff9938' : '#e65a28';
         ctx.fillRect(mx, my + u, u, u);
@@ -3410,17 +4339,23 @@ export class BattleCanvas {
       ctx.font = `${weight} ${fontSize}px ${fontFamily}`;
 
       if (t.lane === 'reward') {
-        // 右上角专属战利品/修为纵列：带轻盈渐隐墨底条，任何亮色天空背景下均清晰可读
-        const tw = ctx.measureText(t.text).width;
-        const padW = Math.min(this.width * 0.55, tw + 20);
+        // 右上角专属战利品/修为纵列：缓存宽度 + 双层半透墨底条与上下 1px 古金细线（零逐帧梯度与文本测量）
+        if (t.ribbonW === undefined) {
+          t.ribbonW = ctx.measureText(t.text).width + 20;
+        }
+        const padW = Math.min(this.width * 0.55, t.ribbonW);
         const rx = t.x;
         const ry = t.y;
-        const ribbon = ctx.createLinearGradient(rx - padW, ry, rx + 6, ry);
-        ribbon.addColorStop(0, 'rgba(8, 12, 16, 0)');
-        ribbon.addColorStop(0.28, 'rgba(8, 12, 16, 0.56)');
-        ribbon.addColorStop(1, 'rgba(8, 12, 16, 0.72)');
-        ctx.fillStyle = ribbon;
-        ctx.fillRect(rx - padW, ry - 9, padW + 6, 18);
+        const leftX = rx - padW;
+        const fullW = padW + 6;
+        const fadeW = Math.round(padW * 0.24);
+        ctx.fillStyle = 'rgba(8, 12, 16, 0.36)';
+        ctx.fillRect(leftX, ry - 9, fadeW, 18);
+        ctx.fillStyle = 'rgba(8, 12, 16, 0.72)';
+        ctx.fillRect(leftX + fadeW, ry - 9, fullW - fadeW, 18);
+        ctx.fillStyle = t.isCrit ? 'rgba(255, 218, 122, 0.72)' : 'rgba(214, 178, 102, 0.44)';
+        ctx.fillRect(leftX + fadeW * 0.5, ry - 9, fullW - fadeW * 0.5, 1);
+        ctx.fillRect(leftX + fadeW * 0.5, ry + 8, fullW - fadeW * 0.5, 1);
 
         ctx.translate(rx, ry);
         if (popScale !== 1) ctx.scale(popScale, popScale);
@@ -3453,7 +4388,85 @@ export class BattleCanvas {
     return snapU(v, this.getArtPx());
   }
 
-  /** 秘境像素实景背景（未加载前自动回退像素色带山水） */
+  /** 预合成静态秘境背景离屏缓冲（缩放贴图 + 色罩 + 径向水墨暗角 + 底部接地阴影一次性烘焙） */
+  private rebuildBgCache(
+    theme: ReturnType<typeof getSecretRealmTheme>,
+    w: number,
+    h: number,
+    bgImg: HTMLImageElement | null,
+    hasDirect: boolean,
+    cacheKey: string
+  ): void {
+    if (!this.bgCacheCanvas) {
+      this.bgCacheCanvas = document.createElement('canvas');
+    }
+    const physW = Math.max(1, Math.floor(w * this.dpr));
+    const physH = Math.max(1, Math.floor(h * this.dpr));
+    if (this.bgCacheCanvas.width !== physW) this.bgCacheCanvas.width = physW;
+    if (this.bgCacheCanvas.height !== physH) this.bgCacheCanvas.height = physH;
+    const bctx = this.bgCacheCanvas.getContext('2d');
+    if (!bctx) return;
+
+    bctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    bctx.clearRect(0, 0, w, h);
+
+    if (bgImg) {
+      const scale = Math.max(w / bgImg.naturalWidth, h / bgImg.naturalHeight);
+      const dw = Math.ceil(bgImg.naturalWidth * scale);
+      const dh = Math.ceil(bgImg.naturalHeight * scale);
+      const dx = Math.floor((w - dw) / 2);
+      const dy = Math.floor(h - dh);
+      bctx.imageSmoothingEnabled = false;
+      bctx.drawImage(bgImg, dx, dy, dw, dh);
+
+      if (theme.bgTint && !hasDirect) {
+        bctx.fillStyle = theme.bgTint;
+        bctx.fillRect(0, 0, w, h);
+      }
+    } else {
+      const bands = 8;
+      const bandH = Math.ceil(h / bands);
+      for (let i = 0; i < bands; i += 1) {
+        bctx.fillStyle = i < bands / 2 ? theme.skyTop : theme.skyBottom;
+        bctx.fillRect(0, i * bandH, w, bandH);
+      }
+      const moonX = this.px(w * 0.58);
+      const moonY = this.px(h * 0.22);
+      bctx.fillStyle = 'rgba(242, 236, 218, 0.16)';
+      bctx.fillRect(moonX - 24, moonY - 24, 48, 48);
+      bctx.fillStyle = 'rgba(242, 236, 218, 0.85)';
+      bctx.fillRect(moonX - 12, moonY - 12, 24, 24);
+
+      this.drawMountainLayer(bctx, theme.mountainFar, h * 0.62, 34, 0.0045, 0);
+      this.drawMountainLayer(bctx, theme.mountainNear, h * 0.76, 26, 0.007, 0);
+      const groundY = this.px(h * 0.8);
+      bctx.fillStyle = '#0e171b';
+      bctx.fillRect(0, groundY, w, h - groundY);
+      bctx.fillStyle = 'rgba(230, 223, 209, 0.18)';
+      bctx.fillRect(0, groundY, w, 2);
+    }
+
+    // 柔和径向水墨暗角 + 底部石台接地暗影渐变（直接烘焙进离屏缓冲，每帧零重复覆盖）
+    const innerR = Math.min(w, h) * 0.34;
+    const outerR = Math.hypot(w, h) * 0.62;
+    const vig = bctx.createRadialGradient(w * 0.5, h * 0.46, innerR, w * 0.5, h * 0.5, outerR);
+    vig.addColorStop(0, 'rgba(6, 11, 14, 0.02)');
+    vig.addColorStop(0.62, 'rgba(6, 11, 14, 0.14)');
+    vig.addColorStop(1, 'rgba(4, 8, 11, 0.56)');
+    bctx.fillStyle = vig;
+    bctx.fillRect(0, 0, w, h);
+
+    const gnd = bctx.createLinearGradient(0, h * 0.7, 0, h);
+    gnd.addColorStop(0, 'rgba(5, 9, 13, 0)');
+    gnd.addColorStop(0.58, 'rgba(5, 9, 13, 0.18)');
+    gnd.addColorStop(1, 'rgba(4, 7, 10, 0.46)');
+    bctx.fillStyle = gnd;
+    bctx.fillRect(0, h * 0.7, w, h * 0.3);
+
+    this.bgCacheKey = cacheKey;
+  }
+
+  /** 秘境像素实景背景（单次离屏合成贴图，零逐帧缩放与 3 层全屏渐变重绘） */
   private drawPixelBackground(
     theme: ReturnType<typeof getSecretRealmTheme>,
     w: number,
@@ -3462,59 +4475,16 @@ export class BattleCanvas {
   ): void {
     const ctx = this.ctx;
     const bgImg = spriteBank.getBackground(theme.realmIndex);
-    if (bgImg) {
-      const scale = Math.max(w / bgImg.naturalWidth, h / bgImg.naturalHeight);
-      const dw = Math.ceil(bgImg.naturalWidth * scale);
-      const dh = Math.ceil(bgImg.naturalHeight * scale);
-      const dx = Math.floor((w - dw) / 2);
-      // 底边锚定，保证底部像素石台始终稳稳承托角色脚底
-      const dy = Math.floor(h - dh);
+    const hasDirect = bgImg ? spriteBank.hasDirectBackground(theme.realmIndex) : false;
+    const cacheKey = `${w}x${h}@${this.dpr}|r${theme.realmIndex}|${bgImg ? (hasDirect ? 'd' : `t:${theme.bgTint ?? ''}`) : 'fb'}`;
+    if (!this.bgCacheCanvas || this.bgCacheKey !== cacheKey) {
+      this.rebuildBgCache(theme, w, h, bgImg, hasDirect, cacheKey);
+    }
+    if (this.bgCacheCanvas) {
       ctx.save();
       ctx.imageSmoothingEnabled = false;
-      ctx.drawImage(bgImg, dx, dy, dw, dh);
+      ctx.drawImage(this.bgCacheCanvas, 0, 0, w, h);
       ctx.restore();
-
-      // 若未存在该秘境专属贴图，叠加秘境氛围色罩与压边，保证 20 大秘境视觉各异
-      if (theme.bgTint && !spriteBank.hasDirectBackground(theme.realmIndex)) {
-        ctx.fillStyle = theme.bgTint;
-        ctx.fillRect(0, 0, w, h);
-      }
-    } else {
-      // 像素色带天空兜底
-      const bands = 8;
-      const bandH = Math.ceil(h / bands);
-      for (let i = 0; i < bands; i += 1) {
-        ctx.fillStyle = i < bands / 2 ? theme.skyTop : theme.skyBottom;
-        ctx.fillRect(0, i * bandH, w, bandH);
-      }
-      // 像素冷月
-      const moonX = this.px(w * 0.58);
-      const moonY = this.px(h * 0.22);
-      ctx.fillStyle = 'rgba(242, 236, 218, 0.16)';
-      ctx.fillRect(moonX - 24, moonY - 24, 48, 48);
-      ctx.fillStyle = 'rgba(242, 236, 218, 0.85)';
-      ctx.fillRect(moonX - 12, moonY - 12, 24, 24);
-
-      this.drawMountainLayer(theme.mountainFar, h * 0.62, 34, 0.0045, this.elapsed * 0.08);
-      this.drawMountainLayer(theme.mountainNear, h * 0.76, 26, 0.007, this.elapsed * 0.16);
-      const groundY = this.px(h * 0.8);
-      ctx.fillStyle = '#0e171b';
-      ctx.fillRect(0, groundY, w, h - groundY);
-      ctx.fillStyle = 'rgba(230, 223, 209, 0.18)';
-      ctx.fillRect(0, groundY, w, 2);
-    }
-
-    // 柔和径向水墨暗角 + 底部石台接地暗影渐变（使画布自然融入玄玉深框）
-    if (!this.vignetteGrad || !this.groundShadowGrad) {
-      this.rebuildStageGradients();
-    }
-    if (this.vignetteGrad) {
-      ctx.fillStyle = this.vignetteGrad;
-      ctx.fillRect(0, 0, w, h);
-    }
-    if (this.groundShadowGrad) {
-      ctx.fillStyle = this.groundShadowGrad;
-      ctx.fillRect(0, h * 0.7, w, h * 0.3);
     }
 
     // 动态横向像素漂浮云雾带（省电模式跳过）
@@ -3534,13 +4504,13 @@ export class BattleCanvas {
   }
 
   private drawMountainLayer(
+    ctx: CanvasRenderingContext2D,
     color: string,
     baseY: number,
     amp: number,
     freq: number,
     phase: number
   ): void {
-    const ctx = this.ctx;
     ctx.fillStyle = color;
     const step = 6;
     for (let x = 0; x <= this.width; x += step) {
@@ -5605,25 +6575,13 @@ export class BattleCanvas {
     }
   }
 
-  /** 绘制 9 套皮肤各自独立的细腻像素普攻/连击命中特效 */
-  private drawBasicImpact(imp: BasicImpact, st: number, uFine: number, powerSaver: boolean): void {
+  /** 绘制 9 套皮肤各自独立的细腻像素普攻/连击命中特效（会心叠光已于外层统一合批绘制） */
+  private drawBasicImpact(imp: BasicImpact, st: number, uFine: number): void {
     if (imp.life < 0) return;
     const ctx = this.ctx;
     const p = imp.life / imp.maxLife;
     const alpha = Math.max(0, 1 - Math.pow(p, 1.35));
     const sz = imp.size * st * (0.78 + p * 0.34);
-
-    ctx.save();
-    // 会心命中时叠加一层短暂 additive 炽亮爆闪核
-    if (!powerSaver && imp.isCrit && p < 0.45) {
-      const glow = getSoftGlowStamp(imp.color);
-      const gSize = sz * (1.55 + p * 0.8);
-      ctx.save();
-      ctx.globalCompositeOperation = 'lighter';
-      ctx.globalAlpha = Math.max(0, (1 - p / 0.45) * 0.72);
-      ctx.drawImage(glow, imp.x - gSize * 0.5, imp.y - gSize * 0.5, gSize, gSize);
-      ctx.restore();
-    }
 
     ctx.globalAlpha = alpha;
     switch (imp.style) {
@@ -5655,59 +6613,77 @@ export class BattleCanvas {
         drawTaperedPixelArc(ctx, imp.x, imp.y, sz, imp.angle, 0.94, uFine, imp.color, '#ffffff');
         break;
     }
-    ctx.restore();
   }
 
-  /** 实体战利品灵珠 + 高品质通天灵光柱 */
+  /** 实体战利品灵珠 + 高品质/鸿蒙神话通天灵光柱（零逐帧渐变、单次 lighter 合批） */
   private drawLootOrbs(st: number, u: number): void {
     if (this.lootOrbs.length === 0) return;
     const ctx = this.ctx;
 
-    for (const orb of this.lootOrbs) {
+    // Pass 1：单次 lighter 批次绘制全部通天光柱（5 段渐隐矩形零渐变）与灵珠辉光晕
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    for (let i = 0; i < this.lootOrbs.length; i += 1) {
+      const orb = this.lootOrbs[i];
       const p = Math.max(0, Math.min(1, orb.life / orb.maxLife));
       const fadeOut = p > 0.82 ? Math.max(0, 1 - (p - 0.82) / 0.18) : 1;
       if (fadeOut <= 0.01) continue;
 
-      // 高品质（rarity >= 3）落地后升起半透明通天灵光柱
       if (orb.rarity >= 3 && orb.pillarMaxLife > 0 && orb.pillarLife > 0 && orb.pillarLife < orb.pillarMaxLife) {
         const pp = orb.pillarLife / orb.pillarMaxLife;
         const pillarEnv = pp < 0.14 ? pp / 0.14 : Math.max(0, 1 - (pp - 0.14) / 0.86);
         if (pillarEnv > 0.02) {
-          const pillarH = (74 + Math.min(6, orb.rarity) * 14) * st * (0.45 + Math.min(1, pp * 4) * 0.55);
-          const pillarW = (8 + Math.min(5, orb.rarity - 2) * 2.2) * st;
-          ctx.save();
-          ctx.globalCompositeOperation = 'lighter';
-          ctx.globalAlpha = pillarEnv * fadeOut * 0.62;
-          const beamGrad = ctx.createLinearGradient(orb.x, orb.y, orb.x, orb.y - pillarH);
-          beamGrad.addColorStop(0, orb.color);
-          beamGrad.addColorStop(0.55, orb.color);
-          beamGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
-          ctx.fillStyle = beamGrad;
-          ctx.fillRect(orb.x - pillarW * 0.5, orb.y - pillarH, pillarW, pillarH);
-          // 中心白热灵线
-          ctx.globalAlpha = pillarEnv * fadeOut * 0.85;
-          const coreGrad = ctx.createLinearGradient(orb.x, orb.y, orb.x, orb.y - pillarH * 0.85);
-          coreGrad.addColorStop(0, '#ffffff');
-          coreGrad.addColorStop(1, 'rgba(255, 255, 255, 0)');
-          ctx.fillStyle = coreGrad;
-          ctx.fillRect(orb.x - 1, orb.y - pillarH * 0.85, 2, pillarH * 0.85);
-          ctx.restore();
+          const isMythic = orb.rarity >= 8;
+          const riseFrac = 0.45 + Math.min(1, pp * 4) * 0.55;
+          const pillarH = isMythic
+            ? Math.max(this.height * 0.9, (148 + Math.min(4, orb.rarity - 8) * 18) * st) * riseFrac
+            : (74 + Math.min(6, orb.rarity) * 14) * st * riseFrac;
+          const pillarW = isMythic
+            ? (24 + Math.min(4, orb.rarity - 8) * 3.5) * st
+            : (8 + Math.min(5, orb.rarity - 2) * 2.2) * st;
+          const outerAuraW = pillarW * 1.65;
+          const coreW = isMythic ? Math.max(3, 4.2 * st) : 2;
+          const bands = 5;
+          const bandH = pillarH / bands;
+
+          for (let b = 0; b < bands; b += 1) {
+            const bandFade = 1 - (b / bands) * 0.82;
+            const topY = orb.y - (b + 1) * bandH;
+            if (isMythic) {
+              ctx.globalAlpha = pillarEnv * fadeOut * 0.24 * bandFade;
+              ctx.fillStyle = '#ffe588';
+              ctx.fillRect(orb.x - outerAuraW * 0.5, topY, outerAuraW, bandH + 1);
+            }
+            ctx.globalAlpha = pillarEnv * fadeOut * (isMythic ? 0.68 : 0.58) * bandFade;
+            ctx.fillStyle = orb.color;
+            ctx.fillRect(orb.x - pillarW * 0.5, topY, pillarW, bandH + 1);
+            if (b < 4) {
+              const coreFade = 1 - (b / 4) * 0.84;
+              ctx.globalAlpha = pillarEnv * fadeOut * (isMythic ? 0.9 : 0.82) * coreFade;
+              ctx.fillStyle = '#ffffff';
+              ctx.fillRect(orb.x - coreW * 0.5, topY, coreW, bandH + 1);
+            }
+          }
         }
       }
 
-      // 灵珠辉光晕（additive）
       const glow = getSoftGlowStamp(orb.color);
-      const glowSz = (orb.rarity >= 3 ? 34 : 24) * st;
-      ctx.save();
-      ctx.globalCompositeOperation = 'lighter';
+      const glowSz = (orb.rarity >= 8 ? 46 : orb.rarity >= 3 ? 34 : 24) * st;
       ctx.globalAlpha = fadeOut * (orb.rarity >= 3 ? 0.92 : 0.72);
       ctx.drawImage(glow, orb.x - glowSz * 0.5, orb.y - glowSz * 0.5, glowSz, glowSz);
-      ctx.restore();
+    }
+    ctx.restore();
 
-      // 灵珠像素本体 + 白亮高光核
+    // Pass 2：单次常规批次绘制全部灵珠像素本体 + 高光星芒
+    ctx.save();
+    for (let i = 0; i < this.lootOrbs.length; i += 1) {
+      const orb = this.lootOrbs[i];
+      const p = Math.max(0, Math.min(1, orb.life / orb.maxLife));
+      const fadeOut = p > 0.82 ? Math.max(0, 1 - (p - 0.82) / 0.18) : 1;
+      if (fadeOut <= 0.01) continue;
+
       const ox = snapU(orb.x, u);
       const oy = snapU(orb.y, u);
-      ctx.save();
       ctx.globalAlpha = fadeOut;
       ctx.fillStyle = '#090e12';
       ctx.fillRect(ox - u * 2, oy - u, u * 5, u * 3);
@@ -5717,10 +6693,10 @@ export class BattleCanvas {
       ctx.fillStyle = '#ffffff';
       ctx.fillRect(ox, oy, u, u);
       if (orb.rarity >= 3 && Math.sin(this.elapsed * 10 + orb.x) > 0.1) {
-        drawPixelSparkU(ctx, ox, oy, 2, u, orb.color, '#ffffff');
+        drawPixelSparkU(ctx, ox, oy, orb.rarity >= 8 ? 3 : 2, u, orb.color, '#ffffff');
       }
-      ctx.restore();
     }
+    ctx.restore();
   }
 
   private drawEffects(powerSaver: boolean): void {
@@ -5730,19 +6706,43 @@ export class BattleCanvas {
     const uFine = getFineArtPixelSize(st);
 
     if (powerSaver) {
-      // 省电模式仅绘制基础弧斩、皮肤专属轻量普攻反馈与渡劫护盾简轮廓，跳过所有重型粒子、雷电、火柱、剑雨、星阵与陨星
+      // 省电模式绘制基础弧斩、皮肤轻量普攻反馈、渡劫护盾简轮廓，以及偶发的金珠/暴走/神话微粒与环
       if (this.tribulationStormTimer > 0 && this.hasTribulationWard()) {
         const pAnchor = this.getPlayerAnchor();
         this.drawTribulationWardShield(pAnchor.x, pAnchor.y, st, u, true);
       }
-      for (const imp of this.basicImpacts) {
-        this.drawBasicImpact(imp, st, uFine, true);
-      }
-      for (const s of this.slashes) {
-        const alpha = 1 - s.life / s.maxLife;
+      if (this.basicImpacts.length > 0) {
         ctx.save();
-        ctx.globalAlpha = Math.max(0, alpha);
-        drawTaperedPixelArc(ctx, s.x, s.y, s.radius * st, s.angle, 0.92, uFine, s.color, '#ffffff');
+        for (let i = 0; i < this.basicImpacts.length; i += 1) {
+          this.drawBasicImpact(this.basicImpacts[i], st, uFine);
+        }
+        ctx.restore();
+      }
+      if (this.slashes.length > 0) {
+        ctx.save();
+        for (let i = 0; i < this.slashes.length; i += 1) {
+          const s = this.slashes[i];
+          ctx.globalAlpha = Math.max(0, 1 - s.life / s.maxLife);
+          drawTaperedPixelArc(ctx, s.x, s.y, s.radius * st, s.angle, 0.92, uFine, s.color, '#ffffff');
+        }
+        ctx.restore();
+      }
+      if (this.rings.length > 0) {
+        ctx.save();
+        for (let i = 0; i < this.rings.length; i += 1) {
+          const r = this.rings[i];
+          ctx.globalAlpha = Math.max(0, (1 - r.life / r.maxLife) * 0.85);
+          drawPixelCircleU(ctx, r.x, r.y, r.radius * st, u, r.color, false);
+        }
+        ctx.restore();
+      }
+      if (this.particles.length > 0) {
+        ctx.save();
+        for (let i = 0; i < this.particles.length; i += 1) {
+          const pt = this.particles[i];
+          ctx.globalAlpha = Math.max(0, 1 - pt.life / pt.maxLife);
+          drawPixelSparkU(ctx, pt.x, pt.y, 1, u, pt.color, '#ffffff');
+        }
         ctx.restore();
       }
       return;
@@ -5775,142 +6775,171 @@ export class BattleCanvas {
     }
 
     // 5 & 8. 1u 精细像素天空法阵门（万剑归宗 / 太虚星陨）
-    for (const sp of this.skyPortals) {
-      const p = sp.life / sp.maxLife;
-      const alpha = p < 0.2 ? p / 0.2 : 1 - (p - 0.2) / 0.8;
+    if (this.skyPortals.length > 0) {
       ctx.save();
-      ctx.globalAlpha = Math.max(0, alpha * 0.92);
-      drawPixelEllipseRingU(ctx, sp.x, sp.y, sp.radius * 1.55 * st, sp.radius * 0.36 * st, u, sp.color, this.elapsed * 2.4, false);
-      drawPixelEllipseRingU(ctx, sp.x, sp.y, sp.radius * 1.1 * st, sp.radius * 0.25 * st, u, '#fff5cc', -this.elapsed * 3.1, true);
+      for (const sp of this.skyPortals) {
+        const p = sp.life / sp.maxLife;
+        const alpha = p < 0.2 ? p / 0.2 : 1 - (p - 0.2) / 0.8;
+        ctx.globalAlpha = Math.max(0, alpha * 0.92);
+        drawPixelEllipseRingU(ctx, sp.x, sp.y, sp.radius * 1.55 * st, sp.radius * 0.36 * st, u, sp.color, this.elapsed * 2.4, false);
+        drawPixelEllipseRingU(ctx, sp.x, sp.y, sp.radius * 1.1 * st, sp.radius * 0.25 * st, u, '#fff5cc', -this.elapsed * 3.1, true);
+      }
       ctx.restore();
     }
 
     // 3. 太虚吐纳：1u 精修八瓣青莲法阵 + 细巧像素回血十字
-    for (const lb of this.lotusBlooms) {
-      const p = lb.life / lb.maxLife;
-      const alpha = 1 - Math.pow(p, 1.5);
+    if (this.lotusBlooms.length > 0) {
       ctx.save();
-      ctx.globalAlpha = Math.max(0, alpha * 0.94);
-      drawPixelLotus(ctx, lb.x, lb.y, p, st, u);
+      for (const lb of this.lotusBlooms) {
+        const p = lb.life / lb.maxLife;
+        const alpha = 1 - Math.pow(p, 1.5);
+        ctx.globalAlpha = Math.max(0, alpha * 0.94);
+        drawPixelLotus(ctx, lb.x, lb.y, p, st, u);
+      }
       ctx.restore();
     }
 
-    // 4. 红莲业火：4 阶明暗雕塑感 1u 像素火舌 + additive 烈焰炽核
-    for (const fp of this.flamePillars) {
-      const p = fp.life / fp.maxLife;
-      const alpha = 1 - Math.pow(p, 1.35);
-      const h = (48 + Math.sin(p * Math.PI) * 26) * st;
-      ctx.save();
-      ctx.globalCompositeOperation = 'lighter';
-      ctx.globalAlpha = Math.max(0, alpha * 0.55);
+    // 4. 红莲业火：先单次 lighter 合批烈焰炽核，再单次绘制像素火舌
+    if (this.flamePillars.length > 0) {
       const fireGlow = getSoftGlowStamp('#ff6d3a');
       const gw = 56 * st;
-      const gh = h * 1.15;
-      ctx.drawImage(fireGlow, fp.x - gw * 0.5, fp.y - gh * 0.85, gw, gh);
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      for (const fp of this.flamePillars) {
+        const p = fp.life / fp.maxLife;
+        const alpha = 1 - Math.pow(p, 1.35);
+        const h = (48 + Math.sin(p * Math.PI) * 26) * st;
+        const gh = h * 1.15;
+        ctx.globalAlpha = Math.max(0, alpha * 0.55);
+        ctx.drawImage(fireGlow, fp.x - gw * 0.5, fp.y - gh * 0.85, gw, gh);
+      }
       ctx.restore();
 
       ctx.save();
-      ctx.globalAlpha = Math.max(0, alpha * 0.94);
-      drawPixelFlamePillar(ctx, fp.x, fp.y, h, this.elapsed, u);
+      for (const fp of this.flamePillars) {
+        const p = fp.life / fp.maxLife;
+        const alpha = 1 - Math.pow(p, 1.35);
+        const h = (48 + Math.sin(p * Math.PI) * 26) * st;
+        ctx.globalAlpha = Math.max(0, alpha * 0.94);
+        drawPixelFlamePillar(ctx, fp.x, fp.y, h, this.elapsed, u);
+      }
       ctx.restore();
     }
 
     // 7. 玄冰镇狱：4 阶棱面 1u 像素冰晶锥
-    for (const ic of this.iceSpikes) {
-      const p = ic.life / ic.maxLife;
-      const rise = Math.min(1, p / 0.22);
-      const alpha = p < 0.7 ? 0.95 : (1 - p) / 0.3;
+    if (this.iceSpikes.length > 0) {
       ctx.save();
-      ctx.globalAlpha = Math.max(0, alpha);
-      drawPixelIceSpikes(ctx, ic.x, ic.y, rise, st, u);
+      for (const ic of this.iceSpikes) {
+        const p = ic.life / ic.maxLife;
+        const rise = Math.min(1, p / 0.22);
+        const alpha = p < 0.7 ? 0.95 : (1 - p) / 0.3;
+        ctx.globalAlpha = Math.max(0, alpha);
+        drawPixelIceSpikes(ctx, ic.x, ic.y, rise, st, u);
+      }
       ctx.restore();
     }
 
     // 1. 青莲剑诀：4 阶明暗 + 尾焰抖动像素月牙剑气波
-    for (const wv of this.crescentWaves) {
-      const alpha = 1 - wv.life / wv.maxLife;
-      const ang = Math.atan2(wv.vy, wv.vx);
+    if (this.crescentWaves.length > 0) {
       ctx.save();
-      ctx.globalAlpha = Math.max(0, alpha);
-      drawPixelCrescentWave(ctx, wv.x, wv.y, wv.size * st, ang, u, wv.color);
+      for (const wv of this.crescentWaves) {
+        const alpha = 1 - wv.life / wv.maxLife;
+        const ang = Math.atan2(wv.vy, wv.vx);
+        ctx.globalAlpha = Math.max(0, alpha);
+        drawPixelCrescentWave(ctx, wv.x, wv.y, wv.size * st, ang, u, wv.color);
+      }
       ctx.restore();
     }
 
-    // 6. 嗜血魔剑：两端收尖 1u 猩红十字斩 + 6×6 精修像素血珠
-    for (const cs of this.crossSlashes) {
-      const alpha = 1 - cs.life / cs.maxLife;
-      const halfLen = cs.size * st * (0.78 + (cs.life / cs.maxLife) * 0.42) * 0.62;
+    // 6. 嗜血魔剑：单次 lighter 合批血辉 + 单次常规绘制猩红十字斩
+    if (this.crossSlashes.length > 0) {
+      const bloodGlow = getSoftGlowStamp('#ff4766');
       ctx.save();
       ctx.globalCompositeOperation = 'lighter';
-      ctx.globalAlpha = Math.max(0, alpha * 0.5);
-      const bloodGlow = getSoftGlowStamp('#ff4766');
-      const gSz = halfLen * 2.2;
-      ctx.drawImage(bloodGlow, cs.x - gSz * 0.5, cs.y - gSz * 0.5, gSz, gSz);
+      for (const cs of this.crossSlashes) {
+        const alpha = 1 - cs.life / cs.maxLife;
+        const halfLen = cs.size * st * (0.78 + (cs.life / cs.maxLife) * 0.42) * 0.62;
+        const gSz = halfLen * 2.2;
+        ctx.globalAlpha = Math.max(0, alpha * 0.5);
+        ctx.drawImage(bloodGlow, cs.x - gSz * 0.5, cs.y - gSz * 0.5, gSz, gSz);
+      }
       ctx.restore();
 
       ctx.save();
-      ctx.globalAlpha = Math.max(0, alpha);
-      drawTaperedPixelCrossSlash(ctx, cs.x, cs.y, halfLen, u, cs.color);
+      for (const cs of this.crossSlashes) {
+        const alpha = 1 - cs.life / cs.maxLife;
+        const halfLen = cs.size * st * (0.78 + (cs.life / cs.maxLife) * 0.42) * 0.62;
+        ctx.globalAlpha = Math.max(0, alpha);
+        drawTaperedPixelCrossSlash(ctx, cs.x, cs.y, halfLen, u, cs.color);
+      }
       ctx.restore();
     }
 
-    const orbStamp = getBloodOrbStamp();
-    for (const orb of this.homingOrbs) {
-      if (orb.life < 0) continue;
-      const t = orb.life / orb.maxLife;
-      const inv = 1 - t;
-      const ox = snapU(inv * inv * orb.sx + 2 * inv * t * ((orb.sx + orb.tx) * 0.5) + t * t * orb.tx, u);
-      const oy = snapU(inv * inv * orb.sy + 2 * inv * t * orb.ctrlY + t * t * orb.ty, u);
-      // 细巧 1u 拖尾像素点
-      for (let k = 1; k <= 3; k += 1) {
-        const tk = Math.max(0, t - k * 0.05);
-        const ik = 1 - tk;
-        const tx = snapU(ik * ik * orb.sx + 2 * ik * tk * ((orb.sx + orb.tx) * 0.5) + tk * tk * orb.tx, u);
-        const ty = snapU(ik * ik * orb.sy + 2 * ik * tk * orb.ctrlY + tk * tk * orb.ty, u);
-        ctx.fillStyle = k === 1 ? '#ff5c77' : '#a8223d';
-        ctx.fillRect(tx, ty, u, u);
-      }
-      ctx.save();
-      ctx.imageSmoothingEnabled = false;
+    if (this.homingOrbs.length > 0) {
+      const orbStamp = getBloodOrbStamp();
       const ow = orbStamp.width * u;
       const oh = orbStamp.height * u;
-      ctx.drawImage(orbStamp, ox - Math.floor(ow / 2), oy - Math.floor(oh / 2), ow, oh);
+      ctx.save();
+      ctx.imageSmoothingEnabled = false;
+      for (const orb of this.homingOrbs) {
+        if (orb.life < 0) continue;
+        const t = orb.life / orb.maxLife;
+        const inv = 1 - t;
+        const ox = snapU(inv * inv * orb.sx + 2 * inv * t * ((orb.sx + orb.tx) * 0.5) + t * t * orb.tx, u);
+        const oy = snapU(inv * inv * orb.sy + 2 * inv * t * orb.ctrlY + t * t * orb.ty, u);
+        for (let k = 1; k <= 3; k += 1) {
+          const tk = Math.max(0, t - k * 0.05);
+          const ik = 1 - tk;
+          const tx = snapU(ik * ik * orb.sx + 2 * ik * tk * ((orb.sx + orb.tx) * 0.5) + tk * tk * orb.tx, u);
+          const ty = snapU(ik * ik * orb.sy + 2 * ik * tk * orb.ctrlY + tk * tk * orb.ty, u);
+          ctx.fillStyle = k === 1 ? '#ff5c77' : '#a8223d';
+          ctx.fillRect(tx, ty, u, u);
+        }
+        ctx.drawImage(orbStamp, ox - Math.floor(ow / 2), oy - Math.floor(oh / 2), ow, oh);
+      }
       ctx.restore();
     }
 
-    // 8. 太虚星陨：14×14 精修像素星陨石图章 + additive 紫金星核辉光 + 细密星尘彗尾
-    const meteorStamp = getMeteorStamp();
-    const meteorGlow = getSoftGlowStamp('#d09eff');
-    for (const mt of this.meteors) {
-      if (mt.life < 0) continue;
-      const t = mt.life / mt.maxLife;
-      const mx = mt.sx + (mt.tx - mt.sx) * t;
-      const my = mt.sy + (mt.ty - mt.sy) * t;
-      const tailX = mx - (mt.tx - mt.sx) * 0.32;
-      const tailY = my - (mt.ty - mt.sy) * 0.32;
+    // 8. 太虚星陨：单次 lighter 合批紫金星核辉光 + 单次绘制彗尾与陨石图章
+    if (this.meteors.length > 0) {
+      const meteorStamp = getMeteorStamp();
+      const meteorGlow = getSoftGlowStamp('#d09eff');
+      const gSz = 48 * st;
       ctx.save();
       ctx.globalCompositeOperation = 'lighter';
       ctx.globalAlpha = 0.78;
-      const gSz = 48 * st;
-      ctx.drawImage(meteorGlow, mx - gSz * 0.5, my - gSz * 0.5, gSz, gSz);
+      for (const mt of this.meteors) {
+        if (mt.life < 0) continue;
+        const t = mt.life / mt.maxLife;
+        const mx = mt.sx + (mt.tx - mt.sx) * t;
+        const my = mt.sy + (mt.ty - mt.sy) * t;
+        ctx.drawImage(meteorGlow, mx - gSz * 0.5, my - gSz * 0.5, gSz, gSz);
+      }
       ctx.restore();
 
-      ctx.save();
-      drawPixelLineU(ctx, tailX, tailY, mx, my, u, 3, '#6f48b8');
-      drawPixelLineU(ctx, tailX + (mx - tailX) * 0.25, tailY + (my - tailY) * 0.25, mx, my, u, 2, '#c79eff');
-      drawPixelLineU(ctx, tailX + (mx - tailX) * 0.55, tailY + (my - tailY) * 0.55, mx, my, u, 1, '#fff5cc');
-      // 彗尾周边星尘像素火花
-      for (let k = 1; k <= 4; k += 1) {
-        const f = k / 5;
-        const sx = snapU(tailX + (mx - tailX) * f + (k % 2 === 0 ? 3 : -3) * u, u);
-        const sy = snapU(tailY + (my - tailY) * f + (k % 2 === 0 ? -2 : 2) * u, u);
-        ctx.fillStyle = k % 2 === 0 ? '#ffd778' : '#d6b8ff';
-        ctx.fillRect(sx, sy, u, u);
-      }
-      ctx.imageSmoothingEnabled = false;
       const mw = meteorStamp.width * u;
       const mh = meteorStamp.height * u;
-      ctx.drawImage(meteorStamp, snapU(mx, u) - Math.floor(mw / 2), snapU(my, u) - Math.floor(mh / 2), mw, mh);
+      ctx.save();
+      ctx.imageSmoothingEnabled = false;
+      for (const mt of this.meteors) {
+        if (mt.life < 0) continue;
+        const t = mt.life / mt.maxLife;
+        const mx = mt.sx + (mt.tx - mt.sx) * t;
+        const my = mt.sy + (mt.ty - mt.sy) * t;
+        const tailX = mx - (mt.tx - mt.sx) * 0.32;
+        const tailY = my - (mt.ty - mt.sy) * 0.32;
+        drawPixelLineU(ctx, tailX, tailY, mx, my, u, 3, '#6f48b8');
+        drawPixelLineU(ctx, tailX + (mx - tailX) * 0.25, tailY + (my - tailY) * 0.25, mx, my, u, 2, '#c79eff');
+        drawPixelLineU(ctx, tailX + (mx - tailX) * 0.55, tailY + (my - tailY) * 0.55, mx, my, u, 1, '#fff5cc');
+        for (let k = 1; k <= 4; k += 1) {
+          const f = k / 5;
+          const sx = snapU(tailX + (mx - tailX) * f + (k % 2 === 0 ? 3 : -3) * u, u);
+          const sy = snapU(tailY + (my - tailY) * f + (k % 2 === 0 ? -2 : 2) * u, u);
+          ctx.fillStyle = k % 2 === 0 ? '#ffd778' : '#d6b8ff';
+          ctx.fillRect(sx, sy, u, u);
+        }
+        ctx.drawImage(meteorStamp, snapU(mx, u) - Math.floor(mw / 2), snapU(my, u) - Math.floor(mh / 2), mw, mh);
+      }
       ctx.restore();
     }
 
@@ -5971,17 +7000,47 @@ export class BattleCanvas {
       ctx.restore();
     }
 
-    // 皮肤专属普攻 / 连击命中特效
-    for (const imp of this.basicImpacts) {
-      this.drawBasicImpact(imp, st, uFine, false);
+    // 皮肤专属普攻 / 连击命中特效（先单次 lighter 合批会心炽核，再单次绘制命中图元）
+    if (this.basicImpacts.length > 0) {
+      let hasCritGlow = false;
+      for (let i = 0; i < this.basicImpacts.length; i += 1) {
+        const imp = this.basicImpacts[i];
+        if (imp.life >= 0 && imp.isCrit && imp.life / imp.maxLife < 0.45) {
+          hasCritGlow = true;
+          break;
+        }
+      }
+      if (hasCritGlow) {
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        for (let i = 0; i < this.basicImpacts.length; i += 1) {
+          const imp = this.basicImpacts[i];
+          if (imp.life < 0 || !imp.isCrit) continue;
+          const p = imp.life / imp.maxLife;
+          if (p >= 0.45) continue;
+          const sz = imp.size * st * (0.78 + p * 0.34);
+          const glow = getSoftGlowStamp(imp.color);
+          const gSize = sz * (1.55 + p * 0.8);
+          ctx.globalAlpha = Math.max(0, (1 - p / 0.45) * 0.72);
+          ctx.drawImage(glow, imp.x - gSize * 0.5, imp.y - gSize * 0.5, gSize, gSize);
+        }
+        ctx.restore();
+      }
+      ctx.save();
+      for (let i = 0; i < this.basicImpacts.length; i += 1) {
+        this.drawBasicImpact(this.basicImpacts[i], st, uFine);
+      }
+      ctx.restore();
     }
 
-    // 通用弧斩（灵兽攻击 / 兜底反馈）
-    for (const s of this.slashes) {
-      const alpha = 1 - s.life / s.maxLife;
+    // 通用弧斩（灵兽攻击 / 指尖剑气 / 兜底反馈）
+    if (this.slashes.length > 0) {
       ctx.save();
-      ctx.globalAlpha = Math.max(0, alpha);
-      drawTaperedPixelArc(ctx, s.x, s.y, s.radius * st, s.angle, 0.92, uFine, s.color, '#ffffff');
+      for (let i = 0; i < this.slashes.length; i += 1) {
+        const s = this.slashes[i];
+        ctx.globalAlpha = Math.max(0, 1 - s.life / s.maxLife);
+        drawTaperedPixelArc(ctx, s.x, s.y, s.radius * st, s.angle, 0.92, uFine, s.color, '#ffffff');
+      }
       ctx.restore();
     }
 
@@ -5991,137 +7050,150 @@ export class BattleCanvas {
       this.drawTribulationWardShield(pAnchor.x, pAnchor.y, st, u, false);
     }
 
-    // 九霄引雷 / 渡劫天雷：additive 电光漫射 + 1u 精细分支像素闪电
-    for (const b of this.bolts) {
-      const alpha = 1 - b.life / b.maxLife;
+    // 九霄引雷 / 渡劫天雷：单次 lighter 合批电光漫射 + 单次绘制分支像素闪电
+    if (this.bolts.length > 0) {
       ctx.save();
       ctx.globalCompositeOperation = 'lighter';
-      ctx.globalAlpha = Math.max(0, alpha * 0.55);
-      ctx.strokeStyle = b.color;
       ctx.lineWidth = Math.max(5, 7 * st);
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
-      ctx.beginPath();
-      for (let i = 0; i < b.points.length; i += 1) {
-        const pt = b.points[i];
-        if (i === 0) ctx.moveTo(pt.x, pt.y);
-        else ctx.lineTo(pt.x, pt.y);
-      }
-      ctx.stroke();
-      const tailPt = b.points[b.points.length - 1];
-      if (tailPt) {
-        const boltGlow = getSoftGlowStamp(b.color);
-        const gSz = 42 * st;
-        ctx.drawImage(boltGlow, tailPt.x - gSz * 0.5, tailPt.y - gSz * 0.5, gSz, gSz);
-      }
-      ctx.restore();
-
-      ctx.save();
-      ctx.globalAlpha = Math.max(0, alpha);
-      drawPixelLightning(ctx, b.points, u, b.color);
-      ctx.restore();
-    }
-
-    // 万剑归宗：跟随当前皮肤专属高清像素灵器暴雨（未加载前自动回退精修飞剑图章）
-    const activeSkin = getPlayerSkin(this.engine.save.activeSkin);
-    const activeWeaponImg = spriteBank.getSprite(activeSkin.weaponKey);
-    for (const rs of this.rainSwords) {
-      const alpha = 1 - rs.life / rs.maxLife;
-      const mag = Math.hypot(rs.vx, rs.vy) || 1;
-      const ux = rs.vx / mag;
-      const uy = rs.vy / mag;
-      const velAng = Math.atan2(rs.vy, rs.vx);
-      ctx.save();
-      ctx.globalAlpha = Math.max(0, alpha);
-      drawPixelLineU(ctx, rs.x - ux * 22 * st, rs.y - uy * 22 * st, rs.x, rs.y, uFine, 1, rs.color);
-      ctx.translate(snapU(rs.x, uFine), snapU(rs.y, uFine));
-      ctx.imageSmoothingEnabled = false;
-      if (activeWeaponImg) {
-        const rot =
-          activeSkin.weaponOrientation === 'round'
-            ? this.elapsed * 12 + rs.x * 0.05
-            : activeSkin.weaponOrientation === 'diag45'
-              ? velAng + Math.PI / 4
-              : velAng - Math.PI / 2;
-        ctx.rotate(rot);
-        const sz = Math.max(16, Math.round(26 * st));
-        ctx.drawImage(activeWeaponImg, -Math.floor(sz / 2), -Math.floor(sz / 2), sz, sz);
-      } else {
-        const stamp = getPixelSwordStamp(rs.color);
-        ctx.rotate(velAng);
-        const sw = stamp.width * uFine;
-        const sh = stamp.height * uFine;
-        ctx.drawImage(stamp, -Math.floor(sw / 2), -Math.floor(sh / 2), sw, sh);
-      }
-      ctx.restore();
-    }
-
-    // 1u 精细像素冲击波环（带轻度 additive 叠光，支持地面透视椭圆环）
-    for (const r of this.rings) {
-      const alpha = 1 - r.life / r.maxLife;
-      ctx.save();
-      ctx.globalCompositeOperation = 'lighter';
-      ctx.globalAlpha = Math.max(0, alpha * 0.85);
-      if (r.isGround) {
-        drawPixelEllipseRingU(
-          ctx,
-          r.x,
-          r.y,
-          r.radius * st,
-          r.radius * 0.34 * st,
-          u,
-          r.color,
-          this.elapsed * 1.6,
-          false
-        );
-      } else {
-        drawPixelCircleU(ctx, r.x, r.y, r.radius * st, u, r.color, false);
-      }
-      ctx.restore();
-    }
-
-    // V0.7 短暂炽亮叠光闪爆（破盾碎裂 / 神通连携 / 妖王词缀触发）
-    for (const fb of this.flashBursts) {
-      const p = Math.max(0, Math.min(1, fb.life / fb.maxLife));
-      const inv = 1 - p;
-      const rad = fb.radius * st * (0.45 + p * 0.85);
-      ctx.save();
-      ctx.globalCompositeOperation = 'lighter';
-      const glow = getSoftGlowStamp(fb.color);
-      ctx.globalAlpha = Math.max(0, Math.pow(inv, 1.35) * (fb.kind === 'shatter' ? 0.92 : 0.72));
-      ctx.drawImage(glow, fb.x - rad, fb.y - rad, rad * 2, rad * 2);
-
-      if (fb.kind === 'shatter') {
-        if (p < 0.45) {
-          const core = getSoftGlowStamp(fb.coreColor);
-          const coreR = rad * 0.72;
-          ctx.globalAlpha = Math.max(0, (1 - p / 0.45) * 0.92);
-          ctx.drawImage(core, fb.x - coreR, fb.y - coreR, coreR * 2, coreR * 2);
+      const gSz = 42 * st;
+      for (const b of this.bolts) {
+        const alpha = 1 - b.life / b.maxLife;
+        ctx.globalAlpha = Math.max(0, alpha * 0.55);
+        ctx.strokeStyle = b.color;
+        ctx.beginPath();
+        for (let i = 0; i < b.points.length; i += 1) {
+          const pt = b.points[i];
+          if (i === 0) ctx.moveTo(pt.x, pt.y);
+          else ctx.lineTo(pt.x, pt.y);
         }
-        ctx.globalAlpha = Math.max(0, inv * 0.95);
-        const rayInner = rad * (0.2 + p * 0.35);
-        const rayOuter = rad * (0.55 + p * 0.65);
-        for (let i = 0; i < 6; i += 1) {
-          const a = (i * Math.PI) / 3 + 0.28;
-          const cos = Math.cos(a);
-          const sin = Math.sin(a);
-          drawPixelLineU(
+        ctx.stroke();
+        const tailPt = b.points[b.points.length - 1];
+        if (tailPt) {
+          const boltGlow = getSoftGlowStamp(b.color);
+          ctx.drawImage(boltGlow, tailPt.x - gSz * 0.5, tailPt.y - gSz * 0.5, gSz, gSz);
+        }
+      }
+      ctx.restore();
+
+      ctx.save();
+      for (const b of this.bolts) {
+        const alpha = 1 - b.life / b.maxLife;
+        ctx.globalAlpha = Math.max(0, alpha);
+        drawPixelLightning(ctx, b.points, u, b.color);
+      }
+      ctx.restore();
+    }
+
+    // 万剑归宗 / 万剑天威：跟随当前皮肤专属高清像素灵器暴雨（未加载前自动回退精修飞剑图章）
+    if (this.rainSwords.length > 0) {
+      const activeSkin = getPlayerSkin(this.engine.save.activeSkin);
+      const activeWeaponImg = spriteBank.getSprite(activeSkin.weaponKey);
+      for (const rs of this.rainSwords) {
+        const alpha = 1 - rs.life / rs.maxLife;
+        const mag = Math.hypot(rs.vx, rs.vy) || 1;
+        const ux = rs.vx / mag;
+        const uy = rs.vy / mag;
+        const velAng = Math.atan2(rs.vy, rs.vx);
+        ctx.save();
+        ctx.globalAlpha = Math.max(0, alpha);
+        drawPixelLineU(ctx, rs.x - ux * 22 * st, rs.y - uy * 22 * st, rs.x, rs.y, uFine, 1, rs.color);
+        ctx.translate(snapU(rs.x, uFine), snapU(rs.y, uFine));
+        ctx.imageSmoothingEnabled = false;
+        if (activeWeaponImg) {
+          const rot =
+            activeSkin.weaponOrientation === 'round'
+              ? this.elapsed * 12 + rs.x * 0.05
+              : activeSkin.weaponOrientation === 'diag45'
+                ? velAng + Math.PI / 4
+                : velAng - Math.PI / 2;
+          ctx.rotate(rot);
+          const sz = Math.max(16, Math.round(26 * st));
+          ctx.drawImage(activeWeaponImg, -Math.floor(sz / 2), -Math.floor(sz / 2), sz, sz);
+        } else {
+          const stamp = getPixelSwordStamp(rs.color);
+          ctx.rotate(velAng);
+          const sw = stamp.width * uFine;
+          const sh = stamp.height * uFine;
+          ctx.drawImage(stamp, -Math.floor(sw / 2), -Math.floor(sh / 2), sw, sh);
+        }
+        ctx.restore();
+      }
+    }
+
+    // 1u 精细像素冲击波环（单次 lighter 合批，支持地面透视椭圆环）
+    if (this.rings.length > 0) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      for (let i = 0; i < this.rings.length; i += 1) {
+        const r = this.rings[i];
+        const alpha = 1 - r.life / r.maxLife;
+        ctx.globalAlpha = Math.max(0, alpha * 0.85);
+        if (r.isGround) {
+          drawPixelEllipseRingU(
             ctx,
-            fb.x + cos * rayInner,
-            fb.y + sin * rayInner,
-            fb.x + cos * rayOuter,
-            fb.y + sin * rayOuter,
-            uFine,
-            i % 2 === 0 ? 2 : 1,
-            i % 2 === 0 ? '#7cf7ff' : '#ffe072'
+            r.x,
+            r.y,
+            r.radius * st,
+            r.radius * 0.34 * st,
+            u,
+            r.color,
+            this.elapsed * 1.6,
+            false
           );
+        } else {
+          drawPixelCircleU(ctx, r.x, r.y, r.radius * st, u, r.color, false);
         }
-      } else if (fb.kind === 'combo') {
-        ctx.globalAlpha = Math.max(0, inv * 0.92);
-        const arm = rad * (0.55 + p * 0.38);
-        drawPixelLineU(ctx, fb.x - arm, fb.y, fb.x + arm, fb.y, uFine, 2, '#ffe88a');
-        drawPixelLineU(ctx, fb.x, fb.y - arm * 0.78, fb.x, fb.y + arm * 0.78, uFine, 2, fb.coreColor);
-        drawPixelSparkU(ctx, fb.x, fb.y, Math.max(3, Math.round(rad / (u * 5))), u, '#ffe88a', '#ffffff');
+      }
+      ctx.restore();
+    }
+
+    // V0.7 短暂炽亮叠光闪爆（单次 lighter 合批）
+    if (this.flashBursts.length > 0) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      for (let i = 0; i < this.flashBursts.length; i += 1) {
+        const fb = this.flashBursts[i];
+        const p = Math.max(0, Math.min(1, fb.life / fb.maxLife));
+        const inv = 1 - p;
+        const rad = fb.radius * st * (0.45 + p * 0.85);
+        const glow = getSoftGlowStamp(fb.color);
+        ctx.globalAlpha = Math.max(0, Math.pow(inv, 1.35) * (fb.kind === 'shatter' ? 0.92 : 0.72));
+        ctx.drawImage(glow, fb.x - rad, fb.y - rad, rad * 2, rad * 2);
+
+        if (fb.kind === 'shatter') {
+          if (p < 0.45) {
+            const core = getSoftGlowStamp(fb.coreColor);
+            const coreR = rad * 0.72;
+            ctx.globalAlpha = Math.max(0, (1 - p / 0.45) * 0.92);
+            ctx.drawImage(core, fb.x - coreR, fb.y - coreR, coreR * 2, coreR * 2);
+          }
+          ctx.globalAlpha = Math.max(0, inv * 0.95);
+          const rayInner = rad * (0.2 + p * 0.35);
+          const rayOuter = rad * (0.55 + p * 0.65);
+          for (let k = 0; k < 6; k += 1) {
+            const a = (k * Math.PI) / 3 + 0.28;
+            const cos = Math.cos(a);
+            const sin = Math.sin(a);
+            drawPixelLineU(
+              ctx,
+              fb.x + cos * rayInner,
+              fb.y + sin * rayInner,
+              fb.x + cos * rayOuter,
+              fb.y + sin * rayOuter,
+              uFine,
+              k % 2 === 0 ? 2 : 1,
+              k % 2 === 0 ? '#7cf7ff' : '#ffe072'
+            );
+          }
+        } else if (fb.kind === 'combo') {
+          ctx.globalAlpha = Math.max(0, inv * 0.92);
+          const arm = rad * (0.55 + p * 0.38);
+          drawPixelLineU(ctx, fb.x - arm, fb.y, fb.x + arm, fb.y, uFine, 2, '#ffe88a');
+          drawPixelLineU(ctx, fb.x, fb.y - arm * 0.78, fb.x, fb.y + arm * 0.78, uFine, 2, fb.coreColor);
+          drawPixelSparkU(ctx, fb.x, fb.y, Math.max(3, Math.round(rad / (u * 5))), u, '#ffe88a', '#ffffff');
+        }
       }
       ctx.restore();
     }
@@ -6168,58 +7240,57 @@ export class BattleCanvas {
       }
     }
 
-    // V0.8 本命法宝爆发扫射弧光束（自法宝锚点直贯妖兽）
-    for (const beam of this.artifactBeams) {
-      if (beam.life < 0) continue;
-      const p = Math.max(0, Math.min(1, beam.life / beam.maxLife));
-      const headT = Math.min(1, p / 0.36);
-      const tailT = Math.max(0, (p - 0.16) / 0.84);
-      if (headT <= tailT) continue;
-      const alpha = p < 0.16 ? p / 0.16 : Math.pow(1 - (p - 0.16) / 0.84, 1.25);
-      if (alpha <= 0.01) continue;
-
+    // V0.8 本命法宝爆发扫射弧光束（单次 lighter 合批）
+    if (this.artifactBeams.length > 0) {
       const steps = 10;
+      const tipSz = 38 * st;
       ctx.save();
       ctx.globalCompositeOperation = 'lighter';
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
+      for (const beam of this.artifactBeams) {
+        if (beam.life < 0) continue;
+        const p = Math.max(0, Math.min(1, beam.life / beam.maxLife));
+        const headT = Math.min(1, p / 0.36);
+        const tailT = Math.max(0, (p - 0.16) / 0.84);
+        if (headT <= tailT) continue;
+        const alpha = p < 0.16 ? p / 0.16 : Math.pow(1 - (p - 0.16) / 0.84, 1.25);
+        if (alpha <= 0.01) continue;
 
-      // 三层叠加弧光：外辉 -> 法宝主色 -> 白金炽芯
-      for (let pass = 0; pass < 3; pass += 1) {
-        ctx.beginPath();
-        for (let i = 0; i <= steps; i += 1) {
-          const t = tailT + ((headT - tailT) * i) / steps;
-          const inv = 1 - t;
-          const bx = inv * inv * beam.sx + 2 * inv * t * beam.ctrlX + t * t * beam.tx;
-          const by = inv * inv * beam.sy + 2 * inv * t * beam.ctrlY + t * t * beam.ty;
-          if (i === 0) ctx.moveTo(bx, by);
-          else ctx.lineTo(bx, by);
+        for (let pass = 0; pass < 3; pass += 1) {
+          ctx.beginPath();
+          for (let i = 0; i <= steps; i += 1) {
+            const t = tailT + ((headT - tailT) * i) / steps;
+            const inv = 1 - t;
+            const bx = inv * inv * beam.sx + 2 * inv * t * beam.ctrlX + t * t * beam.tx;
+            const by = inv * inv * beam.sy + 2 * inv * t * beam.ctrlY + t * t * beam.ty;
+            if (i === 0) ctx.moveTo(bx, by);
+            else ctx.lineTo(bx, by);
+          }
+          if (pass === 0) {
+            ctx.globalAlpha = alpha * 0.36;
+            ctx.strokeStyle = beam.glow;
+            ctx.lineWidth = Math.max(6, 10 * st);
+          } else if (pass === 1) {
+            ctx.globalAlpha = alpha * 0.88;
+            ctx.strokeStyle = beam.color;
+            ctx.lineWidth = Math.max(2.6, 4.2 * st);
+          } else {
+            ctx.globalAlpha = alpha * 0.96;
+            ctx.strokeStyle = '#fff8dc';
+            ctx.lineWidth = Math.max(1.2, 1.8 * st);
+          }
+          ctx.stroke();
         }
-        if (pass === 0) {
-          ctx.globalAlpha = alpha * 0.36;
-          ctx.strokeStyle = beam.glow;
-          ctx.lineWidth = Math.max(6, 10 * st);
-        } else if (pass === 1) {
-          ctx.globalAlpha = alpha * 0.88;
-          ctx.strokeStyle = beam.color;
-          ctx.lineWidth = Math.max(2.6, 4.2 * st);
-        } else {
-          ctx.globalAlpha = alpha * 0.96;
-          ctx.strokeStyle = '#fff8dc';
-          ctx.lineWidth = Math.max(1.2, 1.8 * st);
-        }
-        ctx.stroke();
+
+        const hInv = 1 - headT;
+        const tipX = hInv * hInv * beam.sx + 2 * hInv * headT * beam.ctrlX + headT * headT * beam.tx;
+        const tipY = hInv * hInv * beam.sy + 2 * hInv * headT * beam.ctrlY + headT * headT * beam.ty;
+        const tipGlow = getSoftGlowStamp(beam.color);
+        ctx.globalAlpha = alpha * 0.86;
+        ctx.drawImage(tipGlow, tipX - tipSz * 0.5, tipY - tipSz * 0.5, tipSz, tipSz);
+        drawPixelSparkU(ctx, tipX, tipY, 2, uFine, beam.color, '#ffffff');
       }
-
-      // 弧束前端爆闪星辉
-      const hInv = 1 - headT;
-      const tipX = hInv * hInv * beam.sx + 2 * hInv * headT * beam.ctrlX + headT * headT * beam.tx;
-      const tipY = hInv * hInv * beam.sy + 2 * hInv * headT * beam.ctrlY + headT * headT * beam.ty;
-      const tipGlow = getSoftGlowStamp(beam.color);
-      const tipSz = 38 * st;
-      ctx.globalAlpha = alpha * 0.86;
-      ctx.drawImage(tipGlow, tipX - tipSz * 0.5, tipY - tipSz * 0.5, tipSz, tipSz);
-      drawPixelSparkU(ctx, tipX, tipY, 2, uFine, beam.color, '#ffffff');
       ctx.restore();
     }
 
@@ -6249,21 +7320,42 @@ export class BattleCanvas {
     // 实体战利品灵珠与高阶通天光柱
     this.drawLootOrbs(st, u);
 
-    // 1u 精细像素粒子与星芒
-    for (const pt of this.particles) {
-      const alpha = 1 - pt.life / pt.maxLife;
+    // 1u 精细像素粒子与星芒（按普通 / lighter 两批合绘，彻底消除逐粒 save/restore 与混合切换）
+    if (this.particles.length > 0) {
+      let hasAdditive = false;
       ctx.save();
-      if (pt.additive) {
-        ctx.globalCompositeOperation = 'lighter';
-      }
-      ctx.globalAlpha = Math.max(0, alpha);
-      if (pt.size > 3.2) {
-        drawPixelSparkU(ctx, pt.x, pt.y, pt.additive ? 2 : 1, u, pt.color, '#ffffff');
-      } else {
-        ctx.fillStyle = pt.color;
-        ctx.fillRect(snapU(pt.x, u), snapU(pt.y, u), u, u);
+      for (let i = 0; i < this.particles.length; i += 1) {
+        const pt = this.particles[i];
+        if (pt.additive) {
+          hasAdditive = true;
+          continue;
+        }
+        ctx.globalAlpha = Math.max(0, 1 - pt.life / pt.maxLife);
+        if (pt.size > 3.2) {
+          drawPixelSparkU(ctx, pt.x, pt.y, 1, u, pt.color, '#ffffff');
+        } else {
+          ctx.fillStyle = pt.color;
+          ctx.fillRect(snapU(pt.x, u), snapU(pt.y, u), u, u);
+        }
       }
       ctx.restore();
+
+      if (hasAdditive) {
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        for (let i = 0; i < this.particles.length; i += 1) {
+          const pt = this.particles[i];
+          if (!pt.additive) continue;
+          ctx.globalAlpha = Math.max(0, 1 - pt.life / pt.maxLife);
+          if (pt.size > 3.2) {
+            drawPixelSparkU(ctx, pt.x, pt.y, 2, u, pt.color, '#ffffff');
+          } else {
+            ctx.fillStyle = pt.color;
+            ctx.fillRect(snapU(pt.x, u), snapU(pt.y, u), u, u);
+          }
+        }
+        ctx.restore();
+      }
     }
   }
 }

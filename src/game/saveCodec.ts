@@ -17,6 +17,10 @@ import type {
   ActiveSkillId,
   ActiveVowState,
   ArtifactInscriptionId,
+  BountyKind,
+  BountyRewardKind,
+  BountySaveState,
+  BountySlotState,
   BuildLoadoutSlot,
   CaveAbodeSave,
   DaoHeartId,
@@ -44,6 +48,8 @@ import type {
   TrialRunMode,
 } from './types';
 import {
+  BOUNTY_KIND_ORDER,
+  BOUNTY_REWARD_KIND_ORDER,
   CAVE_ARRAY_ORDER,
   createDefaultCaveAbode,
   createDefaultNatalArtifact,
@@ -683,6 +689,20 @@ export function encodeCompactSaveV6(save: SaveData): string {
     sectLawsMask,
     sectSubArtIdx,
   ];
+  const bountiesTuple = save.bounties
+    ? [
+        Math.max(0, Math.floor(save.bounties.completedCount ?? 0)),
+        (save.bounties.slots ?? []).slice(0, 3).map((slot) => [
+          Math.max(0, BOUNTY_KIND_ORDER.indexOf(slot.kind)),
+          Math.max(1, Math.floor(slot.target || 1)),
+          Math.max(0, Math.floor(slot.progress || 0)),
+          Math.max(0, BOUNTY_REWARD_KIND_ORDER.indexOf(slot.rewardKind)),
+          Math.max(1, Math.floor(slot.rewardAmt || 1)),
+          slot.id || '',
+          slot.label || '',
+        ]),
+      ]
+    : 0;
   const worldTuple = [
     decToSaveValue(save.artifactEssence ?? 0),
     artTuple,
@@ -699,6 +719,7 @@ export function encodeCompactSaveV6(save: SaveData): string {
     activeBuildSlotEncoded,
     v9Tuple,
     sectTuple,
+    bountiesTuple,
   ];
 
   const payload: unknown[] = [
@@ -1078,6 +1099,38 @@ export function decodeCompactSaveV6(codeBody: string): Record<string, unknown> |
         };
       }
 
+      let bounties: BountySaveState | undefined;
+      if (wt.length > 15 && Array.isArray(wt[15])) {
+        const bt = wt[15] as unknown[];
+        const completedCount = Math.max(0, Math.floor(Number(bt[0]) || 0));
+        const slots: BountySlotState[] = [];
+        if (Array.isArray(bt[1])) {
+          for (const rawSlot of bt[1] as unknown[]) {
+            if (!Array.isArray(rawSlot) || rawSlot.length < 5) continue;
+            const kindIdx = Number(rawSlot[0]);
+            const rewardKindIdx = Number(rawSlot[3]);
+            const kind: BountyKind | undefined =
+              Number.isInteger(kindIdx) && kindIdx >= 0 && kindIdx < BOUNTY_KIND_ORDER.length
+                ? BOUNTY_KIND_ORDER[kindIdx]
+                : undefined;
+            if (!kind) continue;
+            const rewardKind: BountyRewardKind =
+              Number.isInteger(rewardKindIdx) &&
+              rewardKindIdx >= 0 &&
+              rewardKindIdx < BOUNTY_REWARD_KIND_ORDER.length
+                ? BOUNTY_REWARD_KIND_ORDER[rewardKindIdx]
+                : 'essence';
+            const target = Math.max(1, Math.floor(Number(rawSlot[1]) || 1));
+            const progress = Math.max(0, Math.min(target, Math.floor(Number(rawSlot[2]) || 0)));
+            const rewardAmt = Math.max(1, Math.floor(Number(rawSlot[4]) || 1));
+            const id = typeof rawSlot[5] === 'string' && rawSlot[5].trim() ? rawSlot[5].trim() : '';
+            const label = typeof rawSlot[6] === 'string' && rawSlot[6].trim() ? rawSlot[6].trim() : '';
+            slots.push({ id, kind, label, target, progress, rewardKind, rewardAmt });
+          }
+        }
+        bounties = { slots, completedCount };
+      }
+
       worldFields = {
         artifactEssence,
         natalArtifact,
@@ -1101,6 +1154,7 @@ export function decodeCompactSaveV6(codeBody: string): Record<string, unknown> |
         ...(disableFloatingText !== undefined ? { disableFloatingText } : {}),
         ...(disableBanners !== undefined ? { disableBanners } : {}),
         ...(sect !== undefined ? { sect } : {}),
+        ...(bounties !== undefined ? { bounties } : {}),
       };
     }
 
