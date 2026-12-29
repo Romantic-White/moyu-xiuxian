@@ -415,6 +415,10 @@ export const ACHIEVEMENTS: AchievementDef[] = [
   { id: 'ach_cave_vein_20', name: '洞天福地', category: 'cultivate', desc: '洞府灵脉温养至 Lv.20', target: 20, getCurrent: (s) => s.cave?.veinLevel ?? 0 },
   { id: 'ach_vow_1', name: '立誓问道', category: 'trial', desc: '完成 1 项天道誓约挑战', target: 1, getCurrent: (s) => s.completedVows?.length ?? 0 },
   { id: 'ach_vow_6', name: '六誓证道', category: 'trial', desc: '完成全部 6 项天道誓约挑战（逆天改命，万法归宗）', target: 6, getCurrent: (s) => s.completedVows?.length ?? 0 },
+  // V1.0 开宗立派成就（3项）
+  { id: 'ach_sect_founded', name: '开宗立派', category: 'cultivate', desc: '创立专属宗门，广收门徒问道长生', target: 1, getCurrent: (s) => (s.sect?.founded ? 1 : 0) },
+  { id: 'ach_sect_laws_3', name: '掌教大成', category: 'cultivate', desc: '点亮 3 条宗门自动化法则，宗门运转如臂使指', target: 3, getCurrent: (s) => (s.sect?.founded ? (s.sect.laws?.length ?? 0) : 0) },
+  { id: 'ach_sect_laws_all', name: '万法归一', category: 'cultivate', desc: '点亮全部 6 条宗门自动化法则，坐享仙界全自动挂机巅峰', target: 6, getCurrent: (s) => (s.sect?.founded ? (s.sect.laws?.length ?? 0) : 0) },
 ];
 
 /** 存档位图顺序仅追加不重排，保证历史存档码与新成就 100% 兼容 */
@@ -508,6 +512,10 @@ export const ACHIEVEMENT_ORDER: string[] = [
   'ach_cave_vein_20',
   'ach_vow_1',
   'ach_vow_6',
+  // V1.0 开宗立派成就（仅末尾追加，总计 88 项，保持历史位图 100% 兼容）
+  'ach_sect_founded',
+  'ach_sect_laws_3',
+  'ach_sect_laws_all',
 ];
 
 export function getPlayerSkin(skinId?: PlayerSkinId | null): PlayerSkinDef {

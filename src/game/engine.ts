@@ -148,6 +148,9 @@ import type {
   PlayerSkinId,
   RuntimeState,
   SaveData,
+  SectDiscipleId,
+  SectDoctrineId,
+  SectLawId,
   SkillId,
   TacticalElixirId,
   TempBuffState,
@@ -158,28 +161,45 @@ import {
   ARTIFACT_INSCRIPTIONS,
   calcBulkArtifactUpgrade,
   calcBulkCaveVeinUpgrade,
+  calcBulkDiscipleUpgrade,
   calcVowStartFloor,
   calcVowTargetFloor,
   CAVE_ARRAYS,
   createDefaultCaveAbode,
   createDefaultNatalArtifact,
+  createDefaultSectState,
+  DEFAULT_SECT_NAME,
   ENCOUNTER_BY_ID,
   ENCOUNTER_INTERVAL_SEC,
   EXPEDITION_ZONES,
   getArtifactRealmTier,
   getArtifactUpgradeCost,
   getCaveVeinCost,
+  getDiscipleUpgradeCost,
   getElixirBrewCost,
+  getSectBossDaoYunDrop,
+  getSectDiscipleBonuses,
   hasCompletedVow,
+  hasSectLaw,
   HEAVENLY_VOWS,
+  isSectUnlocked,
   isValidCaveArrayFocus,
   isValidExpeditionZoneId,
   isValidHeavenlyVowId,
   isValidInscriptionId,
   isValidNatalArtifactId,
+  isValidSectDiscipleId,
+  isValidSectDoctrineId,
+  isValidSectLawId,
   isValidTacticalElixirId,
   NATAL_ARTIFACTS,
   pickRandomEncounter,
+  SECT_DISCIPLE_ORDER,
+  SECT_DISCIPLES,
+  SECT_DOCTRINES,
+  SECT_FOUND_WELCOME_DAOYUN,
+  SECT_LAW_ORDER,
+  SECT_LAWS,
   summarizeTempBuffs,
   TACTICAL_ELIXIR_ORDER,
   TACTICAL_ELIXIRS,
@@ -241,6 +261,9 @@ export class GameEngine {
   private disguised = false;
   private stealthSessionSec = 0;
   private lastMilestoneFloor = 0;
+  private autoExpeditionTimer = 0;
+  private sectTributeTimer = 0;
+  private sectLeapDaoYunTimer = 0;
   private stoneAvgCache = new Map<
     string,
     { stateSig: string; val: number; minBudget: Decimal; nextBudget: Decimal | null }
@@ -474,6 +497,15 @@ export class GameEngine {
         overflowDropsSalvaged:
           (prev.overflowDropsSalvaged ?? 0) + (report.overflowDropsSalvaged ?? 0),
         salvageStones: decAdd(prev.salvageStones, report.salvageStones),
+        essenceGained: decAdd(safeDec(prev.essenceGained, 0), safeDec(report.essenceGained, 0)),
+        encounterSlipsGained:
+          (prev.encounterSlipsGained ?? 0) + (report.encounterSlipsGained ?? 0),
+        expeditionsCompleted:
+          (prev.expeditionsCompleted ?? 0) + (report.expeditionsCompleted ?? 0),
+        daoYunGained:
+          prev.daoYunGained || report.daoYunGained
+            ? decAdd(safeDec(prev.daoYunGained, 0), safeDec(report.daoYunGained, 0))
+            : undefined,
       };
     } else {
       this.runtime.pendingOfflineReport = report;
@@ -570,8 +602,13 @@ export class GameEngine {
         const totalSec = Math.floor(this.stealthSessionSec);
         const mins = Math.floor(totalSec / 60);
         const secs = totalSec % 60;
+        const stealthBonusPct =
+          this.save.sect?.founded &&
+          (SECT_DOCTRINES[this.save.sect.doctrine]?.stealthBonus ?? 0) > 0
+            ? Math.round(SECT_DOCTRINES[this.save.sect.doctrine].stealthBonus * 100)
+            : 15;
         this.pushLog(
-          `摸鱼禅定 ${mins}m${secs}s，心静如水，期间修为与灵草收益 +15%！`,
+          `摸鱼禅定 ${mins}m${secs}s，心静如水，期间修为与灵草收益 +${stealthBonusPct}%！`,
           'realm'
         );
       }
@@ -654,7 +691,14 @@ export class GameEngine {
     if (!Number.isInteger(affixIndex) || affixIndex < 0 || affixIndex >= item.affixes.length) {
       return { ok: false, reason: '词条槽位无效' };
     }
-    const cost = getReforgeAffixCost(item);
+    const rawCost = getReforgeAffixCost(item);
+    const reforgeMult = this.save.sect?.founded
+      ? (SECT_DOCTRINES[this.save.sect.doctrine]?.reforgeCostMult ?? 1)
+      : 1;
+    const cost = {
+      stones: decMax(ONE, decRound(rawCost.stones.mul(reforgeMult))),
+      essence: decMax(ONE, decRound(rawCost.essence.mul(reforgeMult))),
+    };
     if (this.save.stones.lt(cost.stones)) {
       return { ok: false, reason: '灵石不足' };
     }
@@ -814,6 +858,44 @@ export class GameEngine {
     } else if (!this.save.buildLoadouts[this.save.activeBuildSlot]) {
       this.save.activeBuildSlot = null;
     }
+    if (!this.save.sect) {
+      this.save.sect = createDefaultSectState();
+    } else {
+      if (!this.save.sect.name || typeof this.save.sect.name !== 'string') {
+        this.save.sect.name = DEFAULT_SECT_NAME;
+      }
+      if (!isValidSectDoctrineId(this.save.sect.doctrine)) {
+        this.save.sect.doctrine = 'slack_sect';
+      }
+      this.save.sect.daoYun = decMax(ZERO, safeDec(this.save.sect.daoYun, 0));
+      if (!this.save.sect.disciples) {
+        this.save.sect.disciples = createDefaultSectState().disciples;
+      } else {
+        for (const did of SECT_DISCIPLE_ORDER) {
+          const lv = this.save.sect.disciples[did];
+          if (typeof lv !== 'number' || !Number.isFinite(lv) || lv < 0) {
+            this.save.sect.disciples[did] = 0;
+          }
+        }
+      }
+      if (!Array.isArray(this.save.sect.laws)) {
+        this.save.sect.laws = [];
+      }
+      if (
+        this.save.sect.subArtifactId &&
+        (!isValidNatalArtifactId(this.save.sect.subArtifactId) ||
+          this.save.sect.subArtifactId === this.save.natalArtifact?.id ||
+          !hasSectLaw(this.save, 'dual_artifact'))
+      ) {
+        this.save.sect.subArtifactId = null;
+      }
+    }
+  }
+
+  private getElixirDurationMult(): number {
+    return this.save.sect?.founded
+      ? (SECT_DOCTRINES[this.save.sect.doctrine]?.elixirDurationMult ?? 1)
+      : 1;
   }
 
   private isBuildSlotMatchingCurrent(slot: BuildLoadoutSlot | null): boolean {
@@ -917,6 +999,7 @@ export class GameEngine {
           cave.elixirs[eid] -= 1;
           const def = TACTICAL_ELIXIRS[eid];
           const b = def.createBuff();
+          b.remainingSec = Math.round(b.remainingSec * this.getElixirDurationMult());
           this.upsertTempBuff(b);
           statsDirty = true;
           this.pushLog(`自动服用【${def.name}】！激活【${b.label}】`, 'realm');
@@ -967,9 +1050,9 @@ export class GameEngine {
       }
     }
 
+    const caveFocus = this.save.cave?.arrayFocus ?? 'qi';
+    const encSpeed = 1 + (CAVE_ARRAYS[caveFocus]?.encounterSpeedBonus ?? 0);
     if ((this.save.encounterSlips ?? 0) < maxSlips) {
-      const caveFocus = this.save.cave?.arrayFocus ?? 'qi';
-      const encSpeed = 1 + (CAVE_ARRAYS[caveFocus]?.encounterSpeedBonus ?? 0);
       this.save.encounterTimerSec = (this.save.encounterTimerSec ?? 0) + dt * encSpeed;
       while (
         this.save.encounterTimerSec >= ENCOUNTER_INTERVAL_SEC &&
@@ -981,8 +1064,140 @@ export class GameEngine {
         this.pushLog('秘境灵机涌动，凝聚 1 枚【奇遇玉简】！', 'loot');
         this.scheduleSave();
       }
+    } else if (hasSectLaw(this.save, 'auto_encounter_refine')) {
+      this.save.encounterTimerSec = (this.save.encounterTimerSec ?? 0) + dt * encSpeed;
+      if (this.save.encounterTimerSec >= ENCOUNTER_INTERVAL_SEC) {
+        const floor = Math.max(1, this.save.maxFloor || this.save.floor || 1);
+        const doc = this.save.sect?.founded ? SECT_DOCTRINES[this.save.sect.doctrine] : null;
+        const disc = getSectDiscipleBonuses(this.save.sect);
+        const essBoost = 1 + (doc?.essenceGainBonus ?? 0) + disc.forgeEssenceBonus;
+        const herbBoost = 1 + (doc?.herbGainBonus ?? 0) + disc.pillQiHerbBonus;
+        let refined = 0;
+        let totalEss: Decimal = ZERO;
+        let totalHerbs: Decimal = ZERO;
+        while (this.save.encounterTimerSec >= ENCOUNTER_INTERVAL_SEC && refined < 20) {
+          this.save.encounterTimerSec -= ENCOUNTER_INTERVAL_SEC;
+          const essGain = decMax(5, decRound(this.calcWorldEssenceBase(floor).mul(1.8 * essBoost)));
+          const herbGain = decMax(4, decRound(decMul(getFieldMobHerb(floor), 18 * herbBoost)));
+          totalEss = decAdd(totalEss, essGain);
+          totalHerbs = decAdd(totalHerbs, herbGain);
+          refined += 1;
+        }
+        if (refined > 0) {
+          this.save.artifactEssence = decAdd(safeDec(this.save.artifactEssence, 0), totalEss);
+          this.save.herbs = decAdd(this.save.herbs, totalHerbs);
+          this.pushLog(
+            `奇遇玉简溢流化韵：+${formatNum(totalEss)} 灵韵 · +${formatNum(totalHerbs)} 灵草`,
+            'loot'
+          );
+          this.scheduleSave();
+        }
+      }
     } else {
       this.save.encounterTimerSec = 0;
+    }
+
+    // 3.5 V1.0 宗门被动道韵产出与全部自动化法则运转
+    if (this.save.sect?.founded) {
+      if (this.stats.sectDaoYunPerMin.gt(0)) {
+        this.save.sect.daoYun = decAdd(
+          safeDec(this.save.sect.daoYun, 0),
+          this.stats.sectDaoYunPerMin.mul(dt / 60)
+        );
+      }
+
+      // 自动巡山重派（每 2s 检查已完成巡山，静默收菜并原路再派）
+      if (hasSectLaw(this.save, 'auto_expedition')) {
+        this.autoExpeditionTimer += dt;
+        if (this.autoExpeditionTimer >= 2.0) {
+          this.autoExpeditionTimer = 0;
+          const cave = this.save.cave!;
+          const now = Date.now();
+          const completedPairs = cave.expeditions
+            .filter((ex) => now >= ex.startedAt + ex.durationSec * 1000)
+            .map((ex) => ({ zoneId: ex.zoneId, petId: ex.petId }));
+          if (completedPairs.length > 0) {
+            const res = this.claimReadyExpeditions(true);
+            const speedBonus = SECT_DOCTRINES[this.save.sect.doctrine]?.expeditionSpeedBonus ?? 0;
+            let redispatched = 0;
+            for (const pair of completedPairs) {
+              if (
+                cave.expeditions.length < this.stats.maxExpeditionSlots &&
+                (this.save.pets[pair.petId] ?? 0) > 0 &&
+                !this.save.activePets.includes(pair.petId) &&
+                !cave.expeditions.some((ex) => ex.petId === pair.petId)
+              ) {
+                const zone = EXPEDITION_ZONES[pair.zoneId];
+                const durationSec = Math.max(60, Math.round(zone.durationSec / (1 + speedBonus)));
+                cave.expeditions.push({
+                  zoneId: pair.zoneId,
+                  petId: pair.petId,
+                  startedAt: now,
+                  durationSec,
+                });
+                redispatched += 1;
+              }
+            }
+            this.pushLog(
+              `宗门自动巡山（${res.claimed} 队归来并重派 ${redispatched} 队）：${res.summary}`,
+              'loot'
+            );
+            this.scheduleSave();
+          }
+        }
+      } else {
+        this.autoExpeditionTimer = 0;
+      }
+
+      // 宗门秘库供奉（每 30s 自动供奉 1 件同层高品装备，走自动炼化链路）
+      if (hasSectLaw(this.save, 'auto_sect_tribute')) {
+        this.sectTributeTimer += dt;
+        if (this.sectTributeTimer >= 30) {
+          this.sectTributeTimer %= 30;
+          const tributeItem = generateEquipment(
+            this.save,
+            this.save.floor,
+            this.stats.dropLuck + 0.35,
+            {
+              minRarity: 2,
+              isBossOrForge: true,
+              wishSetId: this.save.forgeWishSet ?? null,
+            }
+          );
+          const res = addItemToBagOrSalvage(this.save, tributeItem);
+          const rName = RARITIES[tributeItem.rarity].name;
+          if (res.salvaged) {
+            this.pushLog(
+              `宗门秘库供奉：${rName}【${tributeItem.name}】自动炼化 +${formatNum(res.stones)}灵石`,
+              'normal'
+            );
+          } else {
+            this.pushLog(
+              `宗门秘库供奉：获赠 ${rName} Lv.${tributeItem.itemLevel}【${tributeItem.name}】`,
+              'loot'
+            );
+          }
+          this.scheduleSave();
+        }
+      } else {
+        this.sectTributeTimer = 0;
+      }
+
+      // 无尽御剑跃迁（每 5s 额外凝练宗门道韵）
+      if (hasSectLaw(this.save, 'sect_leap_boost')) {
+        this.sectLeapDaoYunTimer += dt;
+        if (this.sectLeapDaoYunTimer >= 5) {
+          this.sectLeapDaoYunTimer %= 5;
+          const bonusDaoYun = getSectBossDaoYunDrop(this.save.floor).mul(0.35);
+          this.save.sect.daoYun = decAdd(safeDec(this.save.sect.daoYun, 0), bonusDaoYun);
+        }
+      } else {
+        this.sectLeapDaoYunTimer = 0;
+      }
+    } else {
+      this.autoExpeditionTimer = 0;
+      this.sectTributeTimer = 0;
+      this.sectLeapDaoYunTimer = 0;
     }
 
     // 4. 天道誓约达成检测
@@ -1211,7 +1426,15 @@ export class GameEngine {
     const artifactReady = essence.gte(getArtifactUpgradeCost(artLv));
     const veinLv = this.save.cave?.veinLevel ?? 0;
     const canUpgradeVein = stones.gte(getCaveVeinCost(veinLv));
-    const caveReady = expeditionsReady > 0 || artifactReady || canUpgradeVein;
+    const sect = this.save.sect;
+    const canFoundSect = isSectUnlocked(this.save) && !sect?.founded;
+    const sectDaoYun = safeDec(sect?.daoYun, 0);
+    const canUnlockSectLaw = Boolean(
+      sect?.founded &&
+        SECT_LAW_ORDER.some((id) => !sect.laws.includes(id) && sectDaoYun.gte(SECT_LAWS[id].costDaoYun))
+    );
+    const caveReady =
+      expeditionsReady > 0 || artifactReady || canUpgradeVein || canFoundSect || canUnlockSectLaw;
 
     return {
       bagUpgrades,
@@ -1477,7 +1700,9 @@ export class GameEngine {
     ) {
       this.save.cave!.elixirs.tribulation_ward -= 1;
       const wardDef = TACTICAL_ELIXIRS.tribulation_ward;
-      this.upsertTempBuff(wardDef.createBuff());
+      const wardBuff = wardDef.createBuff();
+      wardBuff.remainingSec = Math.round(wardBuff.remainingSec * this.getElixirDurationMult());
+      this.upsertTempBuff(wardBuff);
       this.recomputeStatsPreserveHp();
       this.pushLog(`渡劫前自动服用【${wardDef.name}】！成功率 +25% 且失败免损修为`, 'realm');
     }
@@ -2544,7 +2769,10 @@ export class GameEngine {
 
     // 融合保底起步层：上限为历史最高层 25% 取整十/整百，按当前战力二分查找安全起步层并同步传承道行
     const startFloor = calcAscensionStartFloor(this.save, this.stats);
-    const leapCap = getAscensionLeapCap(this.save.ascensionBestFloor ?? 0);
+    const leapCap = getAscensionLeapCap(
+      this.save.ascensionBestFloor ?? 0,
+      hasSectLaw(this.save, 'sect_leap_boost')
+    );
     if (startFloor > 1) {
       this.save.floor = startFloor;
       this.save.maxFloor = startFloor;
@@ -2704,13 +2932,14 @@ export class GameEngine {
     targets: T[],
     getLv: (id: T) => number,
     getMax: (id: T) => number,
-    getCost: (id: T, lv: number) => Decimal
+    getCost: (id: T, lv: number) => Decimal,
+    budgetOverride?: Decimal
   ): { totalSteps: number; totalCost: Decimal; nextBudget: Decimal | null; nextLevels: Map<T, number> } {
     const n = targets.length;
     const nextLevels = new Map<T, number>();
     if (n === 0) return { totalSteps: 0, totalCost: ZERO, nextBudget: null, nextLevels };
 
-    const budget = safeDec(this.save.stones, 0);
+    const budget = budgetOverride !== undefined ? safeDec(budgetOverride, 0) : safeDec(this.save.stones, 0);
     const lvs = new Array<number>(n);
     const maxLvs = new Array<number>(n);
     const costs = new Array<Decimal | null>(n);
@@ -3733,8 +3962,12 @@ export class GameEngine {
   selectNatalArtifact(id: NatalArtifactId): void {
     if (!isValidNatalArtifactId(id)) return;
     this.ensureWorldState();
-    if (this.save.natalArtifact!.id === id) return;
+    const prevMain = this.save.natalArtifact!.id;
+    if (prevMain === id) return;
     this.save.natalArtifact!.id = id;
+    if (this.save.sect?.subArtifactId === id) {
+      this.save.sect.subArtifactId = hasSectLaw(this.save, 'dual_artifact') ? prevMain : null;
+    }
     this.runtime.artifactBurstTimer = 7.5;
     this.syncActiveBuildSlot();
     this.recomputeStatsPreserveHp();
@@ -3947,14 +4180,18 @@ export class GameEngine {
     if (cave.expeditions.some((ex) => ex.petId === petId)) return false;
 
     const zone = EXPEDITION_ZONES[zoneId];
+    const speedBonus = this.save.sect?.founded
+      ? (SECT_DOCTRINES[this.save.sect.doctrine]?.expeditionSpeedBonus ?? 0)
+      : 0;
+    const durationSec = Math.max(60, Math.round(zone.durationSec / (1 + speedBonus)));
     cave.expeditions.push({
       zoneId,
       petId,
       startedAt: Date.now(),
-      durationSec: zone.durationSec,
+      durationSec,
     });
     this.pushLog(
-      `派遣【${PETS[petId].name}】巡游【${zone.name}】(${formatDuration(zone.durationSec)})`,
+      `派遣【${PETS[petId].name}】巡游【${zone.name}】(${formatDuration(durationSec)})`,
       'realm'
     );
     this.sound.playUiUpgrade();
@@ -3963,7 +4200,7 @@ export class GameEngine {
     return true;
   }
 
-  claimAllExpeditions(): { claimed: number; summary: string } {
+  private claimReadyExpeditions(silent: boolean): { claimed: number; summary: string } {
     this.ensureWorldState();
     const cave = this.save.cave!;
     const now = Date.now();
@@ -3975,6 +4212,7 @@ export class GameEngine {
     const floor = Math.max(1, this.save.maxFloor || this.save.floor || 1);
     const econ = floorEconScale(floor);
     const maxSlips = this.stats.maxEncounterSlips;
+    const sectExpMult = 1 + getSectDiscipleBonuses(this.save.sect).beastExpeditionBonus;
 
     let totalHerbs: Decimal = ZERO;
     let totalStones: Decimal = ZERO;
@@ -3989,15 +4227,25 @@ export class GameEngine {
 
       totalHerbs = decAdd(
         totalHerbs,
-        decMax(2, decRound(decMul(getFieldMobHerb(floor), 10 * zone.herbMult * petBonus)))
+        decMax(2, decRound(decMul(getFieldMobHerb(floor), 10 * zone.herbMult * petBonus * sectExpMult)))
       );
       totalStones = decAdd(
         totalStones,
-        decMax(15, decRound(decMul(econ, 65 * zone.stoneMult * petBonus * this.stats.stoneGainMult)))
+        decMax(
+          15,
+          decRound(
+            decMul(econ, 65 * zone.stoneMult * petBonus * sectExpMult * this.stats.stoneGainMult)
+          )
+        )
       );
       totalEssence = decAdd(
         totalEssence,
-        decMax(5, decRound(this.calcWorldEssenceBase(floor).mul(0.85 * zone.essenceMult * petBonus)))
+        decMax(
+          5,
+          decRound(
+            this.calcWorldEssenceBase(floor).mul(0.85 * zone.essenceMult * petBonus * sectExpMult)
+          )
+        )
       );
 
       if (Math.random() < zone.elixirChance) {
@@ -4026,11 +4274,17 @@ export class GameEngine {
     if (slipsGained > 0) parts.push(`奇遇玉简 +${slipsGained}`);
     const summary = parts.join(' · ');
 
-    this.pushLog(`灵兽巡山归来（${ready.length} 队）：${summary}`, 'loot');
-    this.sound.playLoot(3);
-    this.scheduleSave(true);
-    this.emitState();
+    if (!silent) {
+      this.pushLog(`灵兽巡山归来（${ready.length} 队）：${summary}`, 'loot');
+      this.sound.playLoot(3);
+      this.scheduleSave(true);
+      this.emitState();
+    }
     return { claimed: ready.length, summary };
+  }
+
+  claimAllExpeditions(): { claimed: number; summary: string } {
+    return this.claimReadyExpeditions(false);
   }
 
   brewTacticalElixir(id: TacticalElixirId, count = 1): boolean {
@@ -4061,6 +4315,7 @@ export class GameEngine {
     cave.elixirs[id] -= 1;
     const def = TACTICAL_ELIXIRS[id];
     const buff = def.createBuff();
+    buff.remainingSec = Math.round(buff.remainingSec * this.getElixirDurationMult());
     this.upsertTempBuff(buff);
     this.recomputeStatsPreserveHp();
     this.pushLog(
@@ -4121,6 +4376,140 @@ export class GameEngine {
     this.pushLog(`已无损放弃天道誓约【${oldName}】，恢复正常修行`, 'system');
     this.scheduleSave(true);
     this.emitState();
+  }
+
+  // ===== V1.0 开宗立派（宗门创立、宗旨切换、内门弟子与自动化法则） =====
+
+  foundSect(rawName?: string, doctrine?: SectDoctrineId): boolean {
+    this.ensureWorldState();
+    const sect = this.save.sect!;
+    if (!isSectUnlocked(this.save) || sect.founded) return false;
+    const trimmed = typeof rawName === 'string' ? rawName.trim().slice(0, 10) : '';
+    const name = trimmed.length > 0 ? trimmed : DEFAULT_SECT_NAME;
+    const nextDoctrine: SectDoctrineId = isValidSectDoctrineId(doctrine)
+      ? doctrine
+      : sect.doctrine;
+    sect.founded = true;
+    sect.name = name;
+    sect.doctrine = nextDoctrine;
+    sect.daoYun = decAdd(safeDec(sect.daoYun, 0), SECT_FOUND_WELCOME_DAOYUN);
+    this.recomputeStatsPreserveHp();
+    this.checkAchievements(false);
+    this.sound.playBreakthrough();
+    this.pushLog(`开宗立派！【${name}】创立，获赐 ${SECT_FOUND_WELCOME_DAOYUN} 宗门道韵！`, 'realm');
+    this.scheduleSave(true);
+    this.emitState();
+    return true;
+  }
+
+  renameSect(rawName: string): boolean {
+    this.ensureWorldState();
+    const name = typeof rawName === 'string' ? rawName.trim().slice(0, 10) : '';
+    if (!name) return false;
+    this.save.sect!.name = name;
+    this.pushLog(`宗门更名为【${name}】`, 'realm');
+    this.scheduleSave(true);
+    this.emitState();
+    return true;
+  }
+
+  setSectDoctrine(id: SectDoctrineId): void {
+    this.ensureWorldState();
+    const sect = this.save.sect!;
+    if (!sect.founded || !isValidSectDoctrineId(id) || sect.doctrine === id) return;
+    sect.doctrine = id;
+    this.sound.playUiUpgrade();
+    this.recomputeStatsPreserveHp();
+    this.pushLog(`宗门宗旨切换 → 【${SECT_DOCTRINES[id].name}】`, 'realm');
+    this.scheduleSave();
+    this.emitState();
+  }
+
+  upgradeSectDisciple(id: SectDiscipleId, mode: WorldBulkMode = '1'): boolean {
+    this.ensureWorldState();
+    const sect = this.save.sect!;
+    if (!sect.founded || !isValidSectDiscipleId(id)) return false;
+    const lv = sect.disciples[id] ?? 0;
+    const budget = safeDec(sect.daoYun, 0);
+    const plan = calcBulkDiscipleUpgrade(lv, budget, mode);
+    if (!plan.canAfford || plan.count <= 0) return false;
+    sect.daoYun = decSub(budget, plan.cost);
+    sect.disciples[id] = lv + plan.count;
+    this.sound.playUiUpgrade();
+    this.recomputeStatsPreserveHp();
+    this.pushLog(`弟子【${SECT_DISCIPLES[id].name}】修为精进 → ${lv + plan.count} 重`, 'realm');
+    this.scheduleSave();
+    this.emitState();
+    return true;
+  }
+
+  upgradeSectDisciplesAverage(): number {
+    this.ensureWorldState();
+    const sect = this.save.sect!;
+    if (!sect.founded) return 0;
+    const budget = safeDec(sect.daoYun, 0);
+    const sim = this.simulateStoneAverage(
+      SECT_DISCIPLE_ORDER,
+      (id) => sect.disciples[id] ?? 0,
+      () => 1_000_000,
+      (_id, lv) => getDiscipleUpgradeCost(lv),
+      budget
+    );
+    if (sim.totalSteps <= 0) return 0;
+    sect.daoYun = decSub(budget, sim.totalCost);
+    for (const [id, lv] of sim.nextLevels) {
+      sect.disciples[id] = lv;
+    }
+    this.sound.playUiUpgrade();
+    this.recomputeStatsPreserveHp();
+    this.pushLog(`内门弟子一键均升 +${sim.totalSteps} 重`, 'realm');
+    this.scheduleSave();
+    this.emitState();
+    return sim.totalSteps;
+  }
+
+  unlockSectLaw(id: SectLawId): boolean {
+    this.ensureWorldState();
+    const sect = this.save.sect!;
+    if (!sect.founded || !isValidSectLawId(id)) return false;
+    if (sect.laws.includes(id)) return false;
+    const law = SECT_LAWS[id];
+    const budget = safeDec(sect.daoYun, 0);
+    if (budget.lt(law.costDaoYun)) return false;
+    sect.daoYun = decSub(budget, law.costDaoYun);
+    sect.laws.push(id);
+    this.recomputeStatsPreserveHp();
+    this.checkAchievements(false);
+    this.sound.playBreakthrough();
+    this.pushLog(`参悟宗门法则【${law.name}】！`, 'realm');
+    this.scheduleSave(true);
+    this.emitState();
+    return true;
+  }
+
+  setSubArtifact(id: NatalArtifactId | null): boolean {
+    this.ensureWorldState();
+    if (!hasSectLaw(this.save, 'dual_artifact')) return false;
+    const sect = this.save.sect!;
+    if (id === null) {
+      if (!sect.subArtifactId) return true;
+      sect.subArtifactId = null;
+      this.recomputeStatsPreserveHp();
+      this.sound.playUiUpgrade();
+      this.pushLog('已卸下副至宝', 'normal');
+      this.scheduleSave();
+      this.emitState();
+      return true;
+    }
+    if (!isValidNatalArtifactId(id) || id === this.save.natalArtifact!.id) return false;
+    if (sect.subArtifactId === id) return true;
+    sect.subArtifactId = id;
+    this.recomputeStatsPreserveHp();
+    this.sound.playUiUpgrade();
+    this.pushLog(`副至宝共鸣切换 → 【${NATAL_ARTIFACTS[id].name}】`, 'realm');
+    this.scheduleSave();
+    this.emitState();
+    return true;
   }
 
   // ===== 实时伤害统计仪 & 三槽位一键换流派 =====
@@ -4221,8 +4610,12 @@ export class GameEngine {
 
     // 5. 本命法宝 + 器灵真言（过滤为已解锁且受当前铭刻槽位上限约束）
     const natal = this.save.natalArtifact!;
+    const prevMainArt = natal.id;
     if (isValidNatalArtifactId(slot.natalArtifactId) && natal.id !== slot.natalArtifactId) {
       natal.id = slot.natalArtifactId;
+      if (this.save.sect?.subArtifactId === natal.id) {
+        this.save.sect.subArtifactId = hasSectLaw(this.save, 'dual_artifact') ? prevMainArt : null;
+      }
       this.runtime.artifactBurstTimer = 7.5;
     }
     const unlockedInscSet = new Set<ArtifactInscriptionId>(natal.unlockedInscriptions);
@@ -4360,6 +4753,9 @@ export class GameEngine {
     this.save = parsed;
     this.ensureWorldState();
     this.lastMilestoneFloor = Math.floor((this.save.maxFloor ?? 1) / 50) * 50;
+    this.autoExpeditionTimer = 0;
+    this.sectTributeTimer = 0;
+    this.sectLeapDaoYunTimer = 0;
     this.stoneAvgCache.clear();
     this.pillAvgCache = null;
     this.bagUpgradesCache = null;
@@ -4393,6 +4789,9 @@ export class GameEngine {
     this.save = createInitialSave();
     this.ensureWorldState();
     this.lastMilestoneFloor = 0;
+    this.autoExpeditionTimer = 0;
+    this.sectTributeTimer = 0;
+    this.sectLeapDaoYunTimer = 0;
     this.stoneAvgCache.clear();
     this.pillAvgCache = null;
     this.bagUpgradesCache = null;

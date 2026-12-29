@@ -1870,7 +1870,13 @@ export class AppView {
         activeEl instanceof HTMLElement &&
         Boolean(activeEl.closest('[data-save-modal]')) &&
         (activeEl instanceof HTMLInputElement || activeEl instanceof HTMLTextAreaElement);
-      if (!editingSaveInput) {
+      const editingCaveInput =
+        this.caveModalOpen &&
+        !force &&
+        activeEl instanceof HTMLElement &&
+        Boolean(activeEl.closest('.cave-modal')) &&
+        (activeEl instanceof HTMLInputElement || activeEl instanceof HTMLTextAreaElement);
+      if (!editingSaveInput && !editingCaveInput) {
         this.lastModalSig = modalSig;
         this.renderModals();
       }
@@ -3607,6 +3613,7 @@ export class AppView {
       ['本命至宝', formatMult(stats.artifactMult)],
       ['洞府仙脉', formatMult(stats.caveMult)],
       ['天道誓约', formatMult(stats.vowMult)],
+      ['宗门大阵', formatMult(stats.sectMult)],
       ['道果星图', formatMult(stats.talentDmgMult)],
       ['混沌道果', formatMult(stats.chaosInfusionMult)],
       ['套装独立', activeSetMultText, activeSetParts.length >= 2],
@@ -3730,7 +3737,7 @@ export class AppView {
           : `灵兽巡山：空闲（可派驻 ${stats.maxExpeditionSlots || 1} 队）`;
     setElementTooltip(
       this.caveBtnEl,
-      `仙府洞天 · 本命法宝 / 灵脉丹房 / 灵兽巡山 / 天道誓约\n本命法宝：${artDef.name} Lv.${artLv}（灵韵 ${formatNum(essence)}）\n${expLine}`
+      `仙府洞天 · 本命法宝 / 灵脉丹房 / 灵兽巡山 / 天道誓约 / 开宗立派\n本命法宝：${artDef.name} Lv.${artLv}（灵韵 ${formatNum(essence)}）\n${expLine}`
     );
 
     const slips = Math.max(0, Math.floor(save.encounterSlips ?? 0));
@@ -3880,7 +3887,7 @@ export class AppView {
     const report = this.engine.runtime.pendingOfflineReport;
     const fmt = this.engine.save.numberFormat;
     if (report) {
-      return `offline#${report.id}#${report.rawElapsedSec}#${report.kills}#${report.itemsKept.length}#${report.levelAfter}#${report.floorBefore ?? report.floor}#${report.floor}#${report.tribulationsCleared ?? 0}#${report.overflowDropsSalvaged ?? 0}#${formatNum(safeDec(report.essenceGained, 0))}#${report.encounterSlipsGained ?? 0}#${report.expeditionsCompleted ?? 0}#${fmt}`;
+      return `offline#${report.id}#${report.rawElapsedSec}#${report.kills}#${report.itemsKept.length}#${report.levelAfter}#${report.floorBefore ?? report.floor}#${report.floor}#${report.tribulationsCleared ?? 0}#${report.overflowDropsSalvaged ?? 0}#${formatNum(safeDec(report.essenceGained, 0))}#${report.encounterSlipsGained ?? 0}#${report.expeditionsCompleted ?? 0}#${formatNum(safeDec(report.daoYunGained, 0))}#${fmt}`;
     }
     if (this.talentModalOpen) {
       return `talent#open`;
@@ -3900,15 +3907,22 @@ export class AppView {
       const s = this.engine.save;
       const art = s.natalArtifact;
       const cave = s.cave;
+      const sect = s.sect;
       const exps = cave?.expeditions ?? [];
       const buffs = (s.tempBuffs ?? []).filter((b) => b && b.remainingSec > 0);
-      const liveTick = exps.length > 0 || buffs.length > 0 ? Math.floor(Date.now() / 1000) : 0;
+      const liveTick =
+        exps.length > 0 || buffs.length > 0 || Boolean(sect?.founded)
+          ? Math.floor(Date.now() / 1000)
+          : 0;
       const elixSig = cave
         ? `${cave.elixirs.tribulation_ward},${cave.elixirs.berserk_fury},${cave.elixirs.fortune_seeker},${cave.elixirs.dao_enlightenment}|${cave.autoElixirs.tribulation_ward ? 1 : 0}${cave.autoElixirs.berserk_fury ? 1 : 0}${cave.autoElixirs.fortune_seeker ? 1 : 0}${cave.autoElixirs.dao_enlightenment ? 1 : 0}`
         : '';
       const expSig = exps.map((e) => `${e.zoneId}:${e.petId}:${e.startedAt}`).join(',');
       const vowSig = s.activeVow ? `${s.activeVow.id}:${s.floor}/${s.activeVow.targetFloor}` : '-';
-      return `cave#${fmt}#${art?.id ?? ''}:${art?.level ?? 0}:${art?.inscriptions.join(',') ?? ''}:${art?.unlockedInscriptions.length ?? 0}#${formatNum(safeDec(s.artifactEssence, 0))}#${cave?.veinLevel ?? 0}:${cave?.arrayFocus ?? ''}#${elixSig}#${expSig}#${vowSig}#${(s.completedVows ?? []).join(',')}#${formatNum(s.stones)}#${formatNum(s.herbs)}#${liveTick}`;
+      const sectSig = sect
+        ? `${sect.founded ? 1 : 0}:${sect.name}:${sect.doctrine}:${formatNum(safeDec(sect.daoYun, 0))}:${sect.disciples.disciple_sword},${sect.disciples.disciple_pill},${sect.disciples.disciple_forge},${sect.disciples.disciple_beast},${sect.disciples.disciple_slack}:${sect.laws.join(',')}:${sect.subArtifactId ?? ''}`
+        : `0:${s.maxFloor >= 200 || (s.ascensionCount ?? 0) >= 1 ? 1 : 0}`;
+      return `cave#${fmt}#${art?.id ?? ''}:${art?.level ?? 0}:${art?.inscriptions.join(',') ?? ''}:${art?.unlockedInscriptions.length ?? 0}#${formatNum(safeDec(s.artifactEssence, 0))}#${cave?.veinLevel ?? 0}:${cave?.arrayFocus ?? ''}#${elixSig}#${expSig}#${vowSig}#${(s.completedVows ?? []).join(',')}#${sectSig}#${formatNum(s.stones)}#${formatNum(s.herbs)}#${liveTick}`;
     }
     if (this.encounterModalOpen) {
       const s = this.engine.save;
@@ -3966,10 +3980,16 @@ export class AppView {
       const essenceGained = safeDec(report.essenceGained, 0);
       const encounterSlipsGained = Math.max(0, Math.floor(report.encounterSlipsGained ?? 0));
       const expeditionsCompleted = Math.max(0, Math.floor(report.expeditionsCompleted ?? 0));
+      const daoYunGained = safeDec(report.daoYunGained, 0);
       const v08Badges: string[] = [];
       if (essenceGained.gt(0)) {
         v08Badges.push(
           `<span class="offline-v08-badge offline-v08-essence mono">法宝灵韵 +${formatNum(essenceGained)}</span>`
+        );
+      }
+      if (daoYunGained.gt(0)) {
+        v08Badges.push(
+          `<span class="offline-v08-badge offline-v08-daoyun mono">宗门道韵 +${formatNum(daoYunGained)}</span>`
         );
       }
       if (encounterSlipsGained > 0) {
@@ -4199,7 +4219,7 @@ export class AppView {
           <div class="modal-card" data-save-modal>
             <div class="modal-head-row">
               <h2 class="serif">设置</h2>
-              <span class="version-tag mono">V0.9.0 · by Romantic-White</span>
+              <span class="version-tag mono">V1.0.0 · by Romantic-White</span>
             </div>
 
             <div class="settings-card-group">

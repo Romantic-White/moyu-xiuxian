@@ -59,6 +59,7 @@ import type {
   LoadoutPreset,
   PetId,
   SaveData,
+  SectLawId,
   StatKey,
   StatModifier,
 } from './types';
@@ -66,19 +67,27 @@ import {
   CAVE_ARRAYS,
   createDefaultCaveAbode,
   createDefaultNatalArtifact,
+  createDefaultSectState,
   getArtifactPowerMult,
   getCaveVeinMult,
   getMaxArtifactInscriptions,
   getMaxEncounterSlips,
   getMaxExpeditionSlots,
+  getSectDaoYunPerMin,
+  getSectDiscipleBonuses,
+  getSectPowerMult,
   getVowCompletionMult,
   hasCompletedVow,
+  hasSectLaw,
   isVowActive,
   NATAL_ARTIFACTS,
+  SECT_DOCTRINES,
   summarizeTempBuffs,
   type AggregatedTempBuffs,
   type CaveArrayDef,
-  type NatalArtifactDef,
+  type NatalArtifactStatBonus,
+  type SectDiscipleBonuses,
+  type SectDoctrineDef,
 } from './worldSystems';
 
 function createZeroRecord(): Record<StatKey, number> {
@@ -154,7 +163,7 @@ interface NonEquipSnapshot {
   artifactMult: Decimal;
   caveMult: Decimal;
   vowMult: Decimal;
-  natalDef: NatalArtifactDef;
+  natalBonuses: NatalArtifactStatBonus;
   caveArray: CaveArrayDef;
   activeInscriptions: ArtifactInscriptionId[];
   maxArtifactInscriptions: number;
@@ -166,6 +175,12 @@ interface NonEquipSnapshot {
   vowOneSkill: boolean;
   hasVowThreeGearReward: boolean;
   hasVowNoPetsReward: boolean;
+  // V1.0 开宗立派快照
+  sectMult: Decimal;
+  sectDaoYunPerMin: Decimal;
+  sectLaws: SectLawId[];
+  sectDoctrine: SectDoctrineDef | null;
+  sectDisciples: SectDiscipleBonuses;
 }
 
 function buildNonEquipSnapshot(save: SaveData): NonEquipSnapshot {
@@ -578,19 +593,57 @@ function buildNonEquipSnapshot(save: SaveData): NonEquipSnapshot {
   const maxEncounterSlips = getMaxEncounterSlips(save);
   const tempBuffs = summarizeTempBuffs(save.tempBuffs);
 
+  // V1.0 开宗立派：宗门全局乘区、宗旨、弟子与双宝共鸣
+  const sect = save.sect ?? createDefaultSectState();
+  const sectFounded = Boolean(sect.founded);
+  const sectDoctrine = sectFounded
+    ? (SECT_DOCTRINES[sect.doctrine] ?? SECT_DOCTRINES.slack_sect)
+    : null;
+  const sectDisciples = getSectDiscipleBonuses(sect);
+  const sectMult = getSectPowerMult(sect);
+  const sectDaoYunPerMin = getSectDaoYunPerMin(
+    sect,
+    Math.max(save.maxFloor, save.ascensionBestFloor ?? 0)
+  );
+  const sectLaws: SectLawId[] = sectFounded && Array.isArray(sect.laws) ? [...sect.laws] : [];
+
   let artifactMult = getArtifactPowerMult(natal.level);
   if (activeInscriptions.includes('star_resonance')) {
     artifactMult = artifactMult.mul(1.25);
   }
+  if (sectDisciples.forgeArtifactBonus > 0) {
+    artifactMult = artifactMult.mul(1 + sectDisciples.forgeArtifactBonus);
+  }
   const caveMult = getCaveVeinMult(cave.veinLevel);
   const vowMult = getVowCompletionMult((save.completedVows ?? []).length);
 
-  // 本命法宝基础词条 & 洞府聚气阵冷却缩减
-  const nb = natalDef.statBonuses;
-  flat.critChance += nb.critBonus;
-  flat.critMult += nb.critMultBonus;
-  flat.comboChance += nb.comboBonus;
-  flat.dmgReduce += nb.dmgReduceBonus;
+  // 本命法宝基础词条（若已参悟「本命双宝共鸣」法则且装配副至宝，则额外叠加 50% 副至宝专属属性）
+  const natalBonuses: NatalArtifactStatBonus = { ...natalDef.statBonuses };
+  if (
+    hasSectLaw(save, 'dual_artifact') &&
+    sect.subArtifactId &&
+    sect.subArtifactId !== natal.id &&
+    NATAL_ARTIFACTS[sect.subArtifactId]
+  ) {
+    const sub = NATAL_ARTIFACTS[sect.subArtifactId].statBonuses;
+    natalBonuses.atkPct += sub.atkPct * 0.5;
+    natalBonuses.hpPct += sub.hpPct * 0.5;
+    natalBonuses.comboBonus += sub.comboBonus * 0.5;
+    natalBonuses.dmgReduceBonus += sub.dmgReduceBonus * 0.5;
+    natalBonuses.qiGainBonus += sub.qiGainBonus * 0.5;
+    natalBonuses.stoneGainBonus += sub.stoneGainBonus * 0.5;
+    natalBonuses.dropLuckBonus += sub.dropLuckBonus * 0.5;
+    natalBonuses.critBonus += sub.critBonus * 0.5;
+    natalBonuses.critMultBonus += sub.critMultBonus * 0.5;
+    natalBonuses.pctHpDmgBonus += sub.pctHpDmgBonus * 0.5;
+    natalBonuses.petPowerBonus += sub.petPowerBonus * 0.5;
+    natalBonuses.shieldBreakBonus += sub.shieldBreakBonus * 0.5;
+  }
+
+  flat.critChance += natalBonuses.critBonus;
+  flat.critMult += natalBonuses.critMultBonus;
+  flat.comboChance += natalBonuses.comboBonus;
+  flat.dmgReduce += natalBonuses.dmgReduceBonus;
   rawCdReduce += caveArray.cdReduceBonus;
 
   return {
@@ -623,7 +676,7 @@ function buildNonEquipSnapshot(save: SaveData): NonEquipSnapshot {
     artifactMult,
     caveMult,
     vowMult,
-    natalDef,
+    natalBonuses,
     caveArray,
     activeInscriptions,
     maxArtifactInscriptions,
@@ -635,6 +688,11 @@ function buildNonEquipSnapshot(save: SaveData): NonEquipSnapshot {
     vowOneSkill,
     hasVowThreeGearReward,
     hasVowNoPetsReward,
+    sectMult,
+    sectDaoYunPerMin,
+    sectLaws,
+    sectDoctrine,
+    sectDisciples,
   };
 }
 
@@ -671,7 +729,7 @@ function computeStatsFromSnapshot(
     artifactMult,
     caveMult,
     vowMult,
-    natalDef,
+    natalBonuses,
     caveArray,
     activeInscriptions,
     maxArtifactInscriptions,
@@ -683,6 +741,11 @@ function computeStatsFromSnapshot(
     vowOneSkill,
     hasVowThreeGearReward,
     hasVowNoPetsReward,
+    sectMult,
+    sectDaoYunPerMin,
+    sectLaws,
+    sectDoctrine,
+    sectDisciples,
   } = snap;
 
   const flat: Record<StatKey, number> = { ...snap.flat };
@@ -720,7 +783,8 @@ function computeStatsFromSnapshot(
   };
 
   const forgeEnhScale = 1 + caveArray.gearEnhanceBonus;
-  const equipBaseScale = hasVowThreeGearReward ? 1.3 : 1;
+  const equipBaseScale =
+    (hasVowThreeGearReward ? 1.3 : 1) * (1 + (sectDoctrine?.gearBaseBonus ?? 0));
 
   for (const slot of SLOT_ORDER) {
     // 天道誓约「凡躯逆天」：仅前 3 槽（飞剑 / 法袍 / 法印）生效
@@ -888,7 +952,7 @@ function computeStatsFromSnapshot(
   }
   let pctHpDmg = Math.min(
     0.16,
-    talent.pctHpDmg + setPctHpDmg + pillPctHpDmg + natalDef.statBonuses.pctHpDmgBonus
+    talent.pctHpDmg + setPctHpDmg + pillPctHpDmg + natalBonuses.pctHpDmgBonus
   );
   const skillCdRefundChance = Math.min(0.65, talent.skillCdRefundChance + setCdRefundBonus);
   let extraSlashChance = Math.min(
@@ -924,7 +988,10 @@ function computeStatsFromSnapshot(
   const penetration = hyperbolicCap(rawPen, 0.82, 0.7);
 
   const rawCombo = base.comboChance + flat.comboChance;
-  const comboChance = hyperbolicCap(rawCombo, 0.78, 0.65);
+  const comboChance = Math.min(
+    0.92,
+    hyperbolicCap(rawCombo, 0.78, 0.65) + (sectDoctrine?.comboBonus ?? 0)
+  );
 
   const rawDodge = base.dodgeChance + flat.dodgeChance;
   const dodgeChance = hyperbolicCap(rawDodge, 0.76, 0.75);
@@ -949,12 +1016,12 @@ function computeStatsFromSnapshot(
 
   const overflowHpMult = 1 + Math.log1p(Math.max(0, rawDr + rawLs - 1.0)) * 0.18;
 
-  // 汇总乘区：境界 × 四大独立修行乘区 × 构筑收藏（图鉴 × 星图 × 套装 × 猎场巅峰 × 法相收藏）× 飞升制霸 × V0.8 世界体系 × 精通微增
+  // 汇总乘区：境界 × 四大独立修行乘区 × 构筑收藏（图鉴 × 星图 × 套装 × 猎场巅峰 × 法相收藏）× 飞升制霸 × V0.8/V1.0 世界体系（法宝 × 洞府 × 誓约 × 宗门）× 精通微增
   const talentDmgMult = hasStarResonance
     ? safeDec(talent.dmgMult, 1).mul(1.25)
     : safeDec(talent.dmgMult, 1);
   const talentHpMult = safeDec(talent.hpMult, 1);
-  const worldMult = artifactMult.mul(caveMult).mul(vowMult);
+  const worldMult = artifactMult.mul(caveMult).mul(vowMult).mul(sectMult);
   const buildDmgMult = talentDmgMult
     .mul(bestiary.dmgMult)
     .mul(setDmgMult * huntApexMult * skinCollectionMult);
@@ -967,14 +1034,14 @@ function computeStatsFromSnapshot(
     .mul(buildDmgMult)
     .mul(prestigeMult)
     .mul(worldMult)
-    .mul(1 + natalDef.statBonuses.atkPct)
+    .mul(1 + natalBonuses.atkPct)
     .mul(overflowDmgMult);
   const totalHpMult = realmBreakMult
     .mul(cultivationMult)
     .mul(buildHpMult)
     .mul(prestigeMult)
     .mul(worldMult)
-    .mul(1 + natalDef.statBonuses.hpPct)
+    .mul(1 + natalBonuses.hpPct)
     .mul(overflowHpMult);
 
   const maxHp = decMax(
@@ -987,7 +1054,11 @@ function computeStatsFromSnapshot(
     )
   );
   let finalDmgMult =
-    1 + softCapPct(base.finalDmgPct + flat.finalDmgPct) + caveArray.dmgBonus + tempBuffs.dmgPct;
+    1 +
+    softCapPct(base.finalDmgPct + flat.finalDmgPct) +
+    caveArray.dmgBonus +
+    tempBuffs.dmgPct +
+    (sectDoctrine?.dmgBonus ?? 0);
   if (daoHeart === 'blood_demon') {
     lifesteal = Math.min(0.85, lifesteal + 0.1);
     finalDmgMult += 0.18;
@@ -1038,18 +1109,27 @@ function computeStatsFromSnapshot(
     Math.max(0, setResMult - 1) * 1.2;
   let qiGainMult =
     (1 + hyperbolicCap(qiRaw, 4.5, 4.0)) *
-    (1 + natalDef.statBonuses.qiGainBonus + caveArray.qiGainBonus + tempBuffs.qiMultAdd);
+    (1 +
+      natalBonuses.qiGainBonus +
+      caveArray.qiGainBonus +
+      tempBuffs.qiMultAdd +
+      (sectDoctrine?.qiGainBonus ?? 0) +
+      sectDisciples.pillQiHerbBonus);
   const stoneRaw =
     Math.max(0, flat.stoneGainPct) +
     lnRawRes * 0.9 +
     Math.max(0, setResMult - 1) * 1.5;
   let stoneGainMult =
     (1 + hyperbolicCap(stoneRaw, 9.0, 5.5)) *
-    (1 + natalDef.statBonuses.stoneGainBonus + caveArray.stoneGainBonus + tempBuffs.stoneMultAdd);
+    (1 +
+      natalBonuses.stoneGainBonus +
+      caveArray.stoneGainBonus +
+      tempBuffs.stoneMultAdd +
+      (sectDoctrine?.stoneGainBonus ?? 0));
   const rawDropLuck = base.dropLuck + flat.dropLuck;
   const dropLuck =
     hyperbolicCap(rawDropLuck, 6.0, 4.5) +
-    natalDef.statBonuses.dropLuckBonus +
+    natalBonuses.dropLuckBonus +
     caveArray.dropLuckBonus +
     (hasLuckyDragon ? 0.6 : 0) +
     tempBuffs.dropLuckAdd;
@@ -1074,7 +1154,7 @@ function computeStatsFromSnapshot(
       .mul(petAddBoost)
       .mul(petMore)
       .mul(setPetMult)
-      .mul(1 + natalDef.statBonuses.petPowerBonus)
+      .mul(1 + natalBonuses.petPowerBonus + (sectDoctrine?.petPowerBonus ?? 0) + sectDisciples.beastPowerBonus)
   );
 
   // 应用神兽羁绊加成（summarizePetBonds 的 petBondDmgMult 已是 >= 1 的倍率）
@@ -1253,7 +1333,7 @@ function computeStatsFromSnapshot(
       critLightningChance: talent.critLightningChance,
       skillEchoChance: talent.skillEchoChance,
       bossDoubleLootChance: talent.bossDoubleLootChance,
-      offlineMult: talent.offlineMult,
+      offlineMult: talent.offlineMult * (1 + sectDisciples.slackOfflineBonus),
       extraOfflineHours: talent.extraOfflineHours,
       daoHeart,
       petBondDmgMult: petBondSummary.petBondDmgMult,
@@ -1271,6 +1351,9 @@ function computeStatsFromSnapshot(
       maxArtifactInscriptions,
       maxExpeditionSlots,
       maxEncounterSlips,
+      sectMult,
+      sectDaoYunPerMin,
+      sectLaws,
     },
     logStrength,
     logDps,

@@ -21,6 +21,10 @@ import type {
   NatalArtifactId,
   NatalArtifactSave,
   SaveData,
+  SectDiscipleId,
+  SectDoctrineId,
+  SectLawId,
+  SectSaveState,
   TacticalElixirId,
   TempBuffState,
 } from './types';
@@ -2336,4 +2340,494 @@ export function summarizeTempBuffs(buffs?: TempBuffState[] | null): AggregatedTe
     if (b.tribulationRateBonus) out.tribulationRateBonus += b.tribulationRateBonus;
   }
   return out;
+}
+
+// ============================================================================
+// 7. V1.0 开宗立派（5 大宗门宗旨 + 5 位内门弟子 + 6 条自动化法则 + 纯大数公式）
+// ============================================================================
+
+export const SECT_UNLOCK_FLOOR = 200;
+export const SECT_FOUND_WELCOME_DAOYUN = 80;
+export const DEFAULT_SECT_NAME = '青云摸鱼宗';
+
+export interface SectDoctrineDef {
+  id: SectDoctrineId;
+  name: string;
+  short: string;
+  tag: string;
+  icon: string;
+  color: string;
+  summary: string;
+  desc: string;
+  dmgBonus: number;
+  comboBonus: number;
+  qiGainBonus: number;
+  herbGainBonus: number;
+  stoneGainBonus: number;
+  essenceGainBonus: number;
+  daoYunBonus: number;
+  elixirDurationMult: number;
+  reforgeCostMult: number;
+  gearBaseBonus: number;
+  petPowerBonus: number;
+  expeditionSpeedBonus: number;
+  stealthBonus: number;
+}
+
+export const SECT_DOCTRINE_ORDER: SectDoctrineId[] = [
+  'sword_sect',
+  'alchemy_sect',
+  'forge_sect',
+  'beast_sect',
+  'slack_sect',
+];
+
+export const SECT_DOCTRINES: Record<SectDoctrineId, SectDoctrineDef> = {
+  sword_sect: {
+    id: 'sword_sect',
+    name: '青莲剑宗',
+    short: '剑宗',
+    tag: '剑道攻伐',
+    icon: '⚔',
+    color: '#68f0cf',
+    summary: '全伤害 +30%、飞剑连击 +10%',
+    desc: '一剑破万法，专精极致输出与高频飞剑连击。',
+    dmgBonus: 0.3,
+    comboBonus: 0.1,
+    qiGainBonus: 0,
+    herbGainBonus: 0,
+    stoneGainBonus: 0,
+    essenceGainBonus: 0,
+    daoYunBonus: 0,
+    elixirDurationMult: 1,
+    reforgeCostMult: 1,
+    gearBaseBonus: 0,
+    petPowerBonus: 0,
+    expeditionSpeedBonus: 0,
+    stealthBonus: 0,
+  },
+  alchemy_sect: {
+    id: 'alchemy_sect',
+    name: '太虚丹阁',
+    short: '丹阁',
+    tag: '丹道悟修',
+    icon: '⚗',
+    color: '#82e6a8',
+    summary: '修为与灵草 +40%、战术灵丹持续时间翻倍',
+    desc: '炉火常明丹香千里，修为灵草暴涨且灵丹药效绵长翻倍。',
+    dmgBonus: 0,
+    comboBonus: 0,
+    qiGainBonus: 0.4,
+    herbGainBonus: 0.4,
+    stoneGainBonus: 0,
+    essenceGainBonus: 0,
+    daoYunBonus: 0,
+    elixirDurationMult: 2,
+    reforgeCostMult: 1,
+    gearBaseBonus: 0,
+    petPowerBonus: 0,
+    expeditionSpeedBonus: 0,
+    stealthBonus: 0,
+  },
+  forge_sect: {
+    id: 'forge_sect',
+    name: '天工器宗',
+    short: '器宗',
+    tag: '神兵炼器',
+    icon: '🔨',
+    color: '#f4c868',
+    summary: '法宝灵韵 +60%、洗炼费用减半、装备基础属性 +20%',
+    desc: '神炉百炼天工开物，洗炼折半、器韵井喷、法宝战力节节攀升。',
+    dmgBonus: 0,
+    comboBonus: 0,
+    qiGainBonus: 0,
+    herbGainBonus: 0,
+    stoneGainBonus: 0,
+    essenceGainBonus: 0.6,
+    daoYunBonus: 0,
+    elixirDurationMult: 1,
+    reforgeCostMult: 0.5,
+    gearBaseBonus: 0.2,
+    petPowerBonus: 0,
+    expeditionSpeedBonus: 0,
+    stealthBonus: 0,
+  },
+  beast_sect: {
+    id: 'beast_sect',
+    name: '万兽灵山',
+    short: '兽山',
+    tag: '御兽巡山',
+    icon: '🐾',
+    color: '#ff9c6e',
+    summary: '灵兽威力 +50%、巡山速度 +35%',
+    desc: '百兽齐鸣共赴仙途，本命灵兽威力飙升且巡山收菜极速往返。',
+    dmgBonus: 0,
+    comboBonus: 0,
+    qiGainBonus: 0,
+    herbGainBonus: 0,
+    stoneGainBonus: 0,
+    essenceGainBonus: 0,
+    daoYunBonus: 0,
+    elixirDurationMult: 1,
+    reforgeCostMult: 1,
+    gearBaseBonus: 0,
+    petPowerBonus: 0.5,
+    expeditionSpeedBonus: 0.35,
+    stealthBonus: 0,
+  },
+  slack_sect: {
+    id: 'slack_sect',
+    name: '摸鱼隐宗',
+    short: '摸鱼宗',
+    tag: '躺赢全能',
+    icon: '🐟',
+    color: '#c99dff',
+    summary: '全资源收益 +25%、老板键潜修增益翻倍至 +30%',
+    desc: '大隐隐于工位，全线资源稳健增幅，开启老板键潜修收益直接翻倍。',
+    dmgBonus: 0,
+    comboBonus: 0,
+    qiGainBonus: 0.25,
+    herbGainBonus: 0.25,
+    stoneGainBonus: 0.25,
+    essenceGainBonus: 0.25,
+    daoYunBonus: 0.25,
+    elixirDurationMult: 1,
+    reforgeCostMult: 1,
+    gearBaseBonus: 0,
+    petPowerBonus: 0,
+    expeditionSpeedBonus: 0,
+    stealthBonus: 0.3,
+  },
+};
+
+export interface SectDiscipleDef {
+  id: SectDiscipleId;
+  name: string;
+  title: string;
+  fullLabel: string;
+  icon: string;
+  color: string;
+  desc: string;
+  effectPerLevelText: string;
+  daoYunPerLevel: number;
+}
+
+export const SECT_DISCIPLE_ORDER: SectDiscipleId[] = [
+  'disciple_sword',
+  'disciple_pill',
+  'disciple_forge',
+  'disciple_beast',
+  'disciple_slack',
+];
+
+export const SECT_DISCIPLES: Record<SectDiscipleId, SectDiscipleDef> = {
+  disciple_sword: {
+    id: 'disciple_sword',
+    name: '林青锋',
+    title: '剑道首徒',
+    fullLabel: '林青锋 · 剑道首徒',
+    icon: '⚔',
+    color: '#68f0cf',
+    desc: '提升宗门攻伐乘区与道韵产出',
+    effectPerLevelText: '每重 宗门攻伐权重 +50%、基础道韵 +3/分',
+    daoYunPerLevel: 3,
+  },
+  disciple_pill: {
+    id: 'disciple_pill',
+    name: '苏云烟',
+    title: '丹阁长老',
+    fullLabel: '苏云烟 · 丹阁长老',
+    icon: '🌿',
+    color: '#82e6a8',
+    desc: '提升灵草与修为产出倍率',
+    effectPerLevelText: '每重 修为与灵草 +4%、基础道韵 +2.5/分',
+    daoYunPerLevel: 2.5,
+  },
+  disciple_forge: {
+    id: 'disciple_forge',
+    name: '铁无心',
+    title: '炼器宗师',
+    fullLabel: '铁无心 · 炼器宗师',
+    icon: '🔥',
+    color: '#f4c868',
+    desc: '提升法宝灵韵获取与器灵共鸣',
+    effectPerLevelText: '每重 法宝灵韵 +5%、器灵共鸣 +2%、基础道韵 +2.5/分',
+    daoYunPerLevel: 2.5,
+  },
+  disciple_beast: {
+    id: 'disciple_beast',
+    name: '白灵儿',
+    title: '御兽圣女',
+    fullLabel: '白灵儿 · 御兽圣女',
+    icon: '🦊',
+    color: '#ff9c6e',
+    desc: '提升灵兽威力与巡山额外收获',
+    effectPerLevelText: '每重 灵兽威力 +5%、巡山收获 +4%、基础道韵 +2.5/分',
+    daoYunPerLevel: 2.5,
+  },
+  disciple_slack: {
+    id: 'disciple_slack',
+    name: '莫问薪',
+    title: '摸鱼执事',
+    fullLabel: '莫问薪 · 摸鱼执事',
+    icon: '🍵',
+    color: '#c99dff',
+    desc: '放大全宗道韵产出 + 提升离线效率',
+    effectPerLevelText: '每重 全宗道韵 +8%、离线效率 +3%（上限 +150%）',
+    daoYunPerLevel: 3.5,
+  },
+};
+
+export interface SectLawDef {
+  id: SectLawId;
+  name: string;
+  short: string;
+  tag: string;
+  icon: string;
+  color: string;
+  costDaoYun: number;
+  desc: string;
+}
+
+export const SECT_LAW_ORDER: SectLawId[] = [
+  'auto_expedition',
+  'auto_encounter_refine',
+  'dual_artifact',
+  'auto_sect_tribute',
+  'sect_leap_boost',
+  'sect_grand_array',
+];
+
+export const SECT_LAWS: Record<SectLawId, SectLawDef> = {
+  auto_expedition: {
+    id: 'auto_expedition',
+    name: '自动巡山重派',
+    short: '自动巡山',
+    tag: '巡山解放',
+    icon: '🧭',
+    color: '#82e6a8',
+    costDaoYun: 120,
+    desc: '灵兽巡山完成自动收菜并立刻原路再派，永不空转！',
+  },
+  auto_encounter_refine: {
+    id: 'auto_encounter_refine',
+    name: '奇遇溢流化韵',
+    short: '玉简化韵',
+    tag: '溢流变现',
+    icon: '📜',
+    color: '#7fe7ff',
+    costDaoYun: 260,
+    desc: '奇遇玉简满额后，溢出玉简自动炼化为海量灵韵与灵草！',
+  },
+  dual_artifact: {
+    id: 'dual_artifact',
+    name: '本命双宝共鸣',
+    short: '双宝共鸣',
+    tag: '副宝槽位',
+    icon: '☯',
+    color: '#f4c868',
+    costDaoYun: 480,
+    desc: '解锁副至宝槽位，额外获得副至宝 50% 专属属性加持！',
+  },
+  auto_sect_tribute: {
+    id: 'auto_sect_tribute',
+    name: '宗门秘库供奉',
+    short: '秘库供奉',
+    tag: '神装进贡',
+    icon: '🎁',
+    color: '#ff9c6e',
+    costDaoYun: 800,
+    desc: '每 30 秒自动供奉 1 件同层高品装备入囊（兼容自动炼化）！',
+  },
+  sect_leap_boost: {
+    id: 'sect_leap_boost',
+    name: '无尽御剑跃迁',
+    short: '御剑跃迁',
+    tag: '极速重爬',
+    icon: '⚡',
+    color: '#68f0cf',
+    costDaoYun: 1400,
+    desc: '飞升重爬跃层速度 +35%，且每 5 秒自动凝练额外道韵！',
+  },
+  sect_grand_array: {
+    id: 'sect_grand_array',
+    name: '护宗仙界大阵',
+    short: '护宗大阵',
+    tag: '终极乘区',
+    icon: '🏯',
+    color: '#c99dff',
+    costDaoYun: 2400,
+    desc: '宗门全局乘区额外 ×1.8 并随弟子总重阶梯跃升！',
+  },
+};
+
+export function isValidSectDoctrineId(value: unknown): value is SectDoctrineId {
+  return typeof value === 'string' && value in SECT_DOCTRINES;
+}
+
+export function isValidSectDiscipleId(value: unknown): value is SectDiscipleId {
+  return typeof value === 'string' && value in SECT_DISCIPLES;
+}
+
+export function isValidSectLawId(value: unknown): value is SectLawId {
+  return typeof value === 'string' && value in SECT_LAWS;
+}
+
+export function isSectUnlocked(save: SaveData): boolean {
+  return (save.ascensionCount ?? 0) >= 1 || (save.maxFloor ?? 1) >= SECT_UNLOCK_FLOOR;
+}
+
+export function createDefaultSectState(): SectSaveState {
+  return {
+    founded: false,
+    name: DEFAULT_SECT_NAME,
+    doctrine: 'slack_sect',
+    daoYun: ZERO,
+    disciples: {
+      disciple_sword: 0,
+      disciple_pill: 0,
+      disciple_forge: 0,
+      disciple_beast: 0,
+      disciple_slack: 0,
+    },
+    laws: [],
+    subArtifactId: null,
+  };
+}
+
+export function hasSectLaw(save: SaveData, lawId: SectLawId): boolean {
+  return Boolean(
+    save.sect?.founded && Array.isArray(save.sect.laws) && save.sect.laws.includes(lawId)
+  );
+}
+
+export function getSectTotalDiscipleLevels(sect?: SectSaveState | null): number {
+  if (!sect?.disciples) return 0;
+  let total = 0;
+  for (const id of SECT_DISCIPLE_ORDER) {
+    total += Math.max(0, Math.floor(safeNum(sect.disciples[id], 0, WORLD_LEVEL_CAP)));
+  }
+  return total;
+}
+
+export interface SectDiscipleBonuses {
+  totalLevels: number;
+  swordLevel: number;
+  pillQiHerbBonus: number;
+  forgeEssenceBonus: number;
+  forgeArtifactBonus: number;
+  beastPowerBonus: number;
+  beastExpeditionBonus: number;
+  slackDaoYunBonus: number;
+  slackOfflineBonus: number;
+}
+
+export function getSectDiscipleBonuses(sect?: SectSaveState | null): SectDiscipleBonuses {
+  if (!sect || !sect.founded) {
+    return {
+      totalLevels: 0,
+      swordLevel: 0,
+      pillQiHerbBonus: 0,
+      forgeEssenceBonus: 0,
+      forgeArtifactBonus: 0,
+      beastPowerBonus: 0,
+      beastExpeditionBonus: 0,
+      slackDaoYunBonus: 0,
+      slackOfflineBonus: 0,
+    };
+  }
+  const swordLv = Math.max(0, Math.floor(safeNum(sect.disciples?.disciple_sword, 0, WORLD_LEVEL_CAP)));
+  const pillLv = Math.max(0, Math.floor(safeNum(sect.disciples?.disciple_pill, 0, WORLD_LEVEL_CAP)));
+  const forgeLv = Math.max(0, Math.floor(safeNum(sect.disciples?.disciple_forge, 0, WORLD_LEVEL_CAP)));
+  const beastLv = Math.max(0, Math.floor(safeNum(sect.disciples?.disciple_beast, 0, WORLD_LEVEL_CAP)));
+  const slackLv = Math.max(0, Math.floor(safeNum(sect.disciples?.disciple_slack, 0, WORLD_LEVEL_CAP)));
+  return {
+    totalLevels: swordLv + pillLv + forgeLv + beastLv + slackLv,
+    swordLevel: swordLv,
+    pillQiHerbBonus: pillLv * 0.04,
+    forgeEssenceBonus: forgeLv * 0.05,
+    forgeArtifactBonus: forgeLv * 0.02,
+    beastPowerBonus: beastLv * 0.05,
+    beastExpeditionBonus: beastLv * 0.04,
+    slackDaoYunBonus: slackLv * 0.08,
+    slackOfflineBonus: Math.min(1.5, slackLv * 0.03),
+  };
+}
+
+/** 内门弟子单重升级消耗（宗门道韵，Lv.0 仅需 15 道韵，开宗即享连续养成爽感） */
+export function getDiscipleUpgradeCost(level: number): Decimal {
+  const lv = Math.max(0, Math.floor(safeNum(level, 0, WORLD_LEVEL_CAP)));
+  const early = Math.min(lv, 40);
+  const late = Math.max(0, lv - 40);
+  const raw = D(15 * (1 + lv * 0.25))
+    .mul(Decimal.pow(1.14, early))
+    .mul(Decimal.pow(1.075, late));
+  return decFloor(decMax(1, raw));
+}
+
+/** 内门弟子批量升级求解（支持 ×1 / ×10 / ×100 / 最高） */
+export function calcBulkDiscipleUpgrade(
+  level: number,
+  budgetDaoYun: DecimalSource,
+  mode: WorldBulkMode,
+  maxLevel = WORLD_LEVEL_CAP
+): WorldBulkPlan {
+  return calcWorldBulk(level, budgetDaoYun, mode, getDiscipleUpgradeCost, maxLevel);
+}
+
+/** 宗门每分钟道韵产出（开宗 Lv.0 即约 18~35 道韵/分，随弟子总重、摸鱼执事、摸鱼隐宗与最高层平滑放大） */
+export function getSectDaoYunPerMin(sect: SectSaveState | null | undefined, maxFloor: number): Decimal {
+  if (!sect || !sect.founded) return ZERO;
+  const floor = Math.max(1, Math.floor(safeNum(maxFloor, 1, 1e9)));
+  const floorFactor =
+    1 + Math.log10(1 + floor / 100) * 0.9 + Math.min(floor, 5000) / 2500;
+
+  let totalLv = 0;
+  let discipleBase = 0;
+  for (const id of SECT_DISCIPLE_ORDER) {
+    const lv = Math.max(0, Math.floor(safeNum(sect.disciples?.[id], 0, WORLD_LEVEL_CAP)));
+    totalLv += lv;
+    discipleBase += lv * SECT_DISCIPLES[id].daoYunPerLevel;
+  }
+
+  const slackLv = Math.max(0, Math.floor(safeNum(sect.disciples?.disciple_slack, 0, WORLD_LEVEL_CAP)));
+  const slackMult = 1 + slackLv * 0.08;
+  const doctrineMult = 1 + (SECT_DOCTRINES[sect.doctrine]?.daoYunBonus ?? 0);
+  const earlyExp = Math.min(totalLv, 150);
+  const lateExp = Math.max(0, totalLv - 150);
+
+  return D(16 + discipleBase)
+    .mul(floorFactor)
+    .mul(slackMult)
+    .mul(doctrineMult)
+    .mul(Decimal.pow(1.02, earlyExp))
+    .mul(Decimal.pow(1.01, lateExp));
+}
+
+/** 开宗后斩杀妖王额外掉落的宗门道韵（+3 ~ +25，随层数温和递增） */
+export function getSectBossDaoYunDrop(floor: number): Decimal {
+  const f = Math.max(1, Math.floor(safeNum(floor, 1, 1e9)));
+  const val = Math.min(25, Math.floor(3 + Math.log10(1 + f / 10) * 6.5));
+  return D(Math.max(3, val));
+}
+
+/** 宗门全局攻血乘区（未开宗为 1；开宗随弟子总重平滑无限递增，护宗大阵额外 ×1.8 并阶梯跃升） */
+export function getSectPowerMult(sect: SectSaveState | null | undefined): Decimal {
+  if (!sect || !sect.founded) return ONE;
+  const totalLv = getSectTotalDiscipleLevels(sect);
+  const swordLv = Math.max(0, Math.floor(safeNum(sect.disciples?.disciple_sword, 0, WORLD_LEVEL_CAP)));
+  const effectiveLv = totalLv + Math.floor(swordLv * 0.5);
+  const early = Math.min(effectiveLv, 100);
+  const late = Math.max(0, effectiveLv - 100);
+  const linearPart = 1.15 + Math.min(effectiveLv, 120) * 0.045 + Math.max(0, effectiveLv - 120) * 0.02;
+
+  let mult = D(linearPart)
+    .mul(Decimal.pow(1.016, early))
+    .mul(Decimal.pow(1.008, late));
+
+  if (Array.isArray(sect.laws) && sect.laws.includes('sect_grand_array')) {
+    const arrayTiers = Math.floor(totalLv / 25);
+    mult = mult.mul(1.8).mul(Decimal.pow(1.12, arrayTiers));
+  }
+  return mult;
 }

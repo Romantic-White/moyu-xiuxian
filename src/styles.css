@@ -3616,6 +3616,13 @@ button:disabled {
   background: rgba(154, 106, 224, 0.16);
 }
 
+.offline-v08-daoyun {
+  color: #f3d2ff;
+  border-color: rgba(214, 164, 255, 0.56);
+  background: linear-gradient(135deg, rgba(156, 102, 228, 0.24), rgba(216, 170, 84, 0.18));
+  box-shadow: inset 0 1px 0 rgba(255, 240, 255, 0.14);
+}
+
 .offline-loot-box {
   padding: 9px 11px;
   margin-bottom: 14px;
@@ -9005,11 +9012,18 @@ button:disabled {
   background: rgba(46, 138, 86, 0.14);
 }
 
+.cave-res-pill.daoyun {
+  color: #f3d6ff;
+  border-color: rgba(214, 164, 255, 0.54);
+  background: linear-gradient(135deg, rgba(144, 92, 218, 0.22), rgba(206, 158, 72, 0.18));
+  box-shadow: inset 0 1px 0 rgba(255, 242, 255, 0.14);
+}
+
 .cave-tabs {
   flex: 0 0 auto;
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 7px;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 6px;
 }
 
 .cave-tab {
@@ -11215,7 +11229,7 @@ button:disabled {
     gap: 8px;
   }
   .cave-tabs {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-columns: repeat(5, minmax(0, 1fr));
   }
   .cave-artifact-grid,
   .artifact-grid,
@@ -12012,7 +12026,7 @@ button:disabled {
     overflow: hidden;
   }
   .cave-tabs {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-columns: repeat(5, minmax(0, 1fr));
     gap: 4px;
   }
   .cave-tab {
@@ -12163,7 +12177,11 @@ button:disabled {
     color: var(--ink-secondary);
   }
   .affix-reforge-btn:hover:not(:disabled),
-  .guide-dismiss-btn:hover:not(:disabled) {
+  .guide-dismiss-btn:hover:not(:disabled),
+  .sub-artifact-btn:hover:not(:disabled),
+  .sect-doctrine-chip:not(.active):hover:not(:disabled),
+  .sect-disciple-card:hover,
+  .sect-law-card:hover {
     box-shadow: none;
   }
 }
@@ -12504,6 +12522,693 @@ button:disabled {
   }
   .settings-group-title {
     font-size: 12px;
+  }
+}
+
+/* =====================================================================
+ * V1.0 开宗立派 · 双至宝共鸣 · 玄墨玉雕宗门圣殿
+ * ===================================================================== */
+
+.cave-artifact-card {
+  cursor: pointer;
+}
+
+.cave-art-card-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: auto;
+  padding-top: 6px;
+  border-top: 1px solid rgba(182, 198, 192, 0.1);
+}
+
+.sub-artifact-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 4px 10px;
+  border-radius: 7px;
+  border: 1px solid rgba(198, 154, 255, 0.36);
+  background: linear-gradient(180deg, rgba(44, 30, 68, 0.56), rgba(20, 15, 34, 0.78));
+  color: #e6d2ff;
+  font-size: 11.5px;
+  font-weight: 700;
+  line-height: 1.3;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease, box-shadow 0.15s ease, color 0.15s ease;
+}
+
+.sub-artifact-btn:hover:not(:disabled) {
+  border-color: rgba(226, 184, 255, 0.72);
+  background: linear-gradient(180deg, rgba(64, 42, 98, 0.72), rgba(32, 22, 54, 0.88));
+  color: #f8eeff;
+  box-shadow: 0 0 10px rgba(196, 146, 255, 0.28);
+}
+
+.sub-artifact-btn.active {
+  border-color: rgba(244, 200, 104, 0.78);
+  background: linear-gradient(135deg, rgba(146, 94, 220, 0.36), rgba(206, 156, 62, 0.34));
+  color: #fff2c6;
+  box-shadow:
+    0 0 12px rgba(214, 164, 255, 0.32),
+    inset 0 1px 0 rgba(255, 246, 212, 0.24);
+}
+
+/* --- 宗门未立宗：开宗立派大典卡 --- */
+.sect-found-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px 18px;
+  border-radius: 13px;
+  border: 1px solid rgba(218, 174, 96, 0.48);
+  background:
+    radial-gradient(ellipse 70% 80% at 14% 8%, rgba(186, 128, 255, 0.16), transparent 64%),
+    radial-gradient(ellipse 60% 70% at 88% 12%, rgba(232, 186, 94, 0.16), transparent 62%),
+    linear-gradient(180deg, rgba(16, 24, 31, 0.96), rgba(9, 14, 19, 0.98));
+  box-shadow:
+    inset 0 1px 0 rgba(255, 245, 214, 0.14),
+    0 10px 26px rgba(0, 0, 0, 0.42);
+}
+
+.sect-found-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+
+.sect-found-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  min-width: 0;
+}
+
+.sect-emblem {
+  width: 48px;
+  height: 48px;
+  flex: 0 0 48px;
+  border-radius: 11px;
+  display: grid;
+  place-items: center;
+  font-size: 24px;
+  background: radial-gradient(circle at 50% 38%, rgba(208, 152, 255, 0.26), rgba(14, 20, 28, 0.95));
+  border: 1px solid rgba(232, 188, 98, 0.56);
+  box-shadow:
+    0 0 16px rgba(186, 128, 255, 0.26),
+    inset 0 1px 4px rgba(255, 246, 214, 0.18);
+}
+
+.sect-found-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 99px;
+  font-size: 12px;
+  font-weight: 700;
+  border: 1px solid rgba(182, 198, 192, 0.24);
+  background: rgba(11, 18, 23, 0.78);
+  color: var(--ink-secondary);
+}
+
+.sect-found-status.ready {
+  border-color: rgba(244, 200, 104, 0.62);
+  background: linear-gradient(135deg, rgba(148, 96, 224, 0.24), rgba(214, 166, 72, 0.24));
+  color: #ffecba;
+  box-shadow: 0 0 12px rgba(232, 186, 94, 0.22);
+}
+
+.sect-found-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 12px;
+  padding-top: 10px;
+  border-top: 1px solid rgba(212, 186, 132, 0.15);
+}
+
+.sect-found-cta {
+  padding: 8px 18px;
+  font-size: 13.5px;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+}
+
+.sect-found-cta:not(:disabled) {
+  border-color: var(--btn-cta-border);
+  background: var(--btn-cta-bg);
+  color: #1b1205;
+  text-shadow: 0 1px 0 rgba(255, 248, 224, 0.45);
+  box-shadow: var(--btn-cta-shadow);
+}
+
+.sect-found-cta:hover:not(:disabled) {
+  background: var(--btn-cta-bg-hover);
+  border-color: #fff2c4;
+  color: #120c03;
+  box-shadow: var(--btn-cta-shadow-hover);
+}
+
+/* --- 宗门已立宗：玄墨紫金宗门主匾 --- */
+.cave-sect-banner {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  padding: 14px 16px;
+  border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--sect-accent, #c99dff) 46%, rgba(226, 184, 104, 0.34));
+  background:
+    radial-gradient(ellipse 64% 92% at 10% 8%, color-mix(in srgb, var(--sect-accent, #c99dff) 17%, transparent), transparent 66%),
+    radial-gradient(ellipse 56% 80% at 92% 10%, rgba(232, 186, 94, 0.12), transparent 64%),
+    linear-gradient(180deg, rgba(16, 24, 31, 0.95), rgba(9, 14, 19, 0.98));
+  box-shadow:
+    inset 0 1px 0 rgba(255, 246, 218, 0.12),
+    0 8px 22px rgba(0, 0, 0, 0.38);
+}
+
+.sect-banner-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+}
+
+.sect-banner-id {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  flex: 1 1 260px;
+  min-width: 0;
+}
+
+.sect-banner-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.sect-banner-stats {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.sect-stat-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px;
+  border-radius: 7px;
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.sect-stat-pill.daoyun {
+  color: #f3d6ff;
+  border: 1px solid rgba(212, 160, 255, 0.5);
+  background: linear-gradient(135deg, rgba(146, 92, 222, 0.22), rgba(202, 152, 68, 0.16));
+}
+
+.sect-stat-pill.rate {
+  color: #9bf7dd;
+  border: 1px solid rgba(102, 222, 188, 0.4);
+  background: rgba(46, 154, 126, 0.16);
+}
+
+.sect-stat-pill.array {
+  color: #ffe6a2;
+  border: 1px solid rgba(236, 192, 102, 0.48);
+  background: rgba(204, 154, 62, 0.18);
+}
+
+.sect-name-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: nowrap;
+  min-width: 0;
+}
+
+.sect-name-input {
+  flex: 1 1 160px;
+  min-width: 110px;
+  max-width: 240px;
+  padding: 5px 10px;
+  border-radius: 7px;
+  border: 1px solid rgba(216, 182, 114, 0.4);
+  background: rgba(8, 14, 18, 0.88);
+  color: #f8eed8;
+  font-family: var(--font-serif);
+  font-size: 14.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  outline: none;
+  transition: border-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.sect-name-input::placeholder {
+  color: var(--ink-muted);
+  font-family: var(--font-sans);
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+.sect-name-input:focus {
+  border-color: #f4c868;
+  box-shadow: 0 0 0 2px rgba(232, 186, 94, 0.24);
+}
+
+.sect-doctrine-summary {
+  margin: 0;
+  font-size: 12px;
+  color: var(--ink-secondary);
+  line-height: 1.45;
+}
+
+.sect-doctrine-summary strong {
+  color: var(--sect-accent, #f0d79e);
+}
+
+/* --- 5 大宗门宗旨切换条 --- */
+.sect-doctrine-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.sect-doctrine-chip {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  padding: 8px 9px;
+  border-radius: 9px;
+  border: 1px solid rgba(182, 198, 192, 0.16);
+  background: linear-gradient(180deg, rgba(16, 26, 32, 0.86), rgba(9, 16, 20, 0.94));
+  text-align: left;
+  cursor: pointer;
+  min-width: 0;
+  transition: border-color 0.15s ease, background 0.15s ease, box-shadow 0.15s ease;
+}
+
+.sect-doctrine-chip:hover:not(.active):not(:disabled) {
+  border-color: color-mix(in srgb, var(--doc-color, #68f0cf) 54%, transparent);
+  background: linear-gradient(180deg, rgba(22, 36, 44, 0.92), rgba(12, 21, 26, 0.96));
+}
+
+.sect-doctrine-chip.active {
+  border-color: var(--doc-color, #f4c868);
+  background: linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--doc-color, #f4c868) 20%, rgba(16, 26, 32, 0.94)),
+    rgba(10, 16, 21, 0.96)
+  );
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--doc-color, #f4c868) 32%, transparent),
+    0 0 14px color-mix(in srgb, var(--doc-color, #f4c868) 22%, transparent);
+}
+
+.sect-doc-head {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+}
+
+.sect-doc-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-family: var(--font-serif);
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--doc-color, var(--ink-primary));
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sect-doc-tag {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(8, 14, 18, 0.72);
+  border: 1px solid rgba(182, 198, 192, 0.16);
+  color: var(--ink-muted);
+  white-space: nowrap;
+}
+
+.sect-doctrine-chip.active .sect-doc-tag {
+  border-color: color-mix(in srgb, var(--doc-color, #f4c868) 60%, transparent);
+  color: #fff3d2;
+  background: color-mix(in srgb, var(--doc-color, #f4c868) 20%, rgba(10, 16, 20, 0.8));
+}
+
+.sect-doc-desc {
+  font-size: 11px;
+  color: var(--ink-secondary);
+  line-height: 1.38;
+}
+
+/* --- 5 位内门弟子网格 --- */
+.sect-section-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.sect-disciple-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+  gap: 8px;
+}
+
+.sect-disciple-card {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--disc-color, #68f0cf) 28%, rgba(182, 198, 192, 0.14));
+  background: linear-gradient(180deg, rgba(16, 26, 32, 0.88), rgba(10, 16, 21, 0.95));
+  min-width: 0;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.sect-disciple-card:hover {
+  border-color: color-mix(in srgb, var(--disc-color, #68f0cf) 54%, transparent);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.28);
+}
+
+.sect-disc-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.sect-disc-icon {
+  width: 32px;
+  height: 32px;
+  flex: 0 0 32px;
+  border-radius: 8px;
+  display: grid;
+  place-items: center;
+  font-size: 16px;
+  background: color-mix(in srgb, var(--disc-color, #68f0cf) 14%, rgba(7, 13, 17, 0.9));
+  border: 1px solid color-mix(in srgb, var(--disc-color, #68f0cf) 44%, transparent);
+}
+
+.sect-disc-titles {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.sect-disc-name-line {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+
+.sect-disc-name-line strong {
+  font-family: var(--font-serif);
+  font-size: 14px;
+  color: var(--disc-color, var(--ink-primary));
+  white-space: nowrap;
+}
+
+.sect-disc-title {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ink-muted);
+  white-space: nowrap;
+}
+
+.sect-disc-lv {
+  font-size: 11.5px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 99px;
+  border: 1px solid color-mix(in srgb, var(--disc-color, #68f0cf) 42%, transparent);
+  background: rgba(8, 15, 19, 0.78);
+  color: #f3ece0;
+  white-space: nowrap;
+}
+
+.sect-disc-buff {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--ink-secondary);
+  line-height: 1.42;
+}
+
+.sect-disc-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: auto;
+  padding-top: 6px;
+  border-top: 1px solid rgba(182, 198, 192, 0.1);
+}
+
+.sect-disc-rate {
+  font-size: 11px;
+  color: #d6b6ff;
+}
+
+/* --- 6 条解放双手 · 道韵自动化法则 --- */
+.sect-law-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.sect-law-card {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px dashed rgba(168, 184, 188, 0.24);
+  background: rgba(10, 17, 22, 0.74);
+  min-width: 0;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease, background 0.15s ease;
+}
+
+.sect-law-card.affordable {
+  border-style: solid;
+  border-color: rgba(244, 200, 104, 0.62);
+  background: linear-gradient(
+    135deg,
+    rgba(164, 114, 232, 0.14),
+    rgba(214, 166, 72, 0.12) 55%,
+    rgba(10, 17, 22, 0.94)
+  );
+  box-shadow:
+    0 0 14px rgba(232, 186, 94, 0.16),
+    inset 0 1px 0 rgba(255, 244, 208, 0.14);
+}
+
+.sect-law-card.unlocked {
+  border-style: solid;
+  border-color: color-mix(in srgb, var(--law-color, #68f0cf) 58%, rgba(222, 176, 90, 0.3));
+  background: linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--law-color, #68f0cf) 16%, rgba(13, 24, 28, 0.94)),
+    rgba(9, 16, 20, 0.96)
+  );
+  box-shadow: inset 0 1px 0 rgba(255, 248, 228, 0.1);
+}
+
+.sect-law-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.sect-law-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.sect-law-icon {
+  font-size: 15px;
+  flex-shrink: 0;
+}
+
+.sect-law-title strong {
+  font-family: var(--font-serif);
+  font-size: 13.5px;
+  color: var(--law-color, var(--ink-primary));
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sect-law-tag {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 4px;
+  border: 1px solid rgba(182, 198, 192, 0.2);
+  background: rgba(7, 13, 17, 0.72);
+  color: var(--ink-muted);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.sect-law-card.unlocked .sect-law-tag {
+  border-color: color-mix(in srgb, var(--law-color, #68f0cf) 52%, transparent);
+  color: #e4fff6;
+}
+
+.sect-law-desc {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--ink-secondary);
+  line-height: 1.46;
+}
+
+.sect-law-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: auto;
+  padding-top: 6px;
+  border-top: 1px solid rgba(182, 198, 192, 0.1);
+}
+
+.sect-law-cost {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #dfbeff;
+  white-space: nowrap;
+}
+
+.sect-law-card.unlocked .sect-law-cost {
+  color: #8bf0d2;
+}
+
+/* --- V1.0 平板适配（641px..960px） --- */
+@media (max-width: 960px) {
+  .sect-doctrine-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .sect-disciple-grid,
+  .sect-law-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* --- V1.0 窄屏手机适配（<= 640px） --- */
+@media (max-width: 640px) {
+  .cave-tabs .cave-tab[data-cave-tab='sect'] {
+    grid-column: 1 / -1;
+  }
+  .sect-found-card,
+  .cave-sect-banner {
+    padding: 12px 12px;
+    gap: 10px;
+  }
+  .sect-banner-top,
+  .sect-found-actions {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .sect-name-row {
+    width: 100%;
+  }
+  .sect-name-input {
+    max-width: none;
+  }
+  .sect-found-cta {
+    width: 100%;
+    text-align: center;
+    justify-content: center;
+  }
+  .sect-doctrine-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+  }
+  .sect-disciple-grid,
+  .sect-law-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+  }
+  .sect-section-controls {
+    width: 100%;
+    justify-content: space-between;
+  }
+  .sub-artifact-btn {
+    min-height: 30px;
+    padding: 5px 10px;
+  }
+}
+
+@media (max-width: 375px) {
+  .cave-tabs .cave-tab[data-cave-tab='sect'] {
+    grid-column: auto;
+  }
+  .sect-doctrine-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* --- V1.0 横屏掌机适配（max-height: 540px && min-width: 560px） --- */
+@media (max-height: 540px) and (min-width: 560px) {
+  .cave-tabs .cave-tab[data-cave-tab='sect'] {
+    grid-column: auto;
+  }
+  .sect-found-card,
+  .cave-sect-banner {
+    padding: 9px 11px;
+    gap: 7px;
+  }
+  .sect-emblem {
+    width: 36px;
+    height: 36px;
+    flex: 0 0 36px;
+    font-size: 18px;
+  }
+  .sect-doctrine-grid {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 4px;
+  }
+  .sect-doctrine-chip {
+    padding: 5px 6px;
+  }
+  .sect-doc-desc {
+    font-size: 10px;
+  }
+  .sect-disciple-grid,
+  .sect-law-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
   }
 }
 

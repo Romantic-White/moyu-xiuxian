@@ -197,6 +197,38 @@ export interface ActiveVowState {
   startedAt: number;
 }
 
+export type SectDoctrineId =
+  | 'sword_sect'
+  | 'alchemy_sect'
+  | 'forge_sect'
+  | 'beast_sect'
+  | 'slack_sect';
+
+export type SectDiscipleId =
+  | 'disciple_sword'
+  | 'disciple_pill'
+  | 'disciple_forge'
+  | 'disciple_beast'
+  | 'disciple_slack';
+
+export type SectLawId =
+  | 'auto_expedition'
+  | 'auto_encounter_refine'
+  | 'dual_artifact'
+  | 'auto_sect_tribute'
+  | 'sect_leap_boost'
+  | 'sect_grand_array';
+
+export interface SectSaveState {
+  founded: boolean;
+  name: string;
+  doctrine: SectDoctrineId;
+  daoYun: BigNum;
+  disciples: Record<SectDiscipleId, number>;
+  laws: SectLawId[];
+  subArtifactId?: NatalArtifactId | null;
+}
+
 export type PillId =
   | 'peiyuan'
   | 'juqi'
@@ -437,6 +469,10 @@ export interface ComputedStats {
   maxArtifactInscriptions: number;
   maxExpeditionSlots: number;
   maxEncounterSlips: number;
+  // V1.0 开宗立派（宗门全局乘区、道韵产出与自动化法则）
+  sectMult: BigNum;
+  sectDaoYunPerMin: BigNum;
+  sectLaws: SectLawId[];
 }
 
 export interface AutoSalvageConfig {
@@ -529,6 +565,8 @@ export interface SaveData {
   completedVows?: HeavenlyVowId[];
   buildLoadouts?: Array<BuildLoadoutSlot | null>;
   activeBuildSlot?: number | null;
+  // V1.0 开宗立派（可选字段，100% 向后兼容）
+  sect?: SectSaveState;
   numberFormat: NumberFormatMode;
   lastSavedAt: number;
   createdAt: number;
@@ -609,6 +647,7 @@ export interface OfflineReport {
   essenceGained?: BigNum;
   encounterSlipsGained?: number;
   expeditionsCompleted?: number;
+  daoYunGained?: BigNum;
 }
 
 export interface VisualEvent {

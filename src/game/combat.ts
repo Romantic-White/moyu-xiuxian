@@ -98,9 +98,14 @@ import {
   ENCOUNTER_INTERVAL_SEC,
   getMaxArtifactInscriptions,
   getMaxEncounterSlips,
+  getSectBossDaoYunDrop,
+  getSectDaoYunPerMin,
+  getSectDiscipleBonuses,
   hasCompletedVow,
+  hasSectLaw,
   isVowActive,
   NATAL_ARTIFACTS,
+  SECT_DOCTRINES,
   summarizeTempBuffs,
 } from './worldSystems';
 
@@ -345,19 +350,41 @@ function getEffectiveEquippedSkills(save: SaveData): ActiveSkillId[] {
   return save.equippedSkills;
 }
 
-/** 计算单件装备炼化产出的法宝灵韵（受洞府淬器阵 +60% 与真言应龙赐福 +50% 增幅） */
+function getSectEssenceBoost(save: SaveData): number {
+  if (!save.sect?.founded) return 1;
+  const doc = SECT_DOCTRINES[save.sect.doctrine];
+  const disc = getSectDiscipleBonuses(save.sect);
+  return 1 + (doc?.essenceGainBonus ?? 0) + disc.forgeEssenceBonus;
+}
+
+function getSectHerbBoost(save: SaveData): number {
+  if (!save.sect?.founded) return 1;
+  const doc = SECT_DOCTRINES[save.sect.doctrine];
+  const disc = getSectDiscipleBonuses(save.sect);
+  return 1 + (doc?.herbGainBonus ?? 0) + disc.pillQiHerbBonus;
+}
+
+function getSectBossDaoYunBoost(save: SaveData): number {
+  if (!save.sect?.founded) return 1;
+  const doc = SECT_DOCTRINES[save.sect.doctrine];
+  const disc = getSectDiscipleBonuses(save.sect);
+  return (1 + (doc?.daoYunBonus ?? 0)) * (1 + disc.slackDaoYunBonus);
+}
+
+/** 计算单件装备炼化产出的法宝灵韵（受洞府淬器阵 +60%、真言应龙赐福 +50% 及宗门器宗/炼器宗师增幅） */
 export function getSalvageEssenceValue(save: SaveData, item: EquipmentItem): Decimal {
   const caveFocus = save.cave?.arrayFocus ?? 'qi';
   const forgeBoost = caveFocus === 'forge' ? 1 + CAVE_ARRAYS.forge.essenceGainBonus : 1;
   const maxInsc = getMaxArtifactInscriptions(save);
   const activeInsc = (save.natalArtifact?.inscriptions ?? []).slice(0, maxInsc);
   const luckyBoost = activeInsc.includes('lucky_dragon') ? 1.5 : 1;
+  const sectBoost = getSectEssenceBoost(save);
   const floor = Math.max(1, item.itemLevel || save.floor || 1);
-  const raw = (item.rarity + 1) * (1 + floor * 0.02) * forgeBoost * luckyBoost;
+  const raw = (item.rarity + 1) * (1 + floor * 0.02) * forgeBoost * luckyBoost * sectBoost;
   return decMax(ONE, decRound(raw));
 }
 
-/** 计算斩杀妖王产出的法宝灵韵（平滑随层数递增，受淬器阵 / 应龙赐福 / 极速妖潮誓约圆满叠加） */
+/** 计算斩杀妖王产出的法宝灵韵（平滑随层数递增，受淬器阵 / 应龙赐福 / 极速妖潮誓约圆满 / 宗门器宗与炼器宗师叠加） */
 export function getBossEssenceReward(
   save: SaveData,
   stats: ComputedStats,
@@ -367,6 +394,7 @@ export function getBossEssenceReward(
   const forgeBoost = caveFocus === 'forge' ? 1 + CAVE_ARRAYS.forge.essenceGainBonus : 1;
   const luckyBoost = hasInscription(stats, 'lucky_dragon') ? 1.5 : 1;
   const vowSwiftBoost = hasCompletedVow(save, 'swift_horde') ? 2.0 : 1;
+  const sectBoost = getSectEssenceBoost(save);
   const f = Math.max(1, floor);
   const early = Math.min(f, 100);
   const mid = Math.min(Math.max(0, f - 100), 500);
@@ -375,7 +403,7 @@ export function getBossEssenceReward(
     .mul(Decimal.pow(1.005, early))
     .mul(Decimal.pow(1.002, mid))
     .mul(Decimal.pow(1.0005, late));
-  return decMax(ONE, decRound(base.mul(forgeBoost * luckyBoost * vowSwiftBoost)));
+  return decMax(ONE, decRound(base.mul(forgeBoost * luckyBoost * vowSwiftBoost * sectBoost)));
 }
 
 /** 挂灼烧或续期灼烧（续期时保留小数相位，避免高攻速下每击重置整秒边界导致 1s DoT 高频连跳；丹火焚天真言持续翻倍） */
@@ -1257,7 +1285,11 @@ function handleSingleEnemyKill(
   const qiDecay = runtime.activeChallenge ? 1.0 : getFloorQiDecay(save.playerLevel, save.floor);
   const eco = getRealmEcology(combatFloor);
   const tempBuffs = summarizeTempBuffs(save.tempBuffs);
-  const stealthMult = runtime.stealthActive ? 1.15 : 1.0;
+  const stealthGain =
+    save.sect?.founded && (SECT_DOCTRINES[save.sect.doctrine]?.stealthBonus ?? 0) > 0
+      ? SECT_DOCTRINES[save.sect.doctrine].stealthBonus
+      : 0.15;
+  const stealthMult = runtime.stealthActive ? 1 + stealthGain : 1.0;
   const goldTouchMult = enemy.isBoss && hasInscription(stats, 'gold_touch') ? 2 : 1;
   const qiGain = decMax(
     1,
@@ -1271,6 +1303,7 @@ function handleSingleEnemyKill(
     (1 + stats.dropLuck * 0.12) *
     (1 + eco.herbBonusPct) *
     (1 + tempBuffs.herbMultAdd) *
+    getSectHerbBoost(save) *
     stealthMult *
     goldTouchMult;
   const herbGain = enemy.isBoss
@@ -1285,6 +1318,13 @@ function handleSingleEnemyKill(
   if (enemy.isBoss) {
     const bossEss = getBossEssenceReward(save, stats, combatFloor);
     save.artifactEssence = decAdd(safeDec(save.artifactEssence, 0), bossEss);
+    if (save.sect?.founded) {
+      const daoYunDrop = decMax(
+        ONE,
+        decRound(getSectBossDaoYunDrop(combatFloor).mul(getSectBossDaoYunBoost(save)))
+      );
+      save.sect.daoYun = safeDec(save.sect.daoYun, 0).add(daoYunDrop);
+    }
   }
   save.totalKills += 1;
   if (hasInscription(stats, 'ten_kill_thunder')) {
@@ -1473,11 +1513,12 @@ export function getAscensionStartFloorCap(bestFloor: number): number {
   return Math.max(1, Math.min(best - 1, roundToNiceStep(best * ASCENSION_START_PCT)));
 }
 
-/** 轮回疾行单次跃层理论上限（历史最高层 × 10%，最低 5 层，取最近整十/整百/整千） */
-export function getAscensionLeapCap(bestFloor: number): number {
+/** 轮回疾行单次跃层理论上限（历史最高层 × 10%，最低 5 层，取最近整十/整百/整千；宗门「无尽御剑跃迁」法则额外 +35%） */
+export function getAscensionLeapCap(bestFloor: number, hasLeapBoost = false): number {
   const best = Math.max(0, Math.floor(bestFloor));
   if (best < 5) return 1;
-  return Math.max(1, Math.min(best - 1, Math.max(5, roundToNiceStep(best * ASCENSION_LEAP_PCT))));
+  const pct = hasLeapBoost ? ASCENSION_LEAP_PCT * 1.35 : ASCENSION_LEAP_PCT;
+  return Math.max(1, Math.min(best - 1, Math.max(5, roundToNiceStep(best * pct))));
 }
 
 /** 判断指定层是否处于兵解飞升后「轮回疾行」碾压重爬区间（仅限已征服旧层且开启自动推进） */
@@ -1554,7 +1595,7 @@ function calcAscensionLeap(save: SaveData, stats: ComputedStats): number {
   if (!save.autoAdvance) return 1;
   const best = Math.max(0, Math.floor(save.ascensionBestFloor ?? 0));
   if (save.floor >= best) return 1;
-  const dynamicCap = getAscensionLeapCap(best);
+  const dynamicCap = getAscensionLeapCap(best, hasSectLaw(save, 'sect_leap_boost'));
   const maxStep = Math.min(dynamicCap, best - save.floor);
   if (maxStep <= 1) return 1;
   if (estimateFloorReadiness(save.floor + 2, save, stats) < ASCENSION_LEAP_READINESS) return 1;
@@ -1583,10 +1624,12 @@ function calcOverkillLeap(save: SaveData, stats: ComputedStats): number {
   if (!save.autoAdvance) return 1;
   const floor = Math.max(1, save.floor);
   if (estimateFloorReadiness(floor + 1, save, stats) < OVERKILL_TRIGGER_READINESS) return 1;
-  const maxOverkillStep =
+  const leapBoost = hasSectLaw(save, 'sect_leap_boost') ? 1.35 : 1;
+  const baseMaxStep =
     floor < 100
       ? Math.max(3, Math.floor(floor * 0.05) + 4)
       : Math.min(2000, Math.max(10, Math.floor(floor * 0.05) + 4));
+  const maxOverkillStep = Math.max(3, Math.round(baseMaxStep * leapBoost));
   if (estimateFloorReadiness(floor + 2, save, stats) < OVERKILL_TARGET_READINESS) return 1;
 
   let lo = 2;
@@ -1968,7 +2011,12 @@ function handleWaveCleared(
         );
         const skipHerbs = decMax(
           1,
-          decRound(decMul(decMul(getFieldMobHerb(midFloor), 6), decMul(skipBonusMult, 1 + stats.dropLuck * 0.12)))
+          decRound(
+            decMul(
+              decMul(getFieldMobHerb(midFloor), 6),
+              decMul(skipBonusMult, (1 + stats.dropLuck * 0.12) * getSectHerbBoost(save))
+            )
+          )
         );
         save.qi = decAdd(save.qi, skipQi);
         save.stones = decAdd(save.stones, skipStones);
@@ -2459,8 +2507,16 @@ function hitEnemy(
 
   // 妖王词缀【玄罡护盾】：存盾时减伤 45%（高破盾倍率可穿盾），并按 shieldBreakMult 削盾
   if ((target.shield ?? ZERO).gt(0)) {
-    const natalBonusBreak =
+    let natalBonusBreak =
       NATAL_ARTIFACTS[save.natalArtifact?.id ?? 'bamboo_swords']?.statBonuses.shieldBreakBonus ?? 0;
+    if (
+      hasSectLaw(save, 'dual_artifact') &&
+      save.sect?.subArtifactId &&
+      save.sect.subArtifactId !== save.natalArtifact?.id
+    ) {
+      natalBonusBreak +=
+        (NATAL_ARTIFACTS[save.sect.subArtifactId]?.statBonuses.shieldBreakBonus ?? 0) * 0.5;
+    }
     const caveBonusBreak =
       CAVE_ARRAYS[save.cave?.arrayFocus ?? 'qi']?.shieldBreakBonus ?? 0;
     const breakMult = Math.max(1, (options?.shieldBreakMult ?? 1) + natalBonusBreak + caveBonusBreak);
@@ -4692,7 +4748,10 @@ export function computeAndApplyOfflineProgress(
     const econScale = floorEconScale(simFloor);
     const qiPerKill = decMax(3, decMul(4.5 * expectedMob.rewardMult, econScale));
     const stonePerKill = decMax(2, decMul(3.8 * expectedMob.rewardMult, econScale));
-    const herbPerKill = decMul(getFieldMobHerb(simFloor), 0.28 * (1 + simStats.dropLuck * 0.12));
+    const herbPerKill = decMul(
+      getFieldMobHerb(simFloor),
+      0.28 * (1 + simStats.dropLuck * 0.12) * getSectHerbBoost(save)
+    );
 
     const decay = getFloorQiDecay(simLv, simFloor);
     const chunkQi = decMul(segKills, decMul(qiPerKill, simStats.qiGainMult * decay));
@@ -4881,9 +4940,12 @@ export function computeAndApplyOfflineProgress(
     const caveFocus = save.cave?.arrayFocus ?? 'qi';
     const forgeBoost = caveFocus === 'forge' ? 1 + CAVE_ARRAYS.forge.essenceGainBonus : 1;
     const luckyBoost = finalStats.activeInscriptions.includes('lucky_dragon') ? 1.5 : 1;
+    const sectEssBoost = getSectEssenceBoost(save);
     const overflowEss = decMax(
       overflowDrops,
-      decRound(overflowDrops * 2.2 * (1 + Math.max(1, save.floor) * 0.02) * forgeBoost * luckyBoost)
+      decRound(
+        overflowDrops * 2.2 * (1 + Math.max(1, save.floor) * 0.02) * forgeBoost * luckyBoost * sectEssBoost
+      )
     );
     save.artifactEssence = decAdd(safeDec(save.artifactEssence, 0), overflowEss);
     itemsSalvaged += overflowDrops;
@@ -4913,6 +4975,23 @@ export function computeAndApplyOfflineProgress(
     0
   );
 
+  // V1.0 离线宗门道韵产出（受摸鱼执事离线效率加成）
+  let daoYunGained: Decimal | undefined;
+  if (save.sect?.founded) {
+    const daoYunPerMin = getSectDaoYunPerMin(
+      save.sect,
+      Math.max(save.maxFloor, save.ascensionBestFloor ?? 0)
+    );
+    const sectBonuses = getSectDiscipleBonuses(save.sect);
+    const gained = decRound(
+      daoYunPerMin.mul(elapsedSec / 60).mul(1 + sectBonuses.slackOfflineBonus)
+    );
+    if (gained.gt(0)) {
+      save.sect.daoYun = decAdd(safeDec(save.sect.daoYun, 0), gained);
+      daoYunGained = gained;
+    }
+  }
+
   // 只统计最终真正留在行囊里的离线掉落装备，绝不虚报超出 bagCapacity 的留包数量
   const itemsKept = save.bag.filter((it) => droppedIds.has(it.id));
   itemsKept.sort((a, b) => (b.rarity !== a.rarity ? b.rarity - a.rarity : b.power - a.power));
@@ -4939,5 +5018,6 @@ export function computeAndApplyOfflineProgress(
     essenceGained,
     encounterSlipsGained,
     expeditionsCompleted,
+    daoYunGained,
   };
 }

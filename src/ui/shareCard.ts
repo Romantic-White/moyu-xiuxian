@@ -9,6 +9,7 @@ import {
   HEAVENLY_VOW_ORDER,
   isValidNatalArtifactId,
   NATAL_ARTIFACTS,
+  SECT_LAW_ORDER,
 } from '../game/worldSystems';
 import { spriteBank, type SpriteKey } from '../render/spriteBank';
 import { formatNum } from './format';
@@ -22,7 +23,7 @@ const FONT_SERIF = "'Noto Serif SC', 'Songti SC', 'STSong', 'SimSun', Georgia, s
 const FONT_SANS = "'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', system-ui, sans-serif";
 
 const FOOTER_TEXT = 'https://romantic-white.github.io/moyu-xiuxian/ · 摸鱼问道，带薪飞升';
-const CARD_VERSION_STAMP = 'V0.9';
+const CARD_VERSION_STAMP = 'V1.0';
 
 interface MetricPlaque {
   label: string;
@@ -670,7 +671,8 @@ function drawBuildStripAndFooter(
   ctx: CanvasRenderingContext2D,
   daoHeartName: string,
   daoHeartColor: string,
-  comboNames: Array<{ name: string; color: string }>
+  comboNames: Array<{ name: string; color: string }>,
+  sectInfo?: { name: string; lawsCount: number; lawsTotal: number } | null
 ): void {
   const x = 38;
   const y = 410;
@@ -703,7 +705,30 @@ function drawBuildStripAndFooter(
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillText(heartText, cursorX + heartPillW / 2, centerY + 0.5);
-  cursorX += heartPillW + 14;
+  cursorX += heartPillW + 10;
+
+  // V1.0 宗门印记徽章（开宗立派后展示宗门名与参悟法则数）
+  if (sectInfo) {
+    const sectColor = '#d2a6ff';
+    ctx.font = `700 12px ${FONT_SANS}`;
+    const rawSectText = `宗·${sectInfo.name} ${sectInfo.lawsCount}/${sectInfo.lawsTotal}法则`;
+    const fittedSectText = truncateText(ctx, rawSectText, 210);
+    const sectPillW = ctx.measureText(fittedSectText).width + 18;
+    drawRoundedRectPath(ctx, cursorX, y + 7, sectPillW, 24, 12);
+    ctx.fillStyle = 'rgba(156, 108, 224, 0.18)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(214, 172, 255, 0.65)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    ctx.fillStyle = sectColor;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(fittedSectText, cursorX + sectPillW / 2, centerY + 0.5);
+    cursorX += sectPillW + 10;
+  }
+
+  cursorX += 4;
 
   // 竖隔线
   ctx.strokeStyle = 'rgba(217, 169, 89, 0.28)';
@@ -856,12 +881,21 @@ async function renderDaoCardCanvas(engine: GameEngine): Promise<HTMLCanvasElemen
     },
   ];
 
+  const sectInfo = save.sect?.founded
+    ? {
+        name: save.sect.name?.trim() || '青云摸鱼宗',
+        lawsCount: Array.isArray(save.sect.laws) ? save.sect.laws.length : 0,
+        lawsTotal: SECT_LAW_ORDER.length,
+      }
+    : null;
+
   drawTelemetryGrid(ctx, plaques);
   drawBuildStripAndFooter(
     ctx,
     daoHeartDef.name,
     daoHeartDef.color,
-    activeCombos.map((c) => ({ name: c.name, color: c.color }))
+    activeCombos.map((c) => ({ name: c.name, color: c.color })),
+    sectInfo
   );
 
   return canvas;

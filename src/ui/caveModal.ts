@@ -9,6 +9,9 @@ import type {
   HeavenlyVowId,
   NatalArtifactId,
   PetId,
+  SectDiscipleId,
+  SectDoctrineId,
+  SectLawId,
   TacticalElixirId,
   TempBuffState,
 } from '../game/types';
@@ -16,12 +19,15 @@ import {
   ARTIFACT_INSCRIPTIONS,
   calcBulkArtifactUpgrade,
   calcBulkCaveVeinUpgrade,
+  calcBulkDiscipleUpgrade,
   calcVowStartFloor,
   calcVowTargetFloor,
   CAVE_ARRAY_ORDER,
   CAVE_ARRAYS,
   createDefaultCaveAbode,
   createDefaultNatalArtifact,
+  createDefaultSectState,
+  DEFAULT_SECT_NAME,
   EXPEDITION_ZONE_ORDER,
   EXPEDITION_ZONES,
   getArtifactPowerMult,
@@ -30,24 +36,40 @@ import {
   getElixirBrewCost,
   getMaxArtifactInscriptions,
   getMaxExpeditionSlots,
+  getSectDaoYunPerMin,
+  getSectPowerMult,
+  getSectTotalDiscipleLevels,
   getVowCompletionMult,
+  hasSectLaw,
   HEAVENLY_VOW_ORDER,
   HEAVENLY_VOWS,
   INSCRIPTION_ORDER,
+  isSectUnlocked,
   isValidCaveArrayFocus,
   isValidExpeditionZoneId,
   isValidHeavenlyVowId,
   isValidInscriptionId,
   isValidNatalArtifactId,
+  isValidSectDiscipleId,
+  isValidSectDoctrineId,
+  isValidSectLawId,
   isValidTacticalElixirId,
   NATAL_ARTIFACT_ORDER,
   NATAL_ARTIFACTS,
+  SECT_DISCIPLE_ORDER,
+  SECT_DISCIPLES,
+  SECT_DOCTRINE_ORDER,
+  SECT_DOCTRINES,
+  SECT_FOUND_WELCOME_DAOYUN,
+  SECT_LAW_ORDER,
+  SECT_LAWS,
+  SECT_UNLOCK_FLOOR,
   TACTICAL_ELIXIR_ORDER,
   TACTICAL_ELIXIRS,
 } from '../game/worldSystems';
 import { formatMult, formatNum } from './format';
 
-export type CaveModalTab = 'artifact' | 'cave' | 'expedition' | 'vow';
+export type CaveModalTab = 'artifact' | 'cave' | 'expedition' | 'vow' | 'sect';
 
 type CaveBulkMode = '1' | '10' | 'max';
 
@@ -105,7 +127,13 @@ function isValidBulkMode(value: string): value is CaveBulkMode {
 }
 
 function isValidCaveTab(value: string): value is CaveModalTab {
-  return value === 'artifact' || value === 'cave' || value === 'expedition' || value === 'vow';
+  return (
+    value === 'artifact' ||
+    value === 'cave' ||
+    value === 'expedition' ||
+    value === 'vow' ||
+    value === 'sect'
+  );
 }
 
 export class CaveModal {
@@ -113,6 +141,9 @@ export class CaveModal {
   private lastRenderedTab: CaveModalTab | null = null;
   private artifactBulkMode: CaveBulkMode = '1';
   private veinBulkMode: CaveBulkMode = '1';
+  private sectBulkMode: CaveBulkMode = '1';
+  private draftSectName = DEFAULT_SECT_NAME;
+  private draftDoctrine: SectDoctrineId = 'slack_sect';
   private selectedBenchPetId: PetId | null = null;
   private claimNotice: { text: string; expiresAt: number } | null = null;
 
@@ -150,6 +181,52 @@ export class CaveModal {
     this.claimNotice = null;
 
     const backdrop = host.querySelector<HTMLElement>('[data-cave-backdrop]');
+    backdrop?.addEventListener('input', (ev) => {
+      const target = ev.target as HTMLElement | null;
+      if (target instanceof HTMLInputElement && target.hasAttribute('data-sect-name-input')) {
+        this.draftSectName = target.value;
+      }
+    });
+
+    backdrop?.addEventListener('keydown', (ev) => {
+      const target = ev.target as HTMLElement | null;
+      if (!(target instanceof HTMLInputElement) || !target.hasAttribute('data-sect-name-input')) {
+        return;
+      }
+      if (ev.key === 'Escape') {
+        ev.stopPropagation();
+        target.blur();
+        return;
+      }
+      if (ev.key === 'Enter') {
+        ev.preventDefault();
+        ev.stopPropagation();
+        const engine = this.engineRef;
+        const hostEl = this.hostRef;
+        const onClose = this.onCloseRef;
+        if (!engine || !hostEl || !onClose) return;
+        const sound = getActiveSoundSynth() ?? engine.sound ?? null;
+        const rawName = target.value.trim();
+        target.blur();
+        if (engine.save.sect?.founded) {
+          if (rawName && engine.renameSect(rawName)) {
+            this.draftSectName = engine.save.sect.name;
+            sound?.playUiUpgrade();
+          } else {
+            sound?.playUiClick();
+          }
+          this.render(hostEl, engine, onClose);
+        } else if (isSectUnlocked(engine.save)) {
+          if (engine.foundSect(rawName || DEFAULT_SECT_NAME, this.draftDoctrine)) {
+            this.draftSectName = engine.save.sect?.name ?? DEFAULT_SECT_NAME;
+          } else {
+            sound?.playUiClick();
+          }
+          this.render(hostEl, engine, onClose);
+        }
+      }
+    });
+
     backdrop?.addEventListener('click', (ev) => {
       const sound = getActiveSoundSynth() ?? this.engineRef?.sound ?? null;
       if (ev.target === backdrop) {
@@ -203,6 +280,19 @@ export class CaveModal {
           sound?.playUiClick();
         }
         this.render(hostEl, engine, onClose);
+        return;
+      }
+
+      const subArtBtn = target.closest<HTMLButtonElement>('[data-cave-sub-artifact]');
+      if (subArtBtn && !subArtBtn.disabled) {
+        const id = subArtBtn.dataset.caveSubArtifact ?? '';
+        if (isValidNatalArtifactId(id)) {
+          const isSub = engine.save.sect?.subArtifactId === id;
+          if (!engine.setSubArtifact(isSub ? null : id)) {
+            sound?.playUiClick();
+          }
+          this.render(hostEl, engine, onClose);
+        }
         return;
       }
 
@@ -349,6 +439,100 @@ export class CaveModal {
         engine.abandonHeavenlyVow();
         sound?.playUiClick();
         this.render(hostEl, engine, onClose);
+        return;
+      }
+
+      const draftDocBtn = target.closest<HTMLElement>('[data-sect-draft-doctrine]');
+      if (draftDocBtn) {
+        const did = draftDocBtn.dataset.sectDraftDoctrine ?? '';
+        if (isValidSectDoctrineId(did) && did !== this.draftDoctrine) {
+          sound?.playUiClick();
+          this.draftDoctrine = did;
+          this.render(hostEl, engine, onClose);
+        }
+        return;
+      }
+
+      const caveActBtn = target.closest<HTMLButtonElement>('[data-cave-act]');
+      if (caveActBtn && !caveActBtn.disabled) {
+        const act = caveActBtn.dataset.caveAct ?? '';
+        if (act === 'found-sect') {
+          const nameInput = hostEl.querySelector<HTMLInputElement>('[data-sect-name-input]');
+          const rawName = (nameInput?.value ?? this.draftSectName).trim() || DEFAULT_SECT_NAME;
+          nameInput?.blur();
+          if (engine.foundSect(rawName, this.draftDoctrine)) {
+            this.draftSectName = engine.save.sect?.name ?? rawName;
+          } else {
+            sound?.playUiClick();
+          }
+          this.render(hostEl, engine, onClose);
+          return;
+        }
+        if (act === 'rename-sect') {
+          const nameInput = hostEl.querySelector<HTMLInputElement>('[data-sect-name-input]');
+          const rawName = (nameInput?.value ?? this.draftSectName).trim();
+          nameInput?.blur();
+          if (rawName && engine.renameSect(rawName)) {
+            this.draftSectName = engine.save.sect?.name ?? rawName;
+            sound?.playUiUpgrade();
+          } else {
+            sound?.playUiClick();
+          }
+          this.render(hostEl, engine, onClose);
+          return;
+        }
+        if (act === 'avg-disciples') {
+          const added = engine.upgradeSectDisciplesAverage();
+          if (added <= 0) {
+            sound?.playUiClick();
+          }
+          this.render(hostEl, engine, onClose);
+          return;
+        }
+      }
+
+      const docSwitchBtn = target.closest<HTMLElement>('[data-sect-doctrine]');
+      if (docSwitchBtn) {
+        const did = docSwitchBtn.dataset.sectDoctrine ?? '';
+        if (isValidSectDoctrineId(did)) {
+          engine.setSectDoctrine(did);
+          this.render(hostEl, engine, onClose);
+        }
+        return;
+      }
+
+      const sectBulkBtn = target.closest<HTMLButtonElement>('[data-cave-sect-bulk]');
+      if (sectBulkBtn) {
+        const mode = sectBulkBtn.dataset.caveSectBulk ?? '';
+        if (isValidBulkMode(mode) && mode !== this.sectBulkMode) {
+          sound?.playUiClick();
+          this.sectBulkMode = mode;
+          this.render(hostEl, engine, onClose);
+        }
+        return;
+      }
+
+      const discBtn = target.closest<HTMLButtonElement>('[data-sect-disciple]');
+      if (discBtn && !discBtn.disabled) {
+        const did = discBtn.dataset.sectDisciple ?? '';
+        if (isValidSectDiscipleId(did)) {
+          if (!engine.upgradeSectDisciple(did, this.sectBulkMode)) {
+            sound?.playUiClick();
+          }
+          this.render(hostEl, engine, onClose);
+        }
+        return;
+      }
+
+      const lawBtn = target.closest<HTMLButtonElement>('[data-sect-law]');
+      if (lawBtn && !lawBtn.disabled) {
+        const lid = lawBtn.dataset.sectLaw ?? '';
+        if (isValidSectLawId(lid)) {
+          if (!engine.unlockSectLaw(lid)) {
+            sound?.playUiClick();
+          }
+          this.render(hostEl, engine, onClose);
+        }
       }
     });
   }
@@ -437,13 +621,25 @@ export class CaveModal {
     const herbs = safeDec(save.herbs, 0);
     const art = save.natalArtifact ?? createDefaultNatalArtifact();
     const cave = save.cave ?? createDefaultCaveAbode();
+    const sect = save.sect ?? createDefaultSectState();
+    const daoYun = safeDec(sect.daoYun, 0);
     const completedVows = save.completedVows ?? [];
     const activeVow = save.activeVow ?? null;
+
+    const activeInput = document.activeElement;
+    const isTypingInCave =
+      activeInput instanceof HTMLInputElement &&
+      host.contains(activeInput) &&
+      activeInput.hasAttribute('data-sect-name-input');
+    if (isFreshMount && sect.founded && sect.name) {
+      this.draftSectName = sect.name;
+    }
 
     const resHtml = `
       <span class="cave-res-pill essence">法宝灵韵 ${formatNum(essence)}</span>
       <span class="cave-res-pill stone">灵石 ${formatNum(stones)}</span>
       <span class="cave-res-pill herb">灵草 ${formatNum(herbs)}</span>
+      ${sect.founded ? `<span class="cave-res-pill daoyun">宗门道韵 ${formatNum(daoYun)}</span>` : ''}
     `;
 
     const artNextPlan = calcBulkArtifactUpgrade(art.level, essence, '1');
@@ -459,6 +655,18 @@ export class CaveModal {
     const readyExpeditions = cave.expeditions.filter(
       (ex) => now >= ex.startedAt + ex.durationSec * 1000
     ).length;
+
+    const sectUnlocked = isSectUnlocked(save);
+    const anyLawAffordable =
+      sect.founded &&
+      SECT_LAW_ORDER.some(
+        (id) => !sect.laws.includes(id) && daoYun.gte(SECT_LAWS[id].costDaoYun)
+      );
+    const anyDiscipleAffordable =
+      sect.founded &&
+      SECT_DISCIPLE_ORDER.some(
+        (id) => calcBulkDiscipleUpgrade(sect.disciples[id] ?? 0, daoYun, '1').canAfford
+      );
 
     const tabs: Array<{
       id: CaveModalTab;
@@ -495,6 +703,17 @@ export class CaveModal {
         badge: activeVow ? '誓约中' : `${completedVows.length}/${HEAVENLY_VOW_ORDER.length}`,
         dot: activeVow !== null,
       },
+      {
+        id: 'sect',
+        label: '开宗立派',
+        badge: sect.founded
+          ? `${sect.laws.length}/${SECT_LAW_ORDER.length} 法则`
+          : sectUnlocked
+            ? '可立宗'
+            : `${SECT_UNLOCK_FLOOR}层解锁`,
+        badgeTone: (!sect.founded && sectUnlocked) || anyLawAffordable ? 'gold' : undefined,
+        dot: (!sect.founded && sectUnlocked) || anyLawAffordable || anyDiscipleAffordable,
+      },
     ];
 
     const tabsHtml = tabs
@@ -521,8 +740,10 @@ export class CaveModal {
       bodyHtml = this.renderCaveTab(engine, stones, herbs);
     } else if (this.activeTab === 'expedition') {
       bodyHtml = this.renderExpeditionTab(engine, now);
-    } else {
+    } else if (this.activeTab === 'vow') {
       bodyHtml = this.renderVowTab(engine);
+    } else {
+      bodyHtml = this.renderSectTab(engine, daoYun);
     }
 
     const resEl = host.querySelector<HTMLElement>('[data-cave-res]');
@@ -541,14 +762,14 @@ export class CaveModal {
       activeTabBtn?.scrollIntoView?.({ block: 'nearest', inline: 'center' });
     }
 
-    if (bodyEl) {
+    if (bodyEl && (!isTypingInCave || !sameTab)) {
       if (bodyHtml !== this.lastBodyHtml) {
         this.lastBodyHtml = bodyHtml;
         bodyEl.innerHTML = bodyHtml;
       }
       bodyEl.scrollTop = sameTab ? prevBodyScroll : 0;
     }
-    if (modalEl) {
+    if (modalEl && (!isTypingInCave || !sameTab)) {
       modalEl.scrollTop = sameTab ? prevModalScroll : 0;
     }
   }
@@ -576,11 +797,33 @@ export class CaveModal {
     const tierProgressText =
       tier.nextLevel !== null ? `距下一品阶 Lv.${tier.nextLevel}` : '已臻鸿蒙道器巅峰';
 
+    const hasDualArtifact = hasSectLaw(save, 'dual_artifact');
+    const subArtId =
+      hasDualArtifact &&
+      save.sect?.subArtifactId &&
+      isValidNatalArtifactId(save.sect.subArtifactId) &&
+      save.sect.subArtifactId !== art.id
+        ? save.sect.subArtifactId
+        : null;
+    const subArtDef = subArtId ? NATAL_ARTIFACTS[subArtId] : null;
+
     const selectorCardsHtml = NATAL_ARTIFACT_ORDER.map((id: NatalArtifactId) => {
       const def = NATAL_ARTIFACTS[id];
       const isSelected = art.id === id;
+      const isSub = subArtId === id;
+      const subBtnHtml =
+        hasDualArtifact && !isSelected
+          ? `
+            <div class="cave-art-card-foot">
+              <span class="cave-art-tag">${isSub ? '双宝法则已共鸣' : '可兼任副至宝'}</span>
+              <button class="sub-artifact-btn ${isSub ? 'active' : ''}" type="button" data-cave-sub-artifact="${id}">
+                ${isSub ? '副宝共鸣中 (50%)' : '设为副宝'}
+              </button>
+            </div>
+          `
+          : '';
       return `
-        <button class="cave-artifact-card ${isSelected ? 'active' : ''}" type="button" data-cave-art-select="${id}"
+        <article class="cave-artifact-card ${isSelected ? 'active' : ''}" data-cave-art-select="${id}"
                 style="--art-accent:${def.color};--art-glow:${def.glow}">
           <div class="cave-art-card-head">
             <span class="cave-art-icon" aria-hidden="true">${def.icon}</span>
@@ -594,7 +837,8 @@ export class CaveModal {
           <div class="cave-art-burst">
             <strong>${def.burstName}</strong>（${def.burstIntervalSec}s）：${def.burstDesc}
           </div>
-        </button>
+          ${subBtnHtml}
+        </article>
       `;
     }).join('');
 
@@ -663,6 +907,13 @@ export class CaveModal {
             <div class="cave-hero-meta">
               <span class="cave-hero-chip">被动：${curDef.passiveSummary}</span>
               <span class="cave-hero-chip burst">共鸣 · ${curDef.burstName}（${curDef.burstIntervalSec}s）：${curDef.burstDesc}</span>
+              ${
+                subArtDef
+                  ? `<span class="cave-hero-chip burst" style="border-color:rgba(212,160,255,0.52);color:#f3d6ff">副宝共鸣 (50%)：${subArtDef.icon} ${subArtDef.name} · ${subArtDef.passiveSummary}</span>`
+                  : hasDualArtifact
+                    ? `<span class="cave-hero-chip" style="border-color:rgba(212,160,255,0.34);color:#dfbeff">已悟「本命双宝共鸣」：可在下方任选一件副至宝共享 50% 属性</span>`
+                    : ''
+              }
             </div>
           </div>
         </div>
@@ -1106,6 +1357,250 @@ export class CaveModal {
       ${activeBannerHtml}
 
       <div class="cave-vow-grid">${vowCardsHtml}</div>
+    `;
+  }
+
+  private renderSectTab(engine: GameEngine, daoYun: Decimal): string {
+    const save = engine.save;
+    const sect = save.sect ?? createDefaultSectState();
+    const unlocked = isSectUnlocked(save);
+
+    if (!sect.founded) {
+      const selectedDoc = SECT_DOCTRINES[this.draftDoctrine] ?? SECT_DOCTRINES.slack_sect;
+      const statusText = unlocked
+        ? `已达立宗机缘！创立即赠 ${SECT_FOUND_WELCOME_DAOYUN} 宗门道韵`
+        : `达到第 ${SECT_UNLOCK_FLOOR} 层或完成首次兵解飞升即可立宗（当前最高第 ${save.maxFloor} 层 · 飞升 ${save.ascensionCount ?? 0} 次）`;
+
+      const doctrineCardsHtml = SECT_DOCTRINE_ORDER.map((id: SectDoctrineId) => {
+        const d = SECT_DOCTRINES[id];
+        const active = this.draftDoctrine === id;
+        return `
+          <button class="sect-doctrine-chip ${active ? 'active' : ''}" type="button" data-sect-draft-doctrine="${id}"
+                  style="--doc-color:${d.color}">
+            <div class="sect-doc-head">
+              <span class="sect-doc-title"><span aria-hidden="true">${d.icon}</span>${d.name}</span>
+              <span class="sect-doc-tag">${active ? '已选' : d.tag}</span>
+            </div>
+            <span class="sect-doc-desc">${d.summary}</span>
+          </button>
+        `;
+      }).join('');
+
+      const lawsPreviewHtml = SECT_LAW_ORDER.map((id: SectLawId) => {
+        const law = SECT_LAWS[id];
+        return `
+          <article class="sect-law-card" style="--law-color:${law.color}">
+            <div class="sect-law-head">
+              <div class="sect-law-title">
+                <span class="sect-law-icon" aria-hidden="true">${law.icon}</span>
+                <strong>${law.name}</strong>
+              </div>
+              <span class="sect-law-tag">${law.tag}</span>
+            </div>
+            <p class="sect-law-desc">${law.desc}</p>
+            <div class="sect-law-foot">
+              <span class="sect-law-cost mono">需 ${formatNum(law.costDaoYun)} 道韵</span>
+              <span class="cave-art-tag">立宗后可悟</span>
+            </div>
+          </article>
+        `;
+      }).join('');
+
+      return `
+        <section class="sect-found-card">
+          <div class="sect-found-head">
+            <div class="sect-found-title-wrap">
+              <div class="sect-emblem" aria-hidden="true">🏯</div>
+              <div>
+                <div class="cave-hero-title-row">
+                  <h3 class="serif">开宗立派 · 自立仙门</h3>
+                  <span class="cave-mult-pill mono">永久保底不随飞升重置</span>
+                </div>
+                <p class="cave-section-sub">广招五位内门弟子源源不断凝聚宗门道韵，参悟六大解放双手自动化法则！</p>
+              </div>
+            </div>
+            <span class="sect-found-status ${unlocked ? 'ready' : ''}">${statusText}</span>
+          </div>
+
+          <div class="sect-name-row">
+            <input
+              class="sect-name-input"
+              type="text"
+              maxlength="10"
+              value="${escapeHtml(this.draftSectName)}"
+              data-sect-name-input
+              placeholder="输入宗门名号（默认：${DEFAULT_SECT_NAME}）"
+              autocomplete="off"
+            />
+            <span class="cave-section-sub">选定宗门宗旨（立宗后随时免费切换）</span>
+          </div>
+
+          <div class="sect-doctrine-grid">${doctrineCardsHtml}</div>
+
+          <div class="sect-found-actions">
+            <p class="sect-doctrine-summary" style="--sect-accent:${selectedDoc.color}">
+              已选宗旨 · <strong>${selectedDoc.icon} ${selectedDoc.name}</strong>：${selectedDoc.summary}
+            </p>
+            <button class="act-btn gold sect-found-cta" type="button" data-cave-act="found-sect" ${!unlocked ? 'disabled' : ''}>
+              开宗立派 · 领 ${SECT_FOUND_WELCOME_DAOYUN} 道韵
+            </button>
+          </div>
+        </section>
+
+        <section class="cave-section">
+          <div class="cave-section-head">
+            <h4 class="serif">六大解放双手 · 道韵自动化法则预告</h4>
+            <span class="cave-section-sub">立宗后消耗宗门道韵永久参悟，彻底解放双手爽快挂机</span>
+          </div>
+          <div class="sect-law-grid">${lawsPreviewHtml}</div>
+        </section>
+      `;
+    }
+
+    const curDoc = SECT_DOCTRINES[sect.doctrine] ?? SECT_DOCTRINES.slack_sect;
+    const sectMult = safeDec(engine.stats.sectMult, 0).gt(0)
+      ? engine.stats.sectMult
+      : getSectPowerMult(sect);
+    const daoYunPerMin = safeDec(engine.stats.sectDaoYunPerMin, 0).gt(0)
+      ? engine.stats.sectDaoYunPerMin
+      : getSectDaoYunPerMin(sect, Math.max(save.maxFloor, save.ascensionBestFloor ?? 0));
+    const totalDiscLv = getSectTotalDiscipleLevels(sect);
+
+    const doctrineSwitcherHtml = SECT_DOCTRINE_ORDER.map((id: SectDoctrineId) => {
+      const d = SECT_DOCTRINES[id];
+      const active = sect.doctrine === id;
+      return `
+        <button class="sect-doctrine-chip ${active ? 'active' : ''}" type="button" data-sect-doctrine="${id}"
+                style="--doc-color:${d.color}">
+          <div class="sect-doc-head">
+            <span class="sect-doc-title"><span aria-hidden="true">${d.icon}</span>${d.name}</span>
+            <span class="sect-doc-tag">${active ? '生效中' : '切换'}</span>
+          </div>
+          <span class="sect-doc-desc">${d.summary}</span>
+        </button>
+      `;
+    }).join('');
+
+    const bulkBtnsHtml = BULK_OPTIONS.map(
+      (opt) => `
+        <button class="cave-bulk-btn ${this.sectBulkMode === opt.mode ? 'active' : ''}" type="button" data-cave-sect-bulk="${opt.mode}"
+                style="min-height:30px;min-width:36px;padding:5px 10px;display:inline-flex;align-items:center;justify-content:center;touch-action:manipulation">
+          ${opt.label}
+        </button>
+      `
+    ).join('');
+
+    const anyDiscAffordable = SECT_DISCIPLE_ORDER.some(
+      (id) => calcBulkDiscipleUpgrade(sect.disciples[id] ?? 0, daoYun, '1').canAfford
+    );
+
+    const discipleCardsHtml = SECT_DISCIPLE_ORDER.map((id: SectDiscipleId) => {
+      const def = SECT_DISCIPLES[id];
+      const lv = Math.max(0, Math.floor(sect.disciples[id] ?? 0));
+      const plan = calcBulkDiscipleUpgrade(lv, daoYun, this.sectBulkMode);
+      const countLabel = plan.count > 1 ? ` +${plan.count}` : '';
+      return `
+        <article class="sect-disciple-card" style="--disc-color:${def.color}">
+          <div class="sect-disc-head">
+            <span class="sect-disc-icon" aria-hidden="true">${def.icon}</span>
+            <div class="sect-disc-titles">
+              <div class="sect-disc-name-line">
+                <strong>${def.name}</strong>
+                <span class="sect-disc-title">${def.title}</span>
+              </div>
+              <span class="cave-art-tag">${def.desc}</span>
+            </div>
+            <span class="sect-disc-lv mono">Lv.${lv}</span>
+          </div>
+          <p class="sect-disc-buff">${def.effectPerLevelText}</p>
+          <div class="sect-disc-foot">
+            <span class="sect-disc-rate mono">基础道韵 +${formatNum(lv * def.daoYunPerLevel)}/分</span>
+            <button class="mini-act-btn ${plan.canAfford ? 'gold' : ''}" type="button"
+                    data-sect-disciple="${id}" ${!plan.canAfford || plan.count <= 0 ? 'disabled' : ''}>
+              培养${countLabel} · ${formatNum(plan.cost)} 道韵
+            </button>
+          </div>
+        </article>
+      `;
+    }).join('');
+
+    const lawCardsHtml = SECT_LAW_ORDER.map((id: SectLawId) => {
+      const law = SECT_LAWS[id];
+      const isUnlocked = sect.laws.includes(id);
+      const canAfford = !isUnlocked && daoYun.gte(law.costDaoYun);
+      return `
+        <article class="sect-law-card ${isUnlocked ? 'unlocked' : canAfford ? 'affordable' : ''}" style="--law-color:${law.color}">
+          <div class="sect-law-head">
+            <div class="sect-law-title">
+              <span class="sect-law-icon" aria-hidden="true">${law.icon}</span>
+              <strong>${law.name}</strong>
+            </div>
+            <span class="sect-law-tag">${isUnlocked ? '已生效' : law.tag}</span>
+          </div>
+          <p class="sect-law-desc">${law.desc}</p>
+          <div class="sect-law-foot">
+            <span class="sect-law-cost mono">${isUnlocked ? '永久生效' : `${formatNum(law.costDaoYun)} 道韵`}</span>
+            <button class="mini-act-btn ${isUnlocked ? 'primary active' : canAfford ? 'gold' : ''}" type="button"
+                    data-sect-law="${id}" ${isUnlocked || !canAfford ? 'disabled' : ''}>
+              ${isUnlocked ? '已参悟 ✓' : '参悟法则'}
+            </button>
+          </div>
+        </article>
+      `;
+    }).join('');
+
+    return `
+      <section class="cave-sect-banner" style="--sect-accent:${curDoc.color}">
+        <div class="sect-banner-top">
+          <div class="sect-banner-id">
+            <div class="sect-emblem" aria-hidden="true">${curDoc.icon}</div>
+            <div class="sect-banner-meta">
+              <div class="sect-name-row">
+                <input
+                  class="sect-name-input"
+                  type="text"
+                  maxlength="10"
+                  value="${escapeHtml(sect.name || DEFAULT_SECT_NAME)}"
+                  data-sect-name-input
+                  placeholder="宗门名号"
+                  autocomplete="off"
+                />
+                <button class="mini-act-btn gold" type="button" data-cave-act="rename-sect">改名</button>
+              </div>
+              <p class="sect-doctrine-summary">
+                <strong>${curDoc.name}</strong> · ${curDoc.summary}（一键免费切换）
+              </p>
+            </div>
+          </div>
+          <div class="sect-banner-stats mono">
+            <span class="sect-stat-pill daoyun">宗门道韵 ${formatNum(daoYun)}</span>
+            <span class="sect-stat-pill rate">+${formatNum(daoYunPerMin)}/分</span>
+            <span class="sect-stat-pill array">宗门大阵 ${formatMult(sectMult)}</span>
+          </div>
+        </div>
+        <div class="sect-doctrine-grid">${doctrineSwitcherHtml}</div>
+      </section>
+
+      <section class="cave-section">
+        <div class="cave-section-head">
+          <h4 class="serif">内门弟子 <span class="mono cave-slot-counter">总计 ${totalDiscLv} 重</span></h4>
+          <div class="sect-section-controls">
+            <button class="avg-upg-btn ${anyDiscAffordable ? 'ready' : ''}" type="button" data-cave-act="avg-disciples" ${!anyDiscAffordable ? 'disabled' : ''}>
+              一键均培全宗
+            </button>
+            <div class="cave-bulk-btns">${bulkBtnsHtml}</div>
+          </div>
+        </div>
+        <div class="sect-disciple-grid">${discipleCardsHtml}</div>
+      </section>
+
+      <section class="cave-section">
+        <div class="cave-section-head">
+          <h4 class="serif">解放双手 · 道韵自动化法则 <span class="mono cave-slot-counter">${sect.laws.length} / ${SECT_LAW_ORDER.length}</span></h4>
+          <span class="cave-section-sub">消耗宗门道韵永久参悟，全面接管巡山、玉简、副宝与秘库供奉</span>
+        </div>
+        <div class="sect-law-grid">${lawCardsHtml}</div>
+      </section>
     `;
   }
 }

@@ -27,12 +27,16 @@ import type {
   GearSetId,
   HeavenlyVowId,
   LoadoutPreset,
+  NatalArtifactId,
   NatalArtifactSave,
   NumberFormatMode,
   PetId,
   PlayerSkinId,
   RarityId,
   SaveData,
+  SectDiscipleId,
+  SectLawId,
+  SectSaveState,
   StatKey,
   StatModifier,
   TacticalElixirId,
@@ -43,10 +47,15 @@ import {
   CAVE_ARRAY_ORDER,
   createDefaultCaveAbode,
   createDefaultNatalArtifact,
+  createDefaultSectState,
+  DEFAULT_SECT_NAME,
   EXPEDITION_ZONE_ORDER,
   HEAVENLY_VOW_ORDER,
   INSCRIPTION_ORDER,
   NATAL_ARTIFACT_ORDER,
+  SECT_DISCIPLE_ORDER,
+  SECT_DOCTRINE_ORDER,
+  SECT_LAW_ORDER,
   TACTICAL_ELIXIR_ORDER,
 } from './worldSystems';
 
@@ -652,6 +661,23 @@ export function encodeCompactSaveV6(save: SaveData): string {
     Math.round(Math.max(0, Math.min(1, save.sfxVolume ?? 0.75)) * 100),
     Math.round(Math.max(0, Math.min(1, save.bgmVolume ?? 0.45)) * 100),
   ];
+  const sect = save.sect ?? createDefaultSectState();
+  const sectLawsMask = SECT_LAW_ORDER.reduce(
+    (mask, id, i) => mask | ((sect.laws ?? []).includes(id) ? 1 << i : 0),
+    0
+  );
+  const sectSubArtIdx = sect.subArtifactId
+    ? NATAL_ARTIFACT_ORDER.indexOf(sect.subArtifactId)
+    : -1;
+  const sectTuple = [
+    sect.founded ? 1 : 0,
+    sect.name || DEFAULT_SECT_NAME,
+    Math.max(0, SECT_DOCTRINE_ORDER.indexOf(sect.doctrine)),
+    decToSaveValue(sect.daoYun ?? 0),
+    trimTrailingZeros(SECT_DISCIPLE_ORDER.map((id) => sect.disciples?.[id] ?? 0)),
+    sectLawsMask,
+    sectSubArtIdx,
+  ];
   const worldTuple = [
     decToSaveValue(save.artifactEssence ?? 0),
     artTuple,
@@ -667,6 +693,7 @@ export function encodeCompactSaveV6(save: SaveData): string {
     buildLoadoutsTuple,
     activeBuildSlotEncoded,
     v9Tuple,
+    sectTuple,
   ];
 
   const payload: unknown[] = [
@@ -1004,6 +1031,39 @@ export function decodeCompactSaveV6(codeBody: string): Record<string, unknown> |
         }
       }
 
+      let sect: SectSaveState | undefined;
+      if (wt.length > 14 && Array.isArray(wt[14])) {
+        const st = wt[14] as unknown[];
+        const docIdx = Number(st[2]);
+        const discArr = Array.isArray(st[4]) ? (st[4] as number[]) : [];
+        const disciples = {} as Record<SectDiscipleId, number>;
+        SECT_DISCIPLE_ORDER.forEach((id, i) => {
+          disciples[id] = Math.max(0, Math.floor(Number(discArr[i]) || 0));
+        });
+        const lawMask = Number(st[5]) || 0;
+        const laws: SectLawId[] = [];
+        SECT_LAW_ORDER.forEach((id, i) => {
+          if (lawMask & (1 << i)) laws.push(id);
+        });
+        const subArtIdx = st.length > 6 ? Number(st[6]) : -1;
+        const subArtifactId: NatalArtifactId | null =
+          Number.isInteger(subArtIdx) && subArtIdx >= 0 && subArtIdx < NATAL_ARTIFACT_ORDER.length
+            ? NATAL_ARTIFACT_ORDER[subArtIdx]
+            : null;
+        sect = {
+          founded: Boolean(st[0]),
+          name: typeof st[1] === 'string' && st[1].trim() ? st[1].trim() : DEFAULT_SECT_NAME,
+          doctrine:
+            Number.isInteger(docIdx) && docIdx >= 0 && docIdx < SECT_DOCTRINE_ORDER.length
+              ? SECT_DOCTRINE_ORDER[docIdx]
+              : 'slack_sect',
+          daoYun: decFromSaveValue(st[3], 0),
+          disciples,
+          laws,
+          subArtifactId,
+        };
+      }
+
       worldFields = {
         artifactEssence,
         natalArtifact,
@@ -1023,6 +1083,7 @@ export function decodeCompactSaveV6(codeBody: string): Record<string, unknown> |
         ...(totalReforged !== undefined ? { totalReforged } : {}),
         ...(sfxVolume !== undefined ? { sfxVolume } : {}),
         ...(bgmVolume !== undefined ? { bgmVolume } : {}),
+        ...(sect !== undefined ? { sect } : {}),
       };
     }
 

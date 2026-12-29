@@ -1,4 +1,4 @@
-const CACHE_NAME = 'moyu-xiuxian-v090';
+const CACHE_NAME = 'moyu-xiuxian-v100';
 
 self.addEventListener('install', (event) => {
   event.waitUntil(self.skipWaiting());

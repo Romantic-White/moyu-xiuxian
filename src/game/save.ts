@@ -50,6 +50,9 @@ import type {
   PlayerSkinId,
   RarityId,
   SaveData,
+  SectDiscipleId,
+  SectLawId,
+  SectSaveState,
   StatKey,
   StatModifier,
   TacticalElixirId,
@@ -58,6 +61,8 @@ import type {
 import {
   createDefaultCaveAbode,
   createDefaultNatalArtifact,
+  createDefaultSectState,
+  DEFAULT_SECT_NAME,
   ENCOUNTER_BY_ID,
   ENCOUNTER_INTERVAL_SEC,
   EXPEDITION_ZONES,
@@ -69,6 +74,9 @@ import {
   isValidHeavenlyVowId,
   isValidInscriptionId,
   isValidNatalArtifactId,
+  isValidSectDoctrineId,
+  isValidSectLawId,
+  SECT_DISCIPLE_ORDER,
   TACTICAL_ELIXIR_ORDER,
 } from './worldSystems';
 
@@ -252,6 +260,7 @@ export function createInitialSave(): SaveData {
     completedVows: [],
     buildLoadouts: [null, null, null],
     activeBuildSlot: null,
+    sect: createDefaultSectState(),
     numberFormat: 'zh',
     lastSavedAt: now,
     createdAt: now,
@@ -884,6 +893,47 @@ function sanitizeSave(raw: unknown): SaveData {
       ? rawActiveBuildSlot
       : null;
 
+  // V1.0 开宗立派字段清洗（100% 向后兼容旧存档）
+  const defaultSect = createDefaultSectState();
+  const rawSect =
+    obj.sect && typeof obj.sect === 'object' ? (obj.sect as Partial<SectSaveState>) : undefined;
+  const sectFounded = Boolean(rawSect?.founded);
+  const rawSectName = typeof rawSect?.name === 'string' ? rawSect.name.trim().slice(0, 12) : '';
+  const sectName = rawSectName.length > 0 ? rawSectName : DEFAULT_SECT_NAME;
+  const sectDoctrine = isValidSectDoctrineId(rawSect?.doctrine)
+    ? rawSect.doctrine
+    : defaultSect.doctrine;
+  const sectDaoYun = decFloor(decFromSaveValue(rawSect?.daoYun, 0));
+  const cleanDisciples = { ...defaultSect.disciples };
+  const rawDisciples = rawSect?.disciples as Partial<Record<SectDiscipleId, unknown>> | undefined;
+  for (const did of SECT_DISCIPLE_ORDER) {
+    cleanDisciples[did] = safeInt(rawDisciples?.[did], 0, 0, INFINITE_UPGRADE_CAP);
+  }
+  const sectLawSet = new Set<SectLawId>();
+  if (Array.isArray(rawSect?.laws)) {
+    for (const lid of rawSect.laws) {
+      if (isValidSectLawId(lid)) sectLawSet.add(lid);
+    }
+  }
+  const sectLaws = Array.from(sectLawSet);
+  const rawSubArt = rawSect?.subArtifactId;
+  const subArtifactId =
+    sectFounded &&
+    sectLaws.includes('dual_artifact') &&
+    isValidNatalArtifactId(rawSubArt) &&
+    rawSubArt !== natalArtifact.id
+      ? rawSubArt
+      : null;
+  const sect: SectSaveState = {
+    founded: sectFounded,
+    name: sectName,
+    doctrine: sectDoctrine,
+    daoYun: sectDaoYun,
+    disciples: cleanDisciples,
+    laws: sectLaws,
+    subArtifactId,
+  };
+
   const rawDaoName = typeof obj.daoName === 'string' ? obj.daoName.trim().slice(0, 10) : '';
   const daoName = rawDaoName.length > 0 ? rawDaoName : fresh.daoName;
   const sanitizeVolume = (val: unknown, fallback: number): number => {
@@ -971,6 +1021,7 @@ function sanitizeSave(raw: unknown): SaveData {
     completedVows,
     buildLoadouts,
     activeBuildSlot,
+    sect,
     createdAt,
   };
 
@@ -1056,6 +1107,9 @@ export function writeSave(save: SaveData, preserveTimestamp = false): void {
     save.herbs = decFloor(safeDec(save.herbs, 0));
     if (save.artifactEssence !== undefined) {
       save.artifactEssence = decFloor(safeDec(save.artifactEssence, 0));
+    }
+    if (save.sect) {
+      save.sect.daoYun = decFloor(safeDec(save.sect.daoYun, 0));
     }
     if (!preserveTimestamp) {
       save.lastSavedAt = Date.now();

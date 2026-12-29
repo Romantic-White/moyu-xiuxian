@@ -299,6 +299,11 @@ export class BossKeyView {
 
     // 8. 后台守护进程 SLA 巡航
     const stealthActions = save.stealthActions ?? 0;
+    const sectFounded = Boolean(save.sect?.founded);
+    const sectLawsCount = Array.isArray(save.sect?.laws) ? save.sect.laws.length : 0;
+    const orgTelemetryNote = sectFounded
+      ? `组织效能：已建制 5 席 · ${sectLawsCount}/6 自动化脚本上线`
+      : '';
     const slaProgress =
       totalStealthSec >= 3600
         ? 100
@@ -409,8 +414,11 @@ export class BossKeyView {
         progress: slaProgress,
         status: '稳定运行',
         statusTone: 'green',
-        milestone:
-          stealthActions > 0
+        milestone: orgTelemetryNote
+          ? stealthActions > 0
+            ? `${orgTelemetryNote} · 静默变更 ${stealthActions} 次`
+            : orgTelemetryNote
+          : stealthActions > 0
             ? `静默变更 ${stealthActions} 次 · 算力 ${formatNum(stats.combatPower)}`
             : '零告警运行中',
         updated: '实时',
@@ -509,6 +517,8 @@ export class BossKeyView {
 
     // 4 张实时 KPI 卡片
     const secStr = String(stealthSec).padStart(2, '0');
+    const stealthPct =
+      save.sect?.founded && save.sect.doctrine === 'slack_sect' ? 30 : 15;
     this.kpisEl.innerHTML = `
       <div class="boss-kpi">
         <span class="boss-kpi-label">当前冲刺阶段</span>
@@ -528,7 +538,7 @@ export class BossKeyView {
       <div class="boss-kpi">
         <span class="boss-kpi-label">静心专注时长</span>
         <strong class="boss-kpi-val mono">${stealthMin}m ${secStr}s</strong>
-        <span class="boss-kpi-sub up">专注效率加成 +15% · 稳定运行</span>
+        <span class="boss-kpi-sub up">专注效率加成 +${stealthPct}% · 稳定运行</span>
       </div>
     `;
 
