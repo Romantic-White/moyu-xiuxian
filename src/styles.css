@@ -766,8 +766,8 @@ button:disabled {
 
 .canvas-wrap {
   width: 100%;
-  flex: 1 1 auto;
-  min-height: 170px;
+  flex: 1 1 0;
+  min-height: 110px;
   position: relative;
   background: #0d161a;
 }
@@ -781,6 +781,7 @@ button:disabled {
 
 /* ===== 底部战斗 HUD ===== */
 .stage-hud {
+  flex: 0 0 auto;
   display: grid;
   grid-template-columns: 1fr 1px 1fr;
   gap: 14px;
@@ -794,6 +795,7 @@ button:disabled {
 }
 
 .hud-side {
+  min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -803,7 +805,8 @@ button:disabled {
   display: flex;
   justify-content: space-between;
   align-items: baseline;
-  gap: 8px;
+  gap: 6px;
+  min-width: 0;
 }
 
 .bar-label {
@@ -811,12 +814,17 @@ button:disabled {
   font-weight: 600;
   color: var(--ink-secondary);
   letter-spacing: 0.04em;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .bar-val {
   font-size: 11.5px;
   font-weight: 600;
   color: var(--ink-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .bar-track {
@@ -8146,12 +8154,22 @@ button:disabled {
     grid-template-columns: repeat(12, minmax(0, 1fr));
     gap: 5px;
   }
-  .top-controls .feature-btn {
-    grid-column: span 4;
+  .top-controls .tower-btn {
+    grid-column: span 6;
+    order: 1;
+  }
+  .top-controls .talent-btn {
+    grid-column: span 6;
+    order: 2;
+  }
+  .top-controls .feature-btn:not(.tower-btn):not(.talent-btn) {
+    grid-column: span 3;
+    order: 3;
   }
   .top-controls .icon-btn:not(.feature-btn),
   .top-controls .boss-trigger-btn {
     grid-column: span 4;
+    order: 4;
   }
   .top-controls .icon-btn,
   .top-controls .boss-trigger-btn {
@@ -10799,8 +10817,20 @@ button:disabled {
     gap: 6px;
   }
   .stage-hud {
-    padding: 8px 10px;
-    gap: 10px;
+    padding: 6px 8px;
+    gap: 7px;
+  }
+  .qi-row {
+    gap: 4px;
+  }
+  .bar-val {
+    font-size: 10.5px;
+  }
+  .break-btn,
+  .auto-break-btn {
+    padding: 3px 6px;
+    font-size: 11px;
+    white-space: nowrap;
   }
   .skill-strip {
     gap: 5px;
@@ -10954,7 +10984,8 @@ button:disabled {
     gap: 5px;
   }
   .canvas-wrap {
-    min-height: 128px;
+    flex: 1 1 0;
+    min-height: 110px;
   }
   .stage-hud {
     padding: 6px 10px;
@@ -11175,10 +11206,10 @@ button:disabled {
   }
   .top-controls .icon-btn,
   .top-controls .boss-trigger-btn {
-    flex: 1 1 calc(20% - 6px);
-    min-width: 82px;
+    flex: 1 0 auto;
+    min-width: 72px;
     justify-content: center;
-    padding: 5px 8px;
+    padding: 5px 9px;
     font-size: 12.5px;
     min-height: 32px;
   }
@@ -11593,66 +11624,66 @@ button:disabled {
     display: grid;
   }
   .topbar {
-    padding: 3px 8px;
-    gap: 4px 6px;
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    overflow-y: hidden;
-    scrollbar-width: none;
-    -webkit-overflow-scrolling: touch;
+    padding: 3px 6px;
+    gap: 3px 5px;
+    flex-wrap: wrap;
+    overflow: visible;
     border-radius: 9px;
   }
-  .topbar::-webkit-scrollbar {
-    display: none;
-  }
   .brand {
-    gap: 5px;
+    gap: 4px;
     flex: 0 0 auto;
   }
   .brand-seal {
-    width: 24px;
-    height: 24px;
-    font-size: 14px;
+    width: 22px;
+    height: 22px;
+    font-size: 13px;
     border-radius: 5px;
   }
-  .brand-copy h1 {
-    font-size: 14px;
+  .brand-copy {
+    display: none;
   }
   .top-metrics {
     width: auto;
-    flex: 0 0 auto;
+    flex: 1 1 auto;
     display: flex;
     flex-wrap: nowrap;
+    justify-content: flex-end;
     gap: 4px;
+    min-width: 0;
+    overflow: hidden;
   }
   .metric-chip {
-    padding: 2px 6px;
+    padding: 1.5px 5px;
     gap: 3px;
-    flex: 0 0 auto;
+    flex: 0 1 auto;
+    min-width: 0;
   }
   .metric-k {
-    font-size: 10px;
+    font-size: 9.5px;
   }
   .metric-v {
-    font-size: 11px;
+    font-size: 10.5px;
   }
   .top-controls {
-    width: auto;
-    flex: 0 0 auto;
+    width: 100%;
+    flex: 1 0 100%;
     display: flex;
     flex-wrap: nowrap;
+    justify-content: space-between;
     gap: 3px;
-    margin-left: auto;
-    padding-top: 0;
-    border-top: none;
+    margin-left: 0;
+    padding-top: 2px;
+    border-top: 1px solid rgba(212, 186, 132, 0.1);
   }
   .top-controls .icon-btn,
   .top-controls .boss-trigger-btn {
-    flex: 0 0 auto;
+    flex: 1 1 auto;
+    justify-content: center;
     min-width: 0;
-    min-height: 24px;
-    padding: 2px 6px;
-    font-size: 11px;
+    min-height: 22px;
+    padding: 2px 4px;
+    font-size: 10.5px;
     gap: 3px;
   }
   .boss-trigger-btn .kbd {
@@ -11710,8 +11741,8 @@ button:disabled {
     padding-right: 0;
   }
   .stage-topbar {
-    padding: 3px 7px;
-    gap: 4px 6px;
+    padding: 2px 6px;
+    gap: 4px;
     flex-wrap: nowrap;
   }
   .realm-loc {
@@ -11719,41 +11750,48 @@ button:disabled {
     width: auto;
     gap: 4px;
     flex-wrap: nowrap;
+    min-width: 0;
     overflow: hidden;
+  }
+  .realm-eco-pill {
+    display: none;
   }
   .realm-name {
-    font-size: 12.5px;
+    font-size: 11.5px;
     white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    flex-shrink: 0;
   }
   .floor-num {
-    font-size: 11.5px;
+    font-size: 11px;
     padding: 1px 4px;
+    white-space: nowrap;
+    flex-shrink: 0;
   }
   .step-btn {
-    width: 19px;
-    height: 19px;
+    width: 17px;
+    height: 17px;
   }
   .wave-badge {
-    font-size: 10.5px;
-    padding: 1px 6px;
+    font-size: 10px;
+    padding: 1px 5px;
+    white-space: nowrap;
   }
   .stage-controls,
   .stage-controls.in-trial {
     width: auto;
     display: flex;
     flex-wrap: nowrap;
-    gap: 4px;
+    flex-shrink: 0;
+    gap: 3px;
   }
   .pill-toggle,
   .pill-boss {
-    padding: 3px 6px;
-    font-size: 10.5px;
-    min-height: 24px;
+    padding: 2px 5px;
+    font-size: 10px;
+    min-height: 22px;
   }
   .stage-status-strip {
-    padding: 2px 7px;
+    padding: 2px 6px;
     gap: 4px;
   }
   .status-vow-pill,
@@ -11762,76 +11800,88 @@ button:disabled {
     padding: 1px 6px;
   }
   .canvas-wrap {
-    flex: 1 1 auto;
-    min-height: 112px;
+    flex: 1 1 0;
+    min-height: 76px;
     height: auto;
   }
   .stage-hud {
+    flex: 0 0 auto;
     grid-template-columns: 1fr 1px 1fr;
-    padding: 4px 7px;
-    gap: 6px;
+    padding: 3px 6px;
+    gap: 5px;
   }
   .hud-divider {
     height: auto;
   }
   .hud-side {
-    gap: 3px;
+    gap: 2px;
   }
   .bar-label,
   .bar-val,
   .enemy-sub,
   .dps-val {
-    font-size: 10px;
+    font-size: 9.5px;
   }
   .enemy-name {
-    font-size: 12px;
+    font-size: 11px;
   }
   .bar-track {
-    height: 8px;
+    height: 6.5px;
   }
   .qi-row {
-    gap: 5px;
+    gap: 3px;
     margin-top: 0;
+    min-width: 0;
+  }
+  .qi-bar-col {
+    min-width: 0;
+    overflow: hidden;
+  }
+  .dps-val {
+    white-space: nowrap;
+    flex-shrink: 0;
   }
   .break-btn {
-    min-height: 24px;
-    padding: 2px 7px;
-    font-size: 10.5px;
+    min-height: 20px;
+    padding: 1px 4px;
+    font-size: 9.5px;
+    flex-shrink: 0;
   }
   .break-main {
-    font-size: 10.5px;
+    font-size: 9.5px;
   }
   .break-sub {
-    font-size: 9px;
+    font-size: 8.5px;
   }
   .auto-break-btn {
-    padding: 3px 6px;
-    font-size: 10px;
+    padding: 1px 4px;
+    font-size: 9px;
+    flex-shrink: 0;
   }
   .skill-strip {
     grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 3px;
+    gap: 2px;
   }
   .skill-pill {
-    padding: 3px 4px;
-    gap: 4px;
-    border-radius: 6px;
+    padding: 2px 4px;
+    gap: 3px;
+    border-radius: 5px;
   }
   .skill-icon-wrap {
-    width: 18px;
-    height: 18px;
-    flex: 0 0 18px;
+    width: 16px;
+    height: 16px;
+    flex: 0 0 16px;
     border-radius: 4px;
   }
   .skill-icon-wrap svg {
-    width: 11px;
-    height: 11px;
+    width: 10px;
+    height: 10px;
   }
   .skill-pill-name {
-    font-size: 10px;
+    font-size: 9.5px;
   }
   .skill-pill-meta {
-    font-size: 9.5px;
+    display: none;
   }
   .skill-key {
     display: none;
