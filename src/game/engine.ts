@@ -679,6 +679,30 @@ export class GameEngine {
     this.emitState();
   }
 
+  toggleDisableShake(): boolean {
+    const next = !this.save.disableShake;
+    this.save.disableShake = next;
+    this.scheduleSave();
+    this.emitState();
+    return next;
+  }
+
+  toggleDisableFloatingText(): boolean {
+    const next = !this.save.disableFloatingText;
+    this.save.disableFloatingText = next;
+    this.scheduleSave();
+    this.emitState();
+    return next;
+  }
+
+  toggleDisableBanners(): boolean {
+    const next = !this.save.disableBanners;
+    this.save.disableBanners = next;
+    this.scheduleSave();
+    this.emitState();
+    return next;
+  }
+
   reforgeEquippedAffix(
     slot: EquipSlot,
     affixIndex: number

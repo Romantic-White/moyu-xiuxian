@@ -680,15 +680,27 @@ export class BattleCanvas {
     }
   }
 
+  private isShakeDisabled(): boolean {
+    return this.isPowerSaver() || Boolean(this.engine.save.disableShake);
+  }
+
+  private isFloatingTextDisabled(): boolean {
+    return Boolean(this.engine.save.disableFloatingText);
+  }
+
+  private isBannersDisabled(): boolean {
+    return Boolean(this.engine.save.disableBanners);
+  }
+
   private triggerHitStop(duration: number, bypassCooldown = false): void {
-    if (this.isPowerSaver()) return;
+    if (this.isShakeDisabled()) return;
     if (!bypassCooldown && this.hitStopCooldown > 0) return;
     this.hitStopTimer = Math.min(0.065, Math.max(this.hitStopTimer, duration));
     this.hitStopCooldown = Math.max(this.hitStopCooldown, 0.18);
   }
 
   private addCameraKick(traumaDelta: number, kickX = 0, kickY = 0, floorTrauma = 0): void {
-    if (this.isPowerSaver()) return;
+    if (this.isShakeDisabled()) return;
     this.shakeTrauma = Math.min(1, Math.max(floorTrauma, this.shakeTrauma + traumaDelta));
     if (kickX !== 0) {
       this.impactKickX = Math.max(-10, Math.min(10, this.impactKickX + kickX));
@@ -711,6 +723,7 @@ export class BattleCanvas {
       maxLife?: number;
     }
   ): void {
+    if (this.isFloatingTextDisabled()) return;
     const lane: FloatingTextLane = opts?.lane ?? 'damage';
     const isCrit = Boolean(opts?.isCrit);
     const isTitle = Boolean(opts?.isTitle);
@@ -1907,8 +1920,8 @@ export class BattleCanvas {
         this.tribulationBoltAccum = 0;
         this.tribulationLabel = ev.label ?? '大境突破';
         this.breakthroughFlash = 1;
-        this.shakeTrauma = powerSaver ? 0 : 0.9;
-        this.hitStopTimer = powerSaver ? 0 : 0.05;
+        this.shakeTrauma = this.isShakeDisabled() ? 0 : 0.9;
+        this.hitStopTimer = this.isShakeDisabled() ? 0 : 0.05;
         if (!powerSaver) {
           this.skyPortals.push({
             x: p.x,
@@ -2249,9 +2262,9 @@ export class BattleCanvas {
       }
     }
 
-    // 真实微定帧（hit-stop）：仅冻结精灵冲刺/后坐与粒子推进，保持高频震屏微颤，打击感沉稳不掉帧
+    // 真实微定帧（hit-stop）：省电模式或关闭抖动时完全跳过定帧，保证极致流畅
     let simDt = dt;
-    if (powerSaver) {
+    if (this.isShakeDisabled()) {
       this.hitStopTimer = 0;
       this.shakeTrauma = 0;
       this.impactKickX = 0;
@@ -2515,10 +2528,23 @@ export class BattleCanvas {
         )
       : getSecretRealmTheme(this.engine.save.floor);
 
+    const noShake = this.isShakeDisabled();
+    const noText = this.isFloatingTextDisabled();
+    const noBanners = this.isBannersDisabled();
+    if (noShake) {
+      this.shakeTrauma = 0;
+      this.hitStopTimer = 0;
+      this.impactKickX = 0;
+      this.impactKickY = 0;
+    }
+    if (noText && this.texts.length > 0) {
+      this.texts.length = 0;
+    }
+
     ctx.save();
-    // 多频衰减创伤震屏 + 轻微旋转 + 受击定向水平推冲（省电模式零抖动）
+    // 多频衰减创伤震屏 + 轻微旋转 + 受击定向水平推冲（省电模式或关闭抖动时零抖动）
     if (
-      !powerSaver &&
+      !noShake &&
       (this.shakeTrauma > 0.004 || Math.abs(this.impactKickX) > 0.1 || Math.abs(this.impactKickY) > 0.1)
     ) {
       const t = this.shakeClock;
@@ -2584,7 +2610,7 @@ export class BattleCanvas {
 
     // 历练循环 / 推图跨层水墨卷轴过渡横幅
     const transTimer = this.engine.runtime.floorTransitionTimer ?? 0;
-    if (ch && (ch.respawnTimer ?? 0) > 0) {
+    if (!noBanners && ch && (ch.respawnTimer ?? 0) > 0) {
       const rem = ch.respawnTimer ?? 0;
       const ratio = Math.max(0, Math.min(1, 1 - rem / 1.0));
       this.drawInkScrollBanner(
@@ -2597,7 +2623,7 @@ export class BattleCanvas {
         ratio,
         Boolean(ch.autoNext)
       );
-    } else if (!ch && transTimer > 0 && this.engine.runtime.floorTransitionMode !== 'wave') {
+    } else if (!noBanners && !ch && transTimer > 0 && this.engine.runtime.floorTransitionMode !== 'wave') {
       const transMode = this.engine.runtime.floorTransitionMode;
       const leapDelta = this.engine.runtime.lastLeapDelta ?? 0;
       const isLeap = transMode === 'leap' && leapDelta > 1;
@@ -2619,17 +2645,19 @@ export class BattleCanvas {
     }
 
     // 妖王 / 古神 / 镇妖至尊降临书法卷轴横幅
-    if (this.bossBanner) {
+    if (!noBanners && this.bossBanner) {
       this.drawBossEntranceBanner(w, h, powerSaver);
     }
 
     // V0.9 九重紫霄天劫书法卷轴横幅
-    if (this.tribulationStormTimer > 0) {
+    if (!noBanners && this.tribulationStormTimer > 0) {
       this.drawTribulationBanner(w, h, powerSaver);
     }
 
     // 分车道防重叠飘字（伤害弧线 / 右上角奖励带 / 状态提示）
-    this.drawFloatingTexts();
+    if (!noText) {
+      this.drawFloatingTexts();
+    }
 
     ctx.restore();
   }

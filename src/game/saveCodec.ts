@@ -654,12 +654,17 @@ export function encodeCompactSaveV6(save: SaveData): string {
     save.activeBuildSlot === 0 || save.activeBuildSlot === 1 || save.activeBuildSlot === 2
       ? save.activeBuildSlot
       : -1;
+  const battlePerfMask =
+    (save.disableShake ? 1 : 0) |
+    (save.disableFloatingText ? 2 : 0) |
+    (save.disableBanners ? 4 : 0);
   const v9Tuple = [
     save.bgmEnabled ? 1 : 0,
     save.guideDismissed ? 1 : 0,
     Math.max(0, Math.floor(save.totalReforged ?? 0)),
     Math.round(Math.max(0, Math.min(1, save.sfxVolume ?? 0.75)) * 100),
     Math.round(Math.max(0, Math.min(1, save.bgmVolume ?? 0.45)) * 100),
+    battlePerfMask,
   ];
   const sect = save.sect ?? createDefaultSectState();
   const sectLawsMask = SECT_LAW_ORDER.reduce(
@@ -1018,6 +1023,9 @@ export function decodeCompactSaveV6(codeBody: string): Record<string, unknown> |
       let totalReforged: number | undefined;
       let sfxVolume: number | undefined;
       let bgmVolume: number | undefined;
+      let disableShake: boolean | undefined;
+      let disableFloatingText: boolean | undefined;
+      let disableBanners: boolean | undefined;
       if (wt.length > 13 && Array.isArray(wt[13])) {
         const v9 = wt[13] as unknown[];
         bgmEnabled = Boolean(v9[0]);
@@ -1028,6 +1036,12 @@ export function decodeCompactSaveV6(codeBody: string): Record<string, unknown> |
         }
         if (v9.length > 4 && Number.isFinite(Number(v9[4]))) {
           bgmVolume = Math.max(0, Math.min(1, Number(v9[4]) / 100));
+        }
+        if (v9.length > 5 && Number.isFinite(Number(v9[5]))) {
+          const perfMask = Math.max(0, Math.floor(Number(v9[5]) || 0));
+          disableShake = Boolean(perfMask & 1);
+          disableFloatingText = Boolean(perfMask & 2);
+          disableBanners = Boolean(perfMask & 4);
         }
       }
 
@@ -1083,6 +1097,9 @@ export function decodeCompactSaveV6(codeBody: string): Record<string, unknown> |
         ...(totalReforged !== undefined ? { totalReforged } : {}),
         ...(sfxVolume !== undefined ? { sfxVolume } : {}),
         ...(bgmVolume !== undefined ? { bgmVolume } : {}),
+        ...(disableShake !== undefined ? { disableShake } : {}),
+        ...(disableFloatingText !== undefined ? { disableFloatingText } : {}),
+        ...(disableBanners !== undefined ? { disableBanners } : {}),
         ...(sect !== undefined ? { sect } : {}),
       };
     }

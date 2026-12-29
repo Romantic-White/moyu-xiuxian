@@ -3939,7 +3939,7 @@ export class AppView {
       const redeemedCnt = s.redeemedCodes?.length ?? 0;
       const sfxVolPct = Math.round((s.sfxVolume ?? 0.75) * 100);
       const bgmVolPct = Math.round((s.bgmVolume ?? 0.45) * 100);
-      return `save#${fmt}#${Boolean(s.powerSaver)}#${s.daoName}#${Boolean(s.soundEnabled)}#${Boolean(s.bgmEnabled)}#${sfxVolPct}#${bgmVolPct}#${redeemedCnt}#${this.saveToast}#${this.redeemFeedback?.text ?? ''}`;
+      return `save#${fmt}#${Boolean(s.powerSaver)}#${Boolean(s.disableShake)}#${Boolean(s.disableFloatingText)}#${Boolean(s.disableBanners)}#${s.daoName}#${Boolean(s.soundEnabled)}#${Boolean(s.bgmEnabled)}#${sfxVolPct}#${bgmVolPct}#${redeemedCnt}#${this.saveToast}#${this.redeemFeedback?.text ?? ''}`;
     }
     return 'none';
   }
@@ -4219,7 +4219,7 @@ export class AppView {
           <div class="modal-card" data-save-modal>
             <div class="modal-head-row">
               <h2 class="serif">设置</h2>
-              <span class="version-tag mono">V1.0.0 · by Romantic-White</span>
+              <span class="version-tag mono">V1.0.1 · by Romantic-White</span>
             </div>
 
             <div class="settings-card-group">
@@ -4272,7 +4272,8 @@ export class AppView {
 
             <div class="settings-card-group">
               <div class="settings-group-title">
-                <span>显示与省电</span>
+                <span>画面与流畅度</span>
+                <span class="settings-group-sub">卡顿时可关闭抖动、飘字与横幅</span>
               </div>
               <div class="setting-row">
                 <span class="setting-label">数值单位</span>
@@ -4288,13 +4289,35 @@ export class AppView {
               <div class="setting-preview mono">预览：${formatNum(12500)} / ${formatNum(384000000)} / ${formatNum(9.2e15)}</div>
 
               <div class="setting-row">
+                <span class="setting-label">战斗画面抖动</span>
+                <div class="setting-pills" role="group">
+                  <button class="setting-pill ${!save.disableShake ? 'active' : ''}" type="button" data-opt-shake="on">开启</button>
+                  <button class="setting-pill ${save.disableShake ? 'active' : ''}" type="button" data-opt-shake="off">关闭</button>
+                </div>
+              </div>
+              <div class="setting-row">
+                <span class="setting-label">战斗伤害飘字</span>
+                <div class="setting-pills" role="group">
+                  <button class="setting-pill ${!save.disableFloatingText ? 'active' : ''}" type="button" data-opt-text="on">开启</button>
+                  <button class="setting-pill ${save.disableFloatingText ? 'active' : ''}" type="button" data-opt-text="off">关闭</button>
+                </div>
+              </div>
+              <div class="setting-row">
+                <span class="setting-label">妖王与过场横幅</span>
+                <div class="setting-pills" role="group">
+                  <button class="setting-pill ${!save.disableBanners ? 'active' : ''}" type="button" data-opt-banner="on">开启</button>
+                  <button class="setting-pill ${save.disableBanners ? 'active' : ''}" type="button" data-opt-banner="off">关闭</button>
+                </div>
+              </div>
+
+              <div class="setting-row">
                 <span class="setting-label">挂机省电模式</span>
                 <div class="setting-pills" role="group">
                   <button class="setting-pill ${!powerSaverOn ? 'active' : ''}" type="button" data-power-saver="off">标准</button>
                   <button class="setting-pill ${powerSaverOn ? 'active' : ''}" type="button" data-power-saver="on">省电 (15fps)</button>
                 </div>
               </div>
-              <div class="setting-preview">${powerSaverOn ? '已开启：画布降至 15fps 并简化粒子特效，适合手机长时间挂机' : '开启后将画布降至 15fps 并简化粒子特效，减少手机发热耗电'}</div>
+              <div class="setting-preview">${powerSaverOn ? '已开启：画布降至 15fps 并简化粒子特效，适合手机长时间挂机' : '高频高攻速卡顿时建议关闭「画面抖动」与「伤害飘字」，或开启省电模式'}</div>
             </div>
 
             <div class="settings-card-group redeem-section">
@@ -4473,6 +4496,36 @@ export class AppView {
             this.playUiSfx('click');
             this.lastModalSig = '';
             this.engine.togglePowerSaver();
+          }
+        });
+      });
+      this.modalHostEl.querySelectorAll<HTMLButtonElement>('[data-opt-shake]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const wantDisable = btn.dataset.optShake === 'off';
+          if (Boolean(this.engine.save.disableShake) !== wantDisable) {
+            this.playUiSfx('click');
+            this.lastModalSig = '';
+            this.engine.toggleDisableShake();
+          }
+        });
+      });
+      this.modalHostEl.querySelectorAll<HTMLButtonElement>('[data-opt-text]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const wantDisable = btn.dataset.optText === 'off';
+          if (Boolean(this.engine.save.disableFloatingText) !== wantDisable) {
+            this.playUiSfx('click');
+            this.lastModalSig = '';
+            this.engine.toggleDisableFloatingText();
+          }
+        });
+      });
+      this.modalHostEl.querySelectorAll<HTMLButtonElement>('[data-opt-banner]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const wantDisable = btn.dataset.optBanner === 'off';
+          if (Boolean(this.engine.save.disableBanners) !== wantDisable) {
+            this.playUiSfx('click');
+            this.lastModalSig = '';
+            this.engine.toggleDisableBanners();
           }
         });
       });

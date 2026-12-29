@@ -543,6 +543,9 @@ export interface SaveData {
   guideDismissed?: boolean;
   totalReforged?: number;
   powerSaver?: boolean; // 手机挂机省电模式（15fps + 简化特效）
+  disableShake?: boolean; // 关闭战斗画面抖动与微顿帧
+  disableFloatingText?: boolean; // 关闭战斗飘字（伤害/回血/掉宝/状态文字，提升流畅度）
+  disableBanners?: boolean; // 关闭妖王降临、重整妖潮与天劫过场横幅
   activeSkin?: PlayerSkinId; // 当前穿戴道尊法相皮肤
   unlockedSkins?: PlayerSkinId[]; // 已解锁皮肤清单（解锁即永久生效收藏加成）
   achievements?: string[]; // 已达成成就 ID 列表
