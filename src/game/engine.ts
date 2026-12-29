@@ -13,6 +13,7 @@ import {
   calcAscensionStartFloor,
   computeAndApplyOfflineProgress,
   getAscensionLeapCap,
+  getSalvageEssenceValue,
   previewAutoSalvage,
   shouldStartFloorAtBoss,
   spawnHerbTrialWave,
@@ -34,9 +35,11 @@ import {
   ELEMENT_ROOT_ORDER,
   ELEMENT_ROOTS,
   ELEMENT_SYNERGY_MAP,
+  floorEconScale,
   GEAR_SETS,
   getBagExpandCost,
   getBreakthroughConfig,
+  getFieldMobHerb,
   getForgeCost,
   getHerbTrialConfig,
   getHuntTrialConfig,
@@ -76,16 +79,19 @@ import {
 import { createStarterWeapon, generateEquipment, getSalvageValue } from './loot';
 import {
   canAddWithinBudgetDec,
+  D,
+  Decimal,
   decAdd,
+  decFloor,
   decMax,
   decMin,
+  decMul,
   decRatio,
   decRound,
   decSub,
   ONE,
   safeDec,
   ZERO,
-  type Decimal,
 } from './mathSafe';
 import { findRedeemCode, normalizeRedeemCode } from './redeemCodes';
 import {
@@ -111,7 +117,9 @@ import {
 } from './talents';
 import type {
   ActiveSkillId,
+  ArtifactInscriptionId,
   AutoSalvageConfig,
+  CaveArrayFocus,
   ChallengeMode,
   CombatLogEntry,
   ComputedStats,
@@ -119,8 +127,11 @@ import type {
   ElementRootId,
   EquipSlot,
   EquipmentItem,
+  ExpeditionZoneId,
   GearSetId,
+  HeavenlyVowId,
   LoadoutPreset,
+  NatalArtifactId,
   NumberFormatMode,
   PetId,
   PillId,
@@ -128,9 +139,43 @@ import type {
   RuntimeState,
   SaveData,
   SkillId,
+  TacticalElixirId,
+  TempBuffState,
   TrialRunMode,
   VisualEvent,
 } from './types';
+import {
+  ARTIFACT_INSCRIPTIONS,
+  calcBulkArtifactUpgrade,
+  calcBulkCaveVeinUpgrade,
+  calcVowStartFloor,
+  calcVowTargetFloor,
+  CAVE_ARRAYS,
+  createDefaultCaveAbode,
+  createDefaultNatalArtifact,
+  ENCOUNTER_BY_ID,
+  ENCOUNTER_INTERVAL_SEC,
+  EXPEDITION_ZONES,
+  getArtifactRealmTier,
+  getArtifactUpgradeCost,
+  getCaveVeinCost,
+  getElixirBrewCost,
+  hasCompletedVow,
+  HEAVENLY_VOWS,
+  isValidCaveArrayFocus,
+  isValidExpeditionZoneId,
+  isValidHeavenlyVowId,
+  isValidInscriptionId,
+  isValidNatalArtifactId,
+  isValidTacticalElixirId,
+  NATAL_ARTIFACTS,
+  pickRandomEncounter,
+  summarizeTempBuffs,
+  TACTICAL_ELIXIR_ORDER,
+  TACTICAL_ELIXIRS,
+  type EncounterDef,
+  type WorldBulkMode,
+} from './worldSystems';
 
 type StateListener = () => void;
 type VisualListener = (ev: VisualEvent) => void;
@@ -149,6 +194,10 @@ export interface NavigationBadges {
   ascensionReady: boolean;
   ascensionPoints: number;
   ascensionIsRecord: boolean;
+  encounterSlips: number;
+  expeditionsReady: number;
+  artifactReady: boolean;
+  caveReady: boolean;
 }
 
 export class GameEngine {
@@ -175,6 +224,7 @@ export class GameEngine {
   private intervalId: number | null = null;
   private disguised = false;
   private stealthSessionSec = 0;
+  private lastMilestoneFloor = 0;
   private stoneAvgCache = new Map<
     string,
     { stateSig: string; val: number; minBudget: Decimal; nextBudget: Decimal | null }
@@ -190,12 +240,15 @@ export class GameEngine {
 
   constructor() {
     this.save = loadSave();
+    this.ensureWorldState();
     const refundedStarPts = consumeLastStarRefundNotice();
     setNumberFormatMode(this.save.numberFormat);
     this.sound.setEnabled(this.save.soundEnabled);
     this.stats = computePlayerStats(this.save);
     const offlineReport = computeAndApplyOfflineProgress(this.save);
+    this.ensureWorldState();
     this.stats = computePlayerStats(this.save);
+    this.lastMilestoneFloor = Math.floor((this.save.maxFloor ?? 1) / 50) * 50;
 
     this.runtime = {
       playerHp: this.stats.maxHp,
@@ -206,13 +259,18 @@ export class GameEngine {
         SkillId,
         number
       >,
-      enemies: spawnWave(this.save.floor, this.save.wave === 5),
+      enemies: spawnWave(this.save.floor, this.save.wave === 5, this.save),
       activeTowerStage: null,
       activeChallenge: null,
       recoveringTimer: 0,
       floorTransitionTimer: 0,
       waveGeneration: 1,
       bossTimer: BOSS_TIME_LIMIT,
+      artifactKillCounter: 0,
+      artifactBurstTimer: 7.5,
+      immortalBodyCd: 0,
+      immortalInvulnTimer: 0,
+      shieldDevourTimer: 0,
       dpsWindowDamage: ZERO,
       dpsSample: ZERO,
       logs: [],
@@ -467,6 +525,12 @@ export class GameEngine {
       this.sound.playUiForge();
     } else if (ev.type === 'boss_trait_proc') {
       this.sound.playBossAppear();
+    } else if (ev.type === 'artifact_burst') {
+      this.sound.playStar();
+    } else if (ev.type === 'immortal_trigger') {
+      this.sound.playBreakthrough();
+    } else if (ev.type === 'encounter_ready') {
+      this.sound.playLoot(4);
     }
 
     if (this.disguised) return;
@@ -588,8 +652,120 @@ export class GameEngine {
     }
   }
 
+  private ensureWorldState(): void {
+    if (!this.save.natalArtifact) {
+      this.save.natalArtifact = createDefaultNatalArtifact();
+    }
+    if (!Array.isArray(this.save.natalArtifact.inscriptions)) {
+      this.save.natalArtifact.inscriptions = [];
+    }
+    if (!Array.isArray(this.save.natalArtifact.unlockedInscriptions)) {
+      this.save.natalArtifact.unlockedInscriptions = [];
+    }
+    if (!this.save.cave) {
+      this.save.cave = createDefaultCaveAbode();
+    }
+    if (!this.save.cave.elixirs) {
+      this.save.cave.elixirs = createDefaultCaveAbode().elixirs;
+    }
+    if (!this.save.cave.autoElixirs) {
+      this.save.cave.autoElixirs = createDefaultCaveAbode().autoElixirs;
+    }
+    if (!Array.isArray(this.save.cave.expeditions)) {
+      this.save.cave.expeditions = [];
+    }
+    this.save.artifactEssence = decFloor(safeDec(this.save.artifactEssence, 0));
+    if (!Array.isArray(this.save.tempBuffs)) {
+      this.save.tempBuffs = [];
+    }
+    if (!Array.isArray(this.save.completedVows)) {
+      this.save.completedVows = [];
+    }
+    if (!Array.isArray(this.save.encounterHistory)) {
+      this.save.encounterHistory = [];
+    }
+    if (this.save.encounterSlips === undefined) {
+      this.save.encounterSlips = 1;
+    }
+    if (this.save.encounterTimerSec === undefined) {
+      this.save.encounterTimerSec = 0;
+    }
+    if (this.save.totalEncounters === undefined) {
+      this.save.totalEncounters = 0;
+    }
+  }
+
+  private upsertTempBuff(buff: TempBuffState): void {
+    this.ensureWorldState();
+    const list = this.save.tempBuffs!;
+    const idx = list.findIndex((b) => b.id === buff.id);
+    if (idx >= 0) {
+      list[idx] = { ...buff };
+    } else {
+      if (list.length >= 16) list.shift();
+      list.push({ ...buff });
+    }
+  }
+
+  private calcWorldEssenceBase(floor: number): Decimal {
+    const f = Math.max(1, floor);
+    const early = Math.min(f, 100);
+    const mid = Math.min(Math.max(0, f - 100), 500);
+    const late = Math.max(0, f - 600);
+    return D(20 + f * 0.85)
+      .mul(Decimal.pow(1.005, early))
+      .mul(Decimal.pow(1.002, mid))
+      .mul(Decimal.pow(1.0005, late));
+  }
+
   private tick(dt: number): void {
+    this.ensureWorldState();
     let statsDirty = false;
+
+    // 1. 临时丹药/奇遇 Buff 倒计时（仅当有 Buff 实际过期时才重算面板）
+    const buffs = this.save.tempBuffs!;
+    if (buffs.length > 0) {
+      let expired = false;
+      for (let i = buffs.length - 1; i >= 0; i -= 1) {
+        buffs[i].remainingSec -= dt;
+        if (buffs[i].remainingSec <= 0) {
+          buffs.splice(i, 1);
+          expired = true;
+        }
+      }
+      if (expired) {
+        statsDirty = true;
+        this.scheduleSave();
+      }
+    }
+
+    // 2. 洞府自动服丹（遭遇妖王或试炼且勾选自动服丹、库存>0、当前无该丹药加持时自动服用）
+    if (
+      this.runtime.recoveringTimer <= 0 &&
+      (this.runtime.activeChallenge !== null ||
+        this.runtime.enemies.some((e) => e.hp.gt(0) && e.isBoss))
+    ) {
+      const cave = this.save.cave!;
+      for (const eid of TACTICAL_ELIXIR_ORDER) {
+        if (!cave.autoElixirs[eid] || (cave.elixirs[eid] ?? 0) <= 0) continue;
+        const buffId = `elixir_${eid}`;
+        if (!buffs.some((b) => b.id === buffId && b.remainingSec > 0)) {
+          cave.elixirs[eid] -= 1;
+          const def = TACTICAL_ELIXIRS[eid];
+          const b = def.createBuff();
+          this.upsertTempBuff(b);
+          statsDirty = true;
+          this.pushLog(`自动服用【${def.name}】！激活【${b.label}】`, 'realm');
+          this.scheduleSave();
+        }
+      }
+    }
+
+    if (statsDirty) {
+      this.recomputeStatsPreserveHp();
+      statsDirty = false;
+    }
+
     stepCombat(dt, this.save, this.runtime, this.stats, {
       onVisual: (ev) => this.emitVisual(ev),
       onLog: (text, tone) => this.pushLog(text, tone),
@@ -609,6 +785,65 @@ export class GameEngine {
       this.recomputeStatsPreserveHp();
       this.achievementCheckTimer = 0;
       this.checkAchievements(false);
+    }
+
+    // 3. 奇遇玉简定时凝聚（受洞府聚气阵加速）+ 每突破 50 层里程碑赠 1 枚玉简
+    const maxSlips = this.stats.maxEncounterSlips;
+    const curMilestone = Math.floor((this.save.maxFloor ?? 1) / 50) * 50;
+    if (curMilestone > this.lastMilestoneFloor) {
+      const gainedMilestones = Math.floor((curMilestone - this.lastMilestoneFloor) / 50);
+      this.lastMilestoneFloor = curMilestone;
+      const curSlipsNow = this.save.encounterSlips ?? 0;
+      if (curSlipsNow < maxSlips) {
+        const add = Math.min(maxSlips - curSlipsNow, gainedMilestones);
+        this.save.encounterSlips = curSlipsNow + add;
+        this.emitVisual({ type: 'encounter_ready', label: '机缘玉简已成！' });
+        this.pushLog(`突破第 ${curMilestone} 层里程碑，获赠 ${add} 枚【奇遇玉简】！`, 'loot');
+        this.scheduleSave();
+      }
+    }
+
+    if ((this.save.encounterSlips ?? 0) < maxSlips) {
+      const caveFocus = this.save.cave?.arrayFocus ?? 'qi';
+      const encSpeed = 1 + (CAVE_ARRAYS[caveFocus]?.encounterSpeedBonus ?? 0);
+      this.save.encounterTimerSec = (this.save.encounterTimerSec ?? 0) + dt * encSpeed;
+      while (
+        this.save.encounterTimerSec >= ENCOUNTER_INTERVAL_SEC &&
+        (this.save.encounterSlips ?? 0) < maxSlips
+      ) {
+        this.save.encounterTimerSec -= ENCOUNTER_INTERVAL_SEC;
+        this.save.encounterSlips = (this.save.encounterSlips ?? 0) + 1;
+        this.emitVisual({ type: 'encounter_ready', label: '机缘玉简已成！' });
+        this.pushLog('秘境灵机涌动，凝聚 1 枚【奇遇玉简】！', 'loot');
+        this.scheduleSave();
+      }
+    } else {
+      this.save.encounterTimerSec = 0;
+    }
+
+    // 4. 天道誓约达成检测
+    if (
+      this.save.activeVow &&
+      (this.save.floor >= this.save.activeVow.targetFloor ||
+        this.save.maxFloor >= this.save.activeVow.targetFloor)
+    ) {
+      const completedId = this.save.activeVow.id;
+      const vowDef = HEAVENLY_VOWS[completedId];
+      if (!this.save.completedVows!.includes(completedId)) {
+        this.save.completedVows!.push(completedId);
+      }
+      this.save.activeVow = null;
+      this.recomputeStatsPreserveHp();
+      this.emitVisual({
+        type: 'breakthrough',
+        label: `天道誓约圆满 · ${vowDef.name}`,
+      });
+      this.pushLog(
+        `天道誓约【${vowDef.name}】圆满达成！永久解锁：${vowDef.rewardText}（全局誓约倍率 ×${formatNum(this.stats.vowMult)}）`,
+        'realm'
+      );
+      this.scheduleSave(true);
+      this.emitState();
     }
 
     if (this.disguised) {
@@ -802,6 +1037,18 @@ export class GameEngine {
     const pv = calcAscensionPreview(this.save);
     const ascensionReady = pv.canAscend && pv.pointsGain > 0;
 
+    const encounterSlips = this.save.encounterSlips ?? 0;
+    const now = Date.now();
+    const expeditionsReady = (this.save.cave?.expeditions ?? []).filter(
+      (ex) => now - ex.startedAt >= ex.durationSec * 1000
+    ).length;
+    const essence = safeDec(this.save.artifactEssence, 0);
+    const artLv = this.save.natalArtifact?.level ?? 0;
+    const artifactReady = essence.gte(getArtifactUpgradeCost(artLv));
+    const veinLv = this.save.cave?.veinLevel ?? 0;
+    const canUpgradeVein = stones.gte(getCaveVeinCost(veinLv));
+    const caveReady = expeditionsReady > 0 || artifactReady || canUpgradeVein;
+
     return {
       bagUpgrades,
       skillsReady,
@@ -816,6 +1063,10 @@ export class GameEngine {
       ascensionReady,
       ascensionPoints: pv.pointsGain,
       ascensionIsRecord: pv.recordPointsGain > 0,
+      encounterSlips,
+      expeditionsReady,
+      artifactReady,
+      caveReady,
     };
   }
 
@@ -1050,22 +1301,49 @@ export class GameEngine {
 
   breakthrough(): boolean {
     if (!this.canBreakthrough()) return false;
+    this.ensureWorldState();
     const cost = getQiRequired(this.save.playerLevel, this.save.tribulationStage);
     const isAlreadyCleared = this.save.tribulationStage < (this.save.highestTribulationStage ?? 0);
+    // 若开启了破劫护心丹自动服用且非重爬已渡之劫，渡劫前自动服用 1 枚
+    if (
+      !isAlreadyCleared &&
+      this.save.cave!.autoElixirs.tribulation_ward &&
+      (this.save.cave!.elixirs.tribulation_ward ?? 0) > 0 &&
+      !this.save.tempBuffs!.some((b) => b.id === 'elixir_tribulation_ward' && b.remainingSec > 0)
+    ) {
+      this.save.cave!.elixirs.tribulation_ward -= 1;
+      const wardDef = TACTICAL_ELIXIRS.tribulation_ward;
+      this.upsertTempBuff(wardDef.createBuff());
+      this.recomputeStatsPreserveHp();
+      this.pushLog(`渡劫前自动服用【${wardDef.name}】！成功率 +25% 且失败免损修为`, 'realm');
+    }
     const streak = this.save.breakthroughFailStreak ?? 0;
     const cfg = getBreakthroughConfig(this.save.playerLevel, streak);
-    const successRate = isAlreadyCleared ? 1 : cfg.successRate;
+    const tribBuffBonus = summarizeTempBuffs(this.save.tempBuffs).tribulationRateBonus;
+    const successRate = isAlreadyCleared ? 1 : Math.min(1, cfg.successRate + tribBuffBonus);
 
     if (Math.random() >= successRate) {
-      const loss = decMax(ONE, decRound(cost.mul(cfg.failLossRatio)));
-      this.save.qi = decSub(this.save.qi, loss);
+      const hasWard = tribBuffBonus > 0;
+      const loss = hasWard ? ZERO : decMax(ONE, decRound(cost.mul(cfg.failLossRatio)));
+      if (loss.gt(0)) {
+        this.save.qi = decSub(this.save.qi, loss);
+      }
       this.save.breakthroughFailStreak = streak + 1;
       const nextRatePct = Math.round(
-        getBreakthroughConfig(this.save.playerLevel, this.save.breakthroughFailStreak).successRate * 100
+        Math.min(
+          1,
+          getBreakthroughConfig(this.save.playerLevel, this.save.breakthroughFailStreak).successRate +
+            tribBuffBonus
+        ) * 100
       );
-      const pct = Math.round(cfg.failLossRatio * 100);
-      this.pushLog(`渡劫失败，损耗 ${pct}% 修为（下次概率升至 ${nextRatePct}%）`, 'system');
-      this.emitVisual({ type: 'breakthrough_fail', label: `渡劫失败 -${pct}%` });
+      if (hasWard) {
+        this.pushLog(`破劫护心丹护体！渡劫未成但修为毫发无损（下次概率升至 ${nextRatePct}%）`, 'system');
+        this.emitVisual({ type: 'breakthrough_fail', label: '护心免损' });
+      } else {
+        const pct = Math.round(cfg.failLossRatio * 100);
+        this.pushLog(`渡劫失败，损耗 ${pct}% 修为（下次概率升至 ${nextRatePct}%）`, 'system');
+        this.emitVisual({ type: 'breakthrough_fail', label: `渡劫失败 -${pct}%` });
+      }
       this.scheduleSave();
       this.emitState();
       return false;
@@ -1231,7 +1509,7 @@ export class GameEngine {
   }
 
   /** 统一清理战斗运行态（杜绝兵解/导入/重置/切试炼/换层时冷却、剑意、水生木、熔岩冷却、秒伤残留） */
-  private resetRuntimeCombatState(): void {
+  private resetRuntimeCombatState(preserveIntent = false, fullReset = false): void {
     for (const key of SKILL_ORDER) {
       this.runtime.skillCooldowns[key] = 0;
     }
@@ -1243,7 +1521,9 @@ export class GameEngine {
     this.runtime.floorTransitionTimer = 0;
     this.runtime.floorTransitionMode = undefined;
     this.runtime.lastLeapDelta = undefined;
-    this.runtime.swordIntentStacks = 0;
+    if (!(preserveIntent && this.stats.activeInscriptions.includes('eternal_intent'))) {
+      this.runtime.swordIntentStacks = 0;
+    }
     this.runtime.waterSpringBuff = false;
     this.runtime.fireShieldCd = 0;
     this.runtime.petAtkTimers = {};
@@ -1253,10 +1533,18 @@ export class GameEngine {
     this.runtime.guardEmpowerPending = false;
     this.runtime.swordChainCount = 0;
     this.runtime.qinglianHitCount = 0;
-    this.runtime.fourBeastsTimer = 6;
+    this.runtime.fourBeastsTimer = this.stats.activeInscriptions.includes('beast_frenzy') ? 4 : 6;
     this.runtime.myriadEchoCd = 0;
     this.runtime.lastCastSchool = undefined;
     this.runtime.stealthActive = this.disguised;
+    this.runtime.artifactBurstTimer = 7.5;
+    this.runtime.immortalInvulnTimer = 0;
+    this.runtime.shieldDevourTimer = 0;
+    if (fullReset) {
+      this.runtime.artifactKillCounter = 0;
+      this.runtime.immortalBodyCd = 0;
+      this.runtime.vowMirrorFloorTracker = undefined;
+    }
     this.runtime.dpsWindowDamage = ZERO;
     this.runtime.dpsSample = ZERO;
     this.runtime.waveGeneration = (this.runtime.waveGeneration ?? 0) + 1;
@@ -1318,6 +1606,10 @@ export class GameEngine {
         ) {
           const val = getSalvageValue(it);
           this.save.stones = decAdd(this.save.stones, val);
+          this.save.artifactEssence = decAdd(
+            safeDec(this.save.artifactEssence, 0),
+            getSalvageEssenceValue(this.save, it)
+          );
           salvagedStones = decAdd(salvagedStones, val);
           autoSalvaged += 1;
           this.save.totalSalvaged = (this.save.totalSalvaged ?? 0) + 1;
@@ -1401,6 +1693,10 @@ export class GameEngine {
     const item = this.save.bag.splice(idx, 1)[0];
     const stones = getSalvageValue(item);
     this.save.stones = decAdd(this.save.stones, stones);
+    this.save.artifactEssence = decAdd(
+      safeDec(this.save.artifactEssence, 0),
+      getSalvageEssenceValue(this.save, item)
+    );
     this.save.totalSalvaged = (this.save.totalSalvaged ?? 0) + 1;
     this.checkAchievements(false);
     this.scheduleSave();
@@ -1410,6 +1706,7 @@ export class GameEngine {
   salvageWeakerAll(): { count: number; stones: Decimal } {
     let count = 0;
     let stones: Decimal = ZERO;
+    let essence: Decimal = ZERO;
     const evalDelta = createPowerDeltaEvaluator(this.save);
     const keepSets = Boolean(this.save.autoSalvage.keepSets);
     const minSetKeepLv = Math.max(1, this.save.floor - 60);
@@ -1427,6 +1724,7 @@ export class GameEngine {
       if (delta.lte(0)) {
         count += 1;
         stones = decAdd(stones, getSalvageValue(item));
+        essence = decAdd(essence, getSalvageEssenceValue(this.save, item));
       } else {
         kept.push(item);
       }
@@ -1434,8 +1732,9 @@ export class GameEngine {
     if (count > 0) {
       this.save.bag = kept;
       this.save.stones = decAdd(this.save.stones, stones);
+      this.save.artifactEssence = decAdd(safeDec(this.save.artifactEssence, 0), essence);
       this.save.totalSalvaged = (this.save.totalSalvaged ?? 0) + count;
-      this.pushLog(`炼化 ${count} 件 +${formatNum(stones)}灵石`, 'normal');
+      this.pushLog(`炼化 ${count} 件 +${formatNum(stones)}灵石 +${formatNum(essence)}灵韵`, 'normal');
       this.checkAchievements(false);
       this.scheduleSave();
       this.emitState();
@@ -1510,6 +1809,7 @@ export class GameEngine {
   salvageAllUnlocked(): { count: number; stones: Decimal; protectedUpgradeCount: number } {
     let count = 0;
     let stones: Decimal = ZERO;
+    let essence: Decimal = ZERO;
     let protectedUpgradeCount = 0;
     const bestLoadoutBagIds = this.getBestLoadoutBagIds();
     const kept: EquipmentItem[] = [];
@@ -1522,16 +1822,18 @@ export class GameEngine {
       } else {
         count += 1;
         stones = decAdd(stones, getSalvageValue(item));
+        essence = decAdd(essence, getSalvageEssenceValue(this.save, item));
       }
     }
     if (count > 0) {
       this.save.bag = kept;
       this.save.stones = decAdd(this.save.stones, stones);
+      this.save.artifactEssence = decAdd(safeDec(this.save.artifactEssence, 0), essence);
       this.save.totalSalvaged = (this.save.totalSalvaged ?? 0) + count;
       this.pushLog(
         protectedUpgradeCount > 0
-          ? `全炼化 ${count} 件 +${formatNum(stones)}灵石（已自动保留 ${protectedUpgradeCount} 件可一键换装装备）`
-          : `全炼化 ${count} 件（保留锁定） +${formatNum(stones)}灵石`,
+          ? `全炼化 ${count} 件 +${formatNum(stones)}灵石 +${formatNum(essence)}灵韵（已自动保留 ${protectedUpgradeCount} 件可一键换装装备）`
+          : `全炼化 ${count} 件（保留锁定） +${formatNum(stones)}灵石 +${formatNum(essence)}灵韵`,
         'normal'
       );
       this.checkAchievements(false);
@@ -1588,10 +1890,17 @@ export class GameEngine {
   applyAutoSalvageToBag(): { count: number; stones: Decimal } {
     const res = previewAutoSalvage(this.save);
     if (res.count <= 0) return { count: 0, stones: ZERO };
+    let essence: Decimal = ZERO;
+    for (const item of this.save.bag) {
+      if (res.matchedIds.has(item.id)) {
+        essence = decAdd(essence, getSalvageEssenceValue(this.save, item));
+      }
+    }
     this.save.bag = this.save.bag.filter((item) => !res.matchedIds.has(item.id));
     this.save.stones = decAdd(this.save.stones, res.stones);
+    this.save.artifactEssence = decAdd(safeDec(this.save.artifactEssence, 0), essence);
     this.save.totalSalvaged = (this.save.totalSalvaged ?? 0) + res.count;
-    this.pushLog(`按自动炼化规则清理 ${res.count} 件 +${formatNum(res.stones)}灵石`, 'normal');
+    this.pushLog(`按自动炼化规则清理 ${res.count} 件 +${formatNum(res.stones)}灵石 +${formatNum(essence)}灵韵`, 'normal');
     this.checkAchievements(false);
     this.scheduleSave();
     this.emitState();
@@ -1800,6 +2109,11 @@ export class GameEngine {
 
   setActivePet(petId: PetId): void {
     if ((this.save.pets[petId] ?? 0) <= 0) return;
+    if (this.save.cave?.expeditions.some((ex) => ex.petId === petId)) {
+      this.pushLog(`【${PETS[petId].name}】正在洞府巡山，归来后再上阵`, 'system');
+      this.emitState();
+      return;
+    }
     const maxPets = this.stats.maxActivePets;
     const idx = this.save.activePets.indexOf(petId);
     if (idx >= 0) {
@@ -2052,7 +2366,7 @@ export class GameEngine {
     this.save.autoAdvance = true;
     this.runtime.activeTowerStage = null;
     this.runtime.activeChallenge = null;
-    this.resetRuntimeCombatState();
+    this.resetRuntimeCombatState(false, true);
     this.recomputeStatsPreserveHp();
 
     // 融合保底起步层：上限为历史最高层 25% 取整十/整百，按当前战力二分查找安全起步层并同步传承道行
@@ -2075,9 +2389,10 @@ export class GameEngine {
       this.unlockEligibleSkills();
       this.recomputeStatsPreserveHp();
     }
+    this.lastMilestoneFloor = Math.floor((this.save.maxFloor ?? 1) / 50) * 50;
     const fastStart = shouldStartFloorAtBoss(this.save, this.stats, this.save.floor);
     this.save.wave = fastStart ? 5 : 1;
-    this.runtime.enemies = spawnWave(this.save.floor, this.save.wave === 5);
+    this.runtime.enemies = spawnWave(this.save.floor, this.save.wave === 5, this.save);
     this.runtime.bossTimer = BOSS_TIME_LIMIT;
     this.runtime.playerHp = this.stats.maxHp;
     this.pushLog(
@@ -2942,7 +3257,7 @@ export class GameEngine {
         this.runtime.floorTransitionMode = undefined;
         this.runtime.lastLeapDelta = undefined;
         this.runtime.waveGeneration = (this.runtime.waveGeneration ?? 0) + 1;
-        this.runtime.enemies = spawnWave(this.save.floor, true);
+        this.runtime.enemies = spawnWave(this.save.floor, true, this.save);
         this.runtime.bossTimer = BOSS_TIME_LIMIT;
         this.runtime.playerHp = this.stats.maxHp;
         const boss = this.runtime.enemies[0];
@@ -2971,7 +3286,7 @@ export class GameEngine {
     this.runtime.floorTransitionMode = undefined;
     this.runtime.lastLeapDelta = undefined;
     this.runtime.waveGeneration = (this.runtime.waveGeneration ?? 0) + 1;
-    this.runtime.enemies = spawnWave(this.save.floor, true);
+    this.runtime.enemies = spawnWave(this.save.floor, true, this.save);
     this.runtime.bossTimer = BOSS_TIME_LIMIT;
     this.runtime.playerHp = this.stats.maxHp;
     const boss = this.runtime.enemies[0];
@@ -3164,7 +3479,7 @@ export class GameEngine {
     this.resetRuntimeCombatState();
     const startAtBoss = shouldStartFloorAtBoss(this.save, this.stats, this.save.floor);
     this.save.wave = startAtBoss ? 5 : 1;
-    this.runtime.enemies = spawnWave(this.save.floor, startAtBoss);
+    this.runtime.enemies = spawnWave(this.save.floor, startAtBoss, this.save);
     this.runtime.bossTimer = BOSS_TIME_LIMIT;
     this.runtime.playerHp = this.stats.maxHp;
     this.pushLog(`退出试炼，返回第 ${this.save.floor} 层`, 'system');
@@ -3188,10 +3503,10 @@ export class GameEngine {
     this.runtime.activeChallenge = null;
     this.save.floor = target;
     this.recomputeStatsPreserveHp();
-    this.resetRuntimeCombatState();
+    this.resetRuntimeCombatState(true, false);
     const startAtBoss = shouldStartFloorAtBoss(this.save, this.stats, target);
     this.save.wave = startAtBoss ? 5 : 1;
-    this.runtime.enemies = spawnWave(target, startAtBoss);
+    this.runtime.enemies = spawnWave(target, startAtBoss, this.save);
     this.runtime.bossTimer = BOSS_TIME_LIMIT;
     this.runtime.playerHp = this.stats.maxHp;
     this.scheduleSave();
@@ -3212,10 +3527,10 @@ export class GameEngine {
     this.runtime.activeChallenge = null;
     this.save.floor = target;
     this.recomputeStatsPreserveHp();
-    this.resetRuntimeCombatState();
+    this.resetRuntimeCombatState(true, false);
     const startAtBoss = shouldStartFloorAtBoss(this.save, this.stats, target);
     this.save.wave = startAtBoss ? 5 : 1;
-    this.runtime.enemies = spawnWave(target, startAtBoss);
+    this.runtime.enemies = spawnWave(target, startAtBoss, this.save);
     this.runtime.bossTimer = BOSS_TIME_LIMIT;
     this.runtime.playerHp = this.stats.maxHp;
     this.pushLog(
@@ -3227,6 +3542,396 @@ export class GameEngine {
     this.scheduleSave();
     this.emitState();
     return true;
+  }
+
+  // ===== V0.8 本命法宝、秘境奇遇、洞府丹房与天道誓约 =====
+
+  selectNatalArtifact(id: NatalArtifactId): void {
+    if (!isValidNatalArtifactId(id)) return;
+    this.ensureWorldState();
+    if (this.save.natalArtifact!.id === id) return;
+    this.save.natalArtifact!.id = id;
+    this.runtime.artifactBurstTimer = 7.5;
+    this.recomputeStatsPreserveHp();
+    this.pushLog(`本命法宝切换 → 【${NATAL_ARTIFACTS[id].name}】`, 'realm');
+    this.sound.playUiUpgrade();
+    this.scheduleSave();
+    this.emitState();
+  }
+
+  upgradeNatalArtifact(mode: WorldBulkMode): void {
+    this.ensureWorldState();
+    const natal = this.save.natalArtifact!;
+    const essence = safeDec(this.save.artifactEssence, 0);
+    const plan = calcBulkArtifactUpgrade(natal.level, essence, mode);
+    if (!plan.canAfford || plan.count <= 0) return;
+    this.save.artifactEssence = decSub(essence, plan.cost);
+    natal.level += plan.count;
+    this.recomputeStatsPreserveHp();
+    const tier = getArtifactRealmTier(natal.level);
+    this.pushLog(
+      `温养【${NATAL_ARTIFACTS[natal.id].name}】→ Lv.${natal.level}（${tier.name} · ×${formatNum(this.stats.artifactMult)}）`,
+      'realm'
+    );
+    this.sound.playUiForge();
+    this.scheduleSave();
+    this.emitState();
+  }
+
+  toggleArtifactInscription(id: ArtifactInscriptionId): void {
+    if (!isValidInscriptionId(id)) return;
+    this.ensureWorldState();
+    const natal = this.save.natalArtifact!;
+    const def = ARTIFACT_INSCRIPTIONS[id];
+    const unlocked = natal.unlockedInscriptions;
+    const equipped = natal.inscriptions;
+
+    if (!unlocked.includes(id)) {
+      const essence = safeDec(this.save.artifactEssence, 0);
+      if (essence.lt(def.costEssence)) return;
+      this.save.artifactEssence = decSub(essence, def.costEssence);
+      unlocked.push(id);
+      if (equipped.length < this.stats.maxArtifactInscriptions && !equipped.includes(id)) {
+        equipped.push(id);
+      }
+      this.recomputeStatsPreserveHp();
+      this.pushLog(`参悟法宝真言【${def.name}】！`, 'realm');
+      this.sound.playUiUpgrade();
+      this.scheduleSave();
+      this.emitState();
+      return;
+    }
+
+    const eqIdx = equipped.indexOf(id);
+    if (eqIdx >= 0) {
+      equipped.splice(eqIdx, 1);
+      this.pushLog(`卸下法宝真言【${def.name}】`, 'normal');
+    } else {
+      const maxSlots = this.stats.maxArtifactInscriptions;
+      while (equipped.length >= maxSlots && equipped.length > 0) {
+        equipped.shift();
+      }
+      if (maxSlots > 0) {
+        equipped.push(id);
+      }
+      this.pushLog(`铭刻法宝真言【${def.name}】`, 'realm');
+    }
+    this.recomputeStatsPreserveHp();
+    this.sound.playUiUpgrade();
+    this.scheduleSave();
+    this.emitState();
+  }
+
+  openNextEncounter(): EncounterDef | null {
+    this.ensureWorldState();
+    if (this.save.activeEncounterId && ENCOUNTER_BY_ID[this.save.activeEncounterId]) {
+      return ENCOUNTER_BY_ID[this.save.activeEncounterId];
+    }
+    if ((this.save.encounterSlips ?? 0) <= 0) return null;
+    const enc = pickRandomEncounter(this.save);
+    this.save.activeEncounterId = enc.id;
+    this.scheduleSave();
+    this.emitState();
+    return enc;
+  }
+
+  chooseEncounterOption(
+    choiceIndex: number
+  ): { title: string; logText: string; rewards: string[] } | null {
+    this.ensureWorldState();
+    const encId = this.save.activeEncounterId;
+    if (!encId || !ENCOUNTER_BY_ID[encId]) return null;
+    const enc = ENCOUNTER_BY_ID[encId];
+    const choice = enc.choices[choiceIndex];
+    if (!choice) return null;
+
+    const outcome = choice.resolve(this.save);
+    const vowEncMult = hasCompletedVow(this.save, 'mirror_gauntlet') ? 1.5 : 1.0;
+    const floor = Math.max(1, this.save.maxFloor || this.save.floor || 1);
+    const econ = floorEconScale(floor);
+    const rewards: string[] = [];
+
+    if (outcome.essenceMult && outcome.essenceMult > 0) {
+      const essGain = decMax(
+        5,
+        decRound(this.calcWorldEssenceBase(floor).mul(outcome.essenceMult * vowEncMult))
+      );
+      this.save.artifactEssence = decAdd(safeDec(this.save.artifactEssence, 0), essGain);
+      rewards.push(`法宝灵韵 +${formatNum(essGain)}`);
+    }
+    if (outcome.stonesMult && outcome.stonesMult > 0) {
+      const stoneGain = decMax(
+        20,
+        decRound(decMul(econ, 85 * outcome.stonesMult * vowEncMult * this.stats.stoneGainMult))
+      );
+      this.save.stones = decAdd(this.save.stones, stoneGain);
+      rewards.push(`灵石 +${formatNum(stoneGain)}`);
+    }
+    if (outcome.herbsMult && outcome.herbsMult > 0) {
+      const herbGain = decMax(
+        4,
+        decRound(decMul(getFieldMobHerb(floor), 12 * outcome.herbsMult * vowEncMult))
+      );
+      this.save.herbs = decAdd(this.save.herbs, herbGain);
+      rewards.push(`灵草 +${formatNum(herbGain)}`);
+    }
+    if (outcome.talentPts && outcome.talentPts > 0) {
+      const pts = Math.max(1, Math.round(outcome.talentPts * vowEncMult));
+      this.save.ascensionPoints = (this.save.ascensionPoints ?? 0) + pts;
+      rewards.push(`星图道果 +${pts}`);
+    }
+    if (outcome.elixir) {
+      const cnt = Math.max(1, Math.round(outcome.elixir.count * vowEncMult));
+      const eid = outcome.elixir.id;
+      this.save.cave!.elixirs[eid] = (this.save.cave!.elixirs[eid] ?? 0) + cnt;
+      rewards.push(`${TACTICAL_ELIXIRS[eid].name} ×${cnt}`);
+    }
+    if (outcome.buff) {
+      const buff: TempBuffState = {
+        ...outcome.buff,
+        remainingSec: Math.round(outcome.buff.remainingSec * vowEncMult),
+      };
+      this.upsertTempBuff(buff);
+      rewards.push(`加持【${buff.label}】(${Math.max(1, Math.round(buff.remainingSec / 60))}分钟)`);
+    }
+    if (outcome.setKarma && !this.save.encounterHistory!.includes(outcome.setKarma)) {
+      this.save.encounterHistory!.push(outcome.setKarma);
+    }
+    if (outcome.karmaBonusNote) {
+      rewards.push(outcome.karmaBonusNote);
+    }
+
+    this.save.encounterSlips = Math.max(0, (this.save.encounterSlips ?? 1) - 1);
+    this.save.activeEncounterId = null;
+    this.save.totalEncounters = (this.save.totalEncounters ?? 0) + 1;
+    this.recomputeStatsPreserveHp();
+    this.checkAchievements(false);
+    this.pushLog(
+      `奇遇【${enc.title} · ${outcome.resultTitle}】：${rewards.join(' · ') || outcome.logText}`,
+      'realm'
+    );
+    this.sound.playLoot(4);
+    this.scheduleSave(true);
+    this.emitState();
+    return {
+      title: outcome.resultTitle,
+      logText: outcome.logText,
+      rewards,
+    };
+  }
+
+  setCaveArray(focus: CaveArrayFocus): void {
+    if (!isValidCaveArrayFocus(focus)) return;
+    this.ensureWorldState();
+    if (this.save.cave!.arrayFocus === focus) return;
+    this.save.cave!.arrayFocus = focus;
+    this.recomputeStatsPreserveHp();
+    this.pushLog(`洞府护阵切换 → 【${CAVE_ARRAYS[focus].name}】`, 'realm');
+    this.sound.playUiUpgrade();
+    this.scheduleSave();
+    this.emitState();
+  }
+
+  upgradeCaveVein(mode: WorldBulkMode): void {
+    this.ensureWorldState();
+    const cave = this.save.cave!;
+    const plan = calcBulkCaveVeinUpgrade(cave.veinLevel, this.save.stones, mode);
+    if (!plan.canAfford || plan.count <= 0) return;
+    this.save.stones = decSub(this.save.stones, plan.cost);
+    cave.veinLevel += plan.count;
+    this.recomputeStatsPreserveHp();
+    this.pushLog(
+      `洞府灵脉温养 → Lv.${cave.veinLevel}（攻血 ×${formatNum(this.stats.caveMult)}）`,
+      'realm'
+    );
+    this.sound.playUiUpgrade();
+    this.scheduleSave();
+    this.emitState();
+  }
+
+  dispatchExpedition(zoneId: ExpeditionZoneId, petId: PetId): boolean {
+    if (!isValidExpeditionZoneId(zoneId)) return false;
+    if ((this.save.pets[petId] ?? 0) <= 0) return false;
+    this.ensureWorldState();
+    const cave = this.save.cave!;
+    if (cave.expeditions.length >= this.stats.maxExpeditionSlots) return false;
+    if (this.save.activePets.includes(petId)) return false;
+    if (cave.expeditions.some((ex) => ex.petId === petId)) return false;
+
+    const zone = EXPEDITION_ZONES[zoneId];
+    cave.expeditions.push({
+      zoneId,
+      petId,
+      startedAt: Date.now(),
+      durationSec: zone.durationSec,
+    });
+    this.pushLog(
+      `派遣【${PETS[petId].name}】巡游【${zone.name}】(${formatDuration(zone.durationSec)})`,
+      'realm'
+    );
+    this.sound.playUiUpgrade();
+    this.scheduleSave();
+    this.emitState();
+    return true;
+  }
+
+  claimAllExpeditions(): { claimed: number; summary: string } {
+    this.ensureWorldState();
+    const cave = this.save.cave!;
+    const now = Date.now();
+    const ready = cave.expeditions.filter((ex) => now - ex.startedAt >= ex.durationSec * 1000);
+    if (ready.length === 0) {
+      return { claimed: 0, summary: '暂无已完成的灵兽巡山' };
+    }
+    const remaining = cave.expeditions.filter((ex) => now - ex.startedAt < ex.durationSec * 1000);
+    const floor = Math.max(1, this.save.maxFloor || this.save.floor || 1);
+    const econ = floorEconScale(floor);
+    const maxSlips = this.stats.maxEncounterSlips;
+
+    let totalHerbs: Decimal = ZERO;
+    let totalStones: Decimal = ZERO;
+    let totalEssence: Decimal = ZERO;
+    let totalElixirs = 0;
+    let slipsGained = 0;
+
+    for (const ex of ready) {
+      const zone = EXPEDITION_ZONES[ex.zoneId];
+      const petLv = Math.max(1, this.save.pets[ex.petId] ?? 1);
+      const petBonus = 1 + Math.min(2.5, Math.log1p(petLv) * 0.25);
+
+      totalHerbs = decAdd(
+        totalHerbs,
+        decMax(2, decRound(decMul(getFieldMobHerb(floor), 10 * zone.herbMult * petBonus)))
+      );
+      totalStones = decAdd(
+        totalStones,
+        decMax(15, decRound(decMul(econ, 65 * zone.stoneMult * petBonus * this.stats.stoneGainMult)))
+      );
+      totalEssence = decAdd(
+        totalEssence,
+        decMax(5, decRound(this.calcWorldEssenceBase(floor).mul(0.85 * zone.essenceMult * petBonus)))
+      );
+
+      if (Math.random() < zone.elixirChance) {
+        const eid =
+          TACTICAL_ELIXIR_ORDER[Math.floor(Math.random() * TACTICAL_ELIXIR_ORDER.length)];
+        cave.elixirs[eid] = (cave.elixirs[eid] ?? 0) + 1;
+        totalElixirs += 1;
+      }
+      if (Math.random() < zone.slipChance && (this.save.encounterSlips ?? 0) < maxSlips) {
+        this.save.encounterSlips = (this.save.encounterSlips ?? 0) + 1;
+        slipsGained += 1;
+      }
+    }
+
+    cave.expeditions = remaining;
+    this.save.herbs = decAdd(this.save.herbs, totalHerbs);
+    this.save.stones = decAdd(this.save.stones, totalStones);
+    this.save.artifactEssence = decAdd(safeDec(this.save.artifactEssence, 0), totalEssence);
+
+    const parts: string[] = [
+      `灵草 +${formatNum(totalHerbs)}`,
+      `灵石 +${formatNum(totalStones)}`,
+      `灵韵 +${formatNum(totalEssence)}`,
+    ];
+    if (totalElixirs > 0) parts.push(`战术灵丹 ×${totalElixirs}`);
+    if (slipsGained > 0) parts.push(`奇遇玉简 +${slipsGained}`);
+    const summary = parts.join(' · ');
+
+    this.pushLog(`灵兽巡山归来（${ready.length} 队）：${summary}`, 'loot');
+    this.sound.playLoot(3);
+    this.scheduleSave(true);
+    this.emitState();
+    return { claimed: ready.length, summary };
+  }
+
+  brewTacticalElixir(id: TacticalElixirId, count = 1): boolean {
+    if (!isValidTacticalElixirId(id)) return false;
+    this.ensureWorldState();
+    const n = Math.max(1, Math.min(100, Math.floor(count)));
+    const floor = Math.max(1, this.save.maxFloor || this.save.floor || 1);
+    const unitCost = getElixirBrewCost(id, floor);
+    const totalHerbs = unitCost.herbs.mul(n);
+    const totalStones = unitCost.stones.mul(n);
+    if (this.save.herbs.lt(totalHerbs) || this.save.stones.lt(totalStones)) return false;
+
+    this.save.herbs = decSub(this.save.herbs, totalHerbs);
+    this.save.stones = decSub(this.save.stones, totalStones);
+    this.save.cave!.elixirs[id] = (this.save.cave!.elixirs[id] ?? 0) + n;
+    this.pushLog(`洞府炼丹炉炼成【${TACTICAL_ELIXIRS[id].name}】×${n}`, 'realm');
+    this.sound.playUiForge();
+    this.scheduleSave();
+    this.emitState();
+    return true;
+  }
+
+  useTacticalElixir(id: TacticalElixirId): boolean {
+    if (!isValidTacticalElixirId(id)) return false;
+    this.ensureWorldState();
+    const cave = this.save.cave!;
+    if ((cave.elixirs[id] ?? 0) <= 0) return false;
+    cave.elixirs[id] -= 1;
+    const def = TACTICAL_ELIXIRS[id];
+    const buff = def.createBuff();
+    this.upsertTempBuff(buff);
+    this.recomputeStatsPreserveHp();
+    this.pushLog(
+      `服用【${def.name}】！获得【${buff.label}】(${Math.max(1, Math.round(buff.remainingSec / 60))}分钟)`,
+      'realm'
+    );
+    this.sound.playHeal();
+    this.scheduleSave();
+    this.emitState();
+    return true;
+  }
+
+  toggleAutoElixir(id: TacticalElixirId): void {
+    if (!isValidTacticalElixirId(id)) return;
+    this.ensureWorldState();
+    this.save.cave!.autoElixirs[id] = !this.save.cave!.autoElixirs[id];
+    this.scheduleSave();
+    this.emitState();
+  }
+
+  startHeavenlyVow(id: HeavenlyVowId): boolean {
+    if (!isValidHeavenlyVowId(id)) return false;
+    this.ensureWorldState();
+    if (this.save.activeVow) return false;
+
+    const def = HEAVENLY_VOWS[id];
+    const startFloor = calcVowStartFloor(id, this.save);
+    const targetFloor = calcVowTargetFloor(id, this.save);
+    this.save.activeVow = { id, targetFloor, startedAt: Date.now() };
+    this.save.floor = startFloor;
+    this.save.autoAdvance = true;
+    this.runtime.activeTowerStage = null;
+    this.runtime.activeChallenge = null;
+    this.recomputeStatsPreserveHp();
+    this.resetRuntimeCombatState(false, false);
+    const startAtBoss = shouldStartFloorAtBoss(this.save, this.stats, startFloor);
+    this.save.wave = startAtBoss ? 5 : 1;
+    this.runtime.enemies = spawnWave(startFloor, startAtBoss, this.save);
+    this.runtime.bossTimer = BOSS_TIME_LIMIT;
+    this.runtime.playerHp = this.stats.maxHp;
+    this.pushLog(
+      `立下天道誓约【${def.name}】！从第 ${startFloor} 层冲刺至第 ${targetFloor} 层（${def.restrictionText}）`,
+      'boss'
+    );
+    this.sound.playBossAppear();
+    this.scheduleSave(true);
+    this.emitState();
+    return true;
+  }
+
+  abandonHeavenlyVow(): void {
+    this.ensureWorldState();
+    if (!this.save.activeVow) return;
+    const oldName = HEAVENLY_VOWS[this.save.activeVow.id].name;
+    this.save.activeVow = null;
+    this.recomputeStatsPreserveHp();
+    this.pushLog(`已无损放弃天道誓约【${oldName}】，恢复正常修行`, 'system');
+    this.scheduleSave(true);
+    this.emitState();
   }
 
   exportSave(): string {
@@ -3241,6 +3946,8 @@ export class GameEngine {
     if (!parsed) return false;
     const refundedStarPts = consumeLastStarRefundNotice();
     this.save = parsed;
+    this.ensureWorldState();
+    this.lastMilestoneFloor = Math.floor((this.save.maxFloor ?? 1) / 50) * 50;
     this.stoneAvgCache.clear();
     this.pillAvgCache = null;
     this.bagUpgradesCache = null;
@@ -3252,9 +3959,9 @@ export class GameEngine {
     this.stats = computePlayerStats(this.save);
     this.runtime.activeTowerStage = null;
     this.runtime.activeChallenge = null;
-    this.resetRuntimeCombatState();
+    this.resetRuntimeCombatState(false, true);
     this.runtime.playerHp = this.stats.maxHp;
-    this.runtime.enemies = spawnWave(this.save.floor, this.save.wave === 5);
+    this.runtime.enemies = spawnWave(this.save.floor, this.save.wave === 5, this.save);
     this.runtime.bossTimer = BOSS_TIME_LIMIT;
     this.runtime.pendingOfflineReport = null;
     if (refundedStarPts > 0) {
@@ -3271,6 +3978,8 @@ export class GameEngine {
   resetSave(): void {
     clearSave();
     this.save = createInitialSave();
+    this.ensureWorldState();
+    this.lastMilestoneFloor = 0;
     this.stoneAvgCache.clear();
     this.pillAvgCache = null;
     this.bagUpgradesCache = null;
@@ -3281,9 +3990,9 @@ export class GameEngine {
     this.stats = computePlayerStats(this.save);
     this.runtime.activeTowerStage = null;
     this.runtime.activeChallenge = null;
-    this.resetRuntimeCombatState();
+    this.resetRuntimeCombatState(false, true);
     this.runtime.playerHp = this.stats.maxHp;
-    this.runtime.enemies = spawnWave(1, false);
+    this.runtime.enemies = spawnWave(1, false, this.save);
     this.runtime.bossTimer = BOSS_TIME_LIMIT;
     this.runtime.logs = [];
     this.runtime.pendingOfflineReport = null;

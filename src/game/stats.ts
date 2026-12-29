@@ -49,6 +49,7 @@ import { calcAscensionMult, computeTalentBonuses } from './talents';
 import type { AggregatedTalentBonus } from './talents';
 import type {
   ActiveSetStatus,
+  ArtifactInscriptionId,
   ComputedStats,
   DaoHeartId,
   ElementRootId,
@@ -61,6 +62,24 @@ import type {
   StatKey,
   StatModifier,
 } from './types';
+import {
+  CAVE_ARRAYS,
+  createDefaultCaveAbode,
+  createDefaultNatalArtifact,
+  getArtifactPowerMult,
+  getCaveVeinMult,
+  getMaxArtifactInscriptions,
+  getMaxEncounterSlips,
+  getMaxExpeditionSlots,
+  getVowCompletionMult,
+  hasCompletedVow,
+  isVowActive,
+  NATAL_ARTIFACTS,
+  summarizeTempBuffs,
+  type AggregatedTempBuffs,
+  type CaveArrayDef,
+  type NatalArtifactDef,
+} from './worldSystems';
 
 function createZeroRecord(): Record<StatKey, number> {
   return {
@@ -131,6 +150,22 @@ interface NonEquipSnapshot {
   setBonusScale: number;
   maxEquippedSkills: number;
   maxActivePets: number;
+  // V0.8 世界体系快照
+  artifactMult: Decimal;
+  caveMult: Decimal;
+  vowMult: Decimal;
+  natalDef: NatalArtifactDef;
+  caveArray: CaveArrayDef;
+  activeInscriptions: ArtifactInscriptionId[];
+  maxArtifactInscriptions: number;
+  maxExpeditionSlots: number;
+  maxEncounterSlips: number;
+  tempBuffs: AggregatedTempBuffs;
+  vowNoPets: boolean;
+  vowThreeGear: boolean;
+  vowOneSkill: boolean;
+  hasVowThreeGearReward: boolean;
+  hasVowNoPetsReward: boolean;
 }
 
 function buildNonEquipSnapshot(save: SaveData): NonEquipSnapshot {
@@ -208,109 +243,124 @@ function buildNonEquipSnapshot(save: SaveData): NonEquipSnapshot {
   pct.def += (roots.earth ?? 0) * 0.07;
   flat.dmgReduce += (roots.earth ?? 0) * 0.011;
 
-  // 2. 永久丹药（14 味丹方，独立丹道乘区）
+  // 2. 永久丹药（14 味丹方，独立丹道乘区；「无丹问道」天道誓约期间全面禁用）
+  const vowNoPills = isVowActive(save, 'no_pills');
+  const vowNoPets = isVowActive(save, 'no_pets');
+  const vowThreeGear = isVowActive(save, 'three_gear');
+  const vowOneSkill = isVowActive(save, 'one_skill');
+  const hasVowNoPillsReward = hasCompletedVow(save, 'no_pills');
+  const hasVowThreeGearReward = hasCompletedVow(save, 'three_gear');
+  const hasVowNoPetsReward = hasCompletedVow(save, 'no_pets');
+
   const pills = save.pills;
-  const nPeiyuan = pills.peiyuan ?? 0;
-  const nJuqi = pills.juqi ?? 0;
-  const nXisui = pills.xisui ?? 0;
-  const nWudao = pills.wudao ?? 0;
-  const nJiuzhuan = pills.jiuzhuan ?? 0;
-  const nHunyuan = pills.hunyuan ?? 0;
-  const nZixiao = pills.zixiao ?? 0;
-  const nNiepan = pills.niepan ?? 0;
-  const nTaixuPill = pills.taixu_pill ?? 0;
-  const nHongmengPill = pills.hongmeng_pill ?? 0;
-  const nTC = pills.taichu_dan ?? 0;
-  const nDD = pills.dadao_dan ?? 0;
-  const nHY = pills.hundun_yan ?? 0;
-  const nWJ = pills.wanjie_dan ?? 0;
-  const totalPills =
-    nPeiyuan +
-    nJuqi +
-    nXisui +
-    nWudao +
-    nJiuzhuan +
-    nHunyuan +
-    nZixiao +
-    nNiepan +
-    nTaixuPill +
-    nHongmengPill +
-    nTC +
-    nDD +
-    nHY +
-    nWJ;
-  const unlockedPillTypesEaten =
-    (nPeiyuan > 0 ? 1 : 0) +
-    (nJuqi > 0 ? 1 : 0) +
-    (nXisui > 0 ? 1 : 0) +
-    (nWudao > 0 ? 1 : 0) +
-    (nJiuzhuan > 0 ? 1 : 0) +
-    (nHunyuan > 0 ? 1 : 0) +
-    (nZixiao > 0 ? 1 : 0) +
-    (nNiepan > 0 ? 1 : 0) +
-    (nTaixuPill > 0 ? 1 : 0) +
-    (nHongmengPill > 0 ? 1 : 0) +
-    (nTC > 0 ? 1 : 0) +
-    (nDD > 0 ? 1 : 0) +
-    (nHY > 0 ? 1 : 0) +
-    (nWJ > 0 ? 1 : 0);
-  const pillTier = getCultivationStaircaseInfo(totalPills, 1.05);
-  const pillBase =
-    Math.pow(totalPills, 0.62) * 0.065 +
-    unlockedPillTypesEaten * 0.18 +
-    (Math.pow(nTC, 0.55) + Math.pow(nDD, 0.55) + Math.pow(nHY, 0.55) + Math.pow(nWJ, 0.55)) * 0.25;
-  const pillMult = D(1 + pillBase).mul(pillTier.mult);
+  let pillMult: Decimal = ONE;
+  let pillPctHpDmg = 0;
+  if (!vowNoPills) {
+    const nPeiyuan = pills.peiyuan ?? 0;
+    const nJuqi = pills.juqi ?? 0;
+    const nXisui = pills.xisui ?? 0;
+    const nWudao = pills.wudao ?? 0;
+    const nJiuzhuan = pills.jiuzhuan ?? 0;
+    const nHunyuan = pills.hunyuan ?? 0;
+    const nZixiao = pills.zixiao ?? 0;
+    const nNiepan = pills.niepan ?? 0;
+    const nTaixuPill = pills.taixu_pill ?? 0;
+    const nHongmengPill = pills.hongmeng_pill ?? 0;
+    const nTC = pills.taichu_dan ?? 0;
+    const nDD = pills.dadao_dan ?? 0;
+    const nHY = pills.hundun_yan ?? 0;
+    const nWJ = pills.wanjie_dan ?? 0;
+    const totalPills =
+      nPeiyuan +
+      nJuqi +
+      nXisui +
+      nWudao +
+      nJiuzhuan +
+      nHunyuan +
+      nZixiao +
+      nNiepan +
+      nTaixuPill +
+      nHongmengPill +
+      nTC +
+      nDD +
+      nHY +
+      nWJ;
+    const unlockedPillTypesEaten =
+      (nPeiyuan > 0 ? 1 : 0) +
+      (nJuqi > 0 ? 1 : 0) +
+      (nXisui > 0 ? 1 : 0) +
+      (nWudao > 0 ? 1 : 0) +
+      (nJiuzhuan > 0 ? 1 : 0) +
+      (nHunyuan > 0 ? 1 : 0) +
+      (nZixiao > 0 ? 1 : 0) +
+      (nNiepan > 0 ? 1 : 0) +
+      (nTaixuPill > 0 ? 1 : 0) +
+      (nHongmengPill > 0 ? 1 : 0) +
+      (nTC > 0 ? 1 : 0) +
+      (nDD > 0 ? 1 : 0) +
+      (nHY > 0 ? 1 : 0) +
+      (nWJ > 0 ? 1 : 0);
+    const pillTier = getCultivationStaircaseInfo(totalPills, 1.05);
+    const pillBase =
+      Math.pow(totalPills, 0.62) * 0.065 +
+      unlockedPillTypesEaten * 0.18 +
+      (Math.pow(nTC, 0.55) + Math.pow(nDD, 0.55) + Math.pow(nHY, 0.55) + Math.pow(nWJ, 0.55)) * 0.25;
+    pillMult = D(1 + pillBase).mul(pillTier.mult);
+    if (hasVowNoPillsReward) {
+      pillMult = pillMult.mul(1.35);
+    }
 
-  flat.maxHp += nPeiyuan * 60;
-  pct.maxHp += nPeiyuan * 0.02;
-  flat.def += nPeiyuan * 7;
+    flat.maxHp += nPeiyuan * 60;
+    pct.maxHp += nPeiyuan * 0.02;
+    flat.def += nPeiyuan * 7;
 
-  flat.atk += nJuqi * 9;
-  pct.atk += nJuqi * 0.02;
-  flat.penetration += nJuqi * 0.01;
+    flat.atk += nJuqi * 9;
+    pct.atk += nJuqi * 0.02;
+    flat.penetration += nJuqi * 0.01;
 
-  flat.critChance += nXisui * 0.008;
-  flat.comboChance += nXisui * 0.009;
-  flat.dodgeChance += nXisui * 0.007;
+    flat.critChance += nXisui * 0.008;
+    flat.comboChance += nXisui * 0.009;
+    flat.dodgeChance += nXisui * 0.007;
 
-  flat.qiGainPct += nWudao * 0.04;
-  flat.stoneGainPct += nWudao * 0.04;
-  flat.dropLuck += nWudao * 0.025;
+    flat.qiGainPct += nWudao * 0.04;
+    flat.stoneGainPct += nWudao * 0.04;
+    flat.dropLuck += nWudao * 0.025;
 
-  flat.skillPowerPct += nJiuzhuan * 0.05;
-  flat.critMult += nJiuzhuan * 0.05;
-  flat.penetration += nJiuzhuan * 0.008;
+    flat.skillPowerPct += nJiuzhuan * 0.05;
+    flat.critMult += nJiuzhuan * 0.05;
+    flat.penetration += nJiuzhuan * 0.008;
 
-  flat.petPowerPct += nHunyuan * 0.06;
-  pct.atk += nHunyuan * 0.02;
-  pct.maxHp += nHunyuan * 0.03;
+    flat.petPowerPct += nHunyuan * 0.06;
+    pct.atk += nHunyuan * 0.02;
+    pct.maxHp += nHunyuan * 0.03;
 
-  rawCdReduce += nZixiao * 0.005;
-  flat.critMult += nZixiao * 0.06;
-  flat.penetration += nZixiao * 0.01;
+    rawCdReduce += nZixiao * 0.005;
+    flat.critMult += nZixiao * 0.06;
+    flat.penetration += nZixiao * 0.01;
 
-  flat.lifesteal += nNiepan * 0.005;
-  flat.dmgReduce += nNiepan * 0.006;
-  pct.maxHp += nNiepan * 0.04;
+    flat.lifesteal += nNiepan * 0.005;
+    flat.dmgReduce += nNiepan * 0.006;
+    pct.maxHp += nNiepan * 0.04;
 
-  pct.atk += nTaixuPill * 0.04;
-  flat.comboChance += nTaixuPill * 0.008;
-  pct.atkSpeed += nTaixuPill * 0.015;
+    pct.atk += nTaixuPill * 0.04;
+    flat.comboChance += nTaixuPill * 0.008;
+    pct.atkSpeed += nTaixuPill * 0.015;
 
-  flat.dropLuck += nHongmengPill * 0.03;
+    flat.dropLuck += nHongmengPill * 0.03;
 
-  flat.penetration += nTC * 0.015;
-  flat.critChance += nTC * 0.012;
+    flat.penetration += nTC * 0.015;
+    flat.critChance += nTC * 0.012;
 
-  flat.skillPowerPct += nDD * 0.14;
-  flat.petPowerPct += nDD * 0.14;
-  rawCdReduce += nDD * 0.012;
+    flat.skillPowerPct += nDD * 0.14;
+    flat.petPowerPct += nDD * 0.14;
+    rawCdReduce += nDD * 0.012;
 
-  flat.finalDmgPct += nHY * 0.035;
-  const pillPctHpDmg = Math.min(0.03, nHY * 0.0012);
+    flat.finalDmgPct += nHY * 0.035;
+    pillPctHpDmg = Math.min(0.03, nHY * 0.0012);
 
-  flat.dmgReduce += nWJ * 0.015;
-  flat.dodgeChance += nWJ * 0.012;
+    flat.dmgReduce += nWJ * 0.015;
+    flat.dodgeChance += nWJ * 0.012;
+  }
 
   // 3. 本命灵兽常驻光环（独立灵兽乘区）
   const pets = save.pets;
@@ -517,6 +567,32 @@ function buildNonEquipSnapshot(save: SaveData): NonEquipSnapshot {
   flat.finalDmgPct += talent.finalDmgPct;
   flat.dropLuck += talent.dropLuck + bestiary.dropLuckBonus;
 
+  // V0.8 本命法宝、洞府灵脉与护阵、临时丹药/奇遇 Buff、天道誓约
+  const natal = save.natalArtifact ?? createDefaultNatalArtifact();
+  const natalDef = NATAL_ARTIFACTS[natal.id] ?? NATAL_ARTIFACTS.bamboo_swords;
+  const cave = save.cave ?? createDefaultCaveAbode();
+  const caveArray = CAVE_ARRAYS[cave.arrayFocus] ?? CAVE_ARRAYS.qi;
+  const maxArtifactInscriptions = getMaxArtifactInscriptions(save);
+  const activeInscriptions = (natal.inscriptions ?? []).slice(0, maxArtifactInscriptions);
+  const maxExpeditionSlots = getMaxExpeditionSlots(save);
+  const maxEncounterSlips = getMaxEncounterSlips(save);
+  const tempBuffs = summarizeTempBuffs(save.tempBuffs);
+
+  let artifactMult = getArtifactPowerMult(natal.level);
+  if (activeInscriptions.includes('star_resonance')) {
+    artifactMult = artifactMult.mul(1.25);
+  }
+  const caveMult = getCaveVeinMult(cave.veinLevel);
+  const vowMult = getVowCompletionMult((save.completedVows ?? []).length);
+
+  // 本命法宝基础词条 & 洞府聚气阵冷却缩减
+  const nb = natalDef.statBonuses;
+  flat.critChance += nb.critBonus;
+  flat.critMult += nb.critMultBonus;
+  flat.comboChance += nb.comboBonus;
+  flat.dmgReduce += nb.dmgReduceBonus;
+  rawCdReduce += caveArray.cdReduceBonus;
+
   return {
     scale,
     base,
@@ -544,6 +620,21 @@ function buildNonEquipSnapshot(save: SaveData): NonEquipSnapshot {
     setBonusScale,
     maxEquippedSkills: getMaxEquippedSkills(talent.maxSkillsBonus),
     maxActivePets: getMaxActivePets(talent.maxPetsBonus),
+    artifactMult,
+    caveMult,
+    vowMult,
+    natalDef,
+    caveArray,
+    activeInscriptions,
+    maxArtifactInscriptions,
+    maxExpeditionSlots,
+    maxEncounterSlips,
+    tempBuffs,
+    vowNoPets,
+    vowThreeGear,
+    vowOneSkill,
+    hasVowThreeGearReward,
+    hasVowNoPetsReward,
   };
 }
 
@@ -577,6 +668,21 @@ function computeStatsFromSnapshot(
     setBonusScale,
     maxEquippedSkills,
     maxActivePets,
+    artifactMult,
+    caveMult,
+    vowMult,
+    natalDef,
+    caveArray,
+    activeInscriptions,
+    maxArtifactInscriptions,
+    maxExpeditionSlots,
+    maxEncounterSlips,
+    tempBuffs,
+    vowNoPets,
+    vowThreeGear,
+    vowOneSkill,
+    hasVowThreeGearReward,
+    hasVowNoPetsReward,
   } = snap;
 
   const flat: Record<StatKey, number> = { ...snap.flat };
@@ -613,7 +719,15 @@ function computeStatsFromSnapshot(
     hongmeng: 0,
   };
 
+  const forgeEnhScale = 1 + caveArray.gearEnhanceBonus;
+  const equipBaseScale = hasVowThreeGearReward ? 1.3 : 1;
+
   for (const slot of SLOT_ORDER) {
+    // 天道誓约「凡躯逆天」：仅前 3 槽（飞剑 / 法袍 / 法印）生效
+    if (vowThreeGear && slot !== 'weapon' && slot !== 'armor' && slot !== 'seal') {
+      continue;
+    }
+
     const item =
       overrideEquipped && slot in overrideEquipped
         ? (overrideEquipped[slot] ?? null)
@@ -623,7 +737,7 @@ function computeStatsFromSnapshot(
 
     const enhLv = save.slotEnhance[slot] ?? 0;
     const enhInfo = getSlotEnhanceInfo(enhLv);
-    const enhMult = safeDec(enhInfo.mult, 1);
+    const enhMult = safeDec(enhInfo.mult, 1).mul(forgeEnhScale);
 
     if (item) {
       if (item.setId) {
@@ -633,12 +747,12 @@ function computeStatsFromSnapshot(
         item.baseMod.kind === 'flat' &&
         (item.baseMod.stat === 'maxHp' || item.baseMod.stat === 'atk' || item.baseMod.stat === 'def')
       ) {
-        addBigFlat(item.baseMod.stat, D(item.baseMod.value).mul(enhMult));
+        addBigFlat(item.baseMod.stat, D(item.baseMod.value).mul(equipBaseScale).mul(enhMult));
       } else {
         applyMod({
           stat: item.baseMod.stat,
           kind: item.baseMod.kind,
-          value: decToNumber(D(item.baseMod.value).mul(enhMult), 0, SAFE_STAT_CAP),
+          value: decToNumber(D(item.baseMod.value).mul(equipBaseScale).mul(enhMult), 0, SAFE_STAT_CAP),
         });
       }
       for (const affix of item.affixes) {
@@ -646,7 +760,10 @@ function computeStatsFromSnapshot(
       }
     } else if (enhLv > 0) {
       const meta = SLOTS[slot];
-      addBigFlat(meta.primaryStat, decRound(D(meta.baseScale * 8).mul(safeDec(enhInfo.pctBonus, 0))));
+      addBigFlat(
+        meta.primaryStat,
+        decRound(D(meta.baseScale * 8).mul(safeDec(enhInfo.pctBonus, 0)).mul(forgeEnhScale))
+      );
     }
   }
 
@@ -769,11 +886,17 @@ function computeStatsFromSnapshot(
     setResMult *= 1 + 0.45 * setBonusScale;
     setPctHpDmg += 0.02 * setBonusScale;
   }
-  let pctHpDmg = Math.min(0.14, talent.pctHpDmg + setPctHpDmg + pillPctHpDmg);
+  let pctHpDmg = Math.min(
+    0.16,
+    talent.pctHpDmg + setPctHpDmg + pillPctHpDmg + natalDef.statBonuses.pctHpDmgBonus
+  );
   const skillCdRefundChance = Math.min(0.65, talent.skillCdRefundChance + setCdRefundBonus);
-  let extraSlashChance = Math.min(0.85, talent.extraSlashChance + setExtraSlash);
+  let extraSlashChance = Math.min(
+    1,
+    talent.extraSlashChance + setExtraSlash + (hasVowNoPetsReward ? 0.35 : 0)
+  );
 
-  // V0.7 本命道心与出战灵兽羁绊
+  // V0.7 本命道心与出战灵兽羁绊（天道誓约「无兽独行」封印灵兽、「孤剑登天」仅首槽神通生效）
   const daoHeart: DaoHeartId = isValidDaoHeart(save.daoHeart) ? save.daoHeart : 'none';
   const activePetList: PetId[] =
     save.activePets && save.activePets.length > 0
@@ -781,9 +904,13 @@ function computeStatsFromSnapshot(
       : save.activePet && (save.pets[save.activePet] ?? 0) > 0
         ? [save.activePet]
         : [];
-  const effectiveActivePets: PetId[] = daoHeart === 'lone_sword' ? [] : activePetList;
+  const effectiveActivePets: PetId[] =
+    daoHeart === 'lone_sword' || vowNoPets ? [] : activePetList;
   const petBondSummary = summarizePetBonds(effectiveActivePets, daoHeart === 'beast_lord');
-  const activeSkillComboIds = getActiveSkillCombos(save.equippedSkills).map((c) => c.id);
+  const effectiveEquippedSkills = vowOneSkill
+    ? save.equippedSkills.slice(0, 1)
+    : save.equippedSkills;
+  const activeSkillComboIds = getActiveSkillCombos(effectiveEquippedSkills).map((c) => c.id);
 
   // 双曲平滑边际递减曲线 + 温和精通转化
   const rawCrit = base.critChance + flat.critChance;
@@ -809,12 +936,25 @@ function computeStatsFromSnapshot(
 
   const rawLs = base.lifesteal + flat.lifesteal;
   let lifesteal = hyperbolicCap(rawLs, 0.42, 0.45);
+  const hasStarResonance = activeInscriptions.includes('star_resonance');
+  const hasBloodHarvest = activeInscriptions.includes('blood_harvest');
+  const hasBeastFrenzy = activeInscriptions.includes('beast_frenzy');
+  const hasLuckyDragon = activeInscriptions.includes('lucky_dragon');
+  if (hasBloodHarvest) {
+    lifesteal = Math.min(0.85, lifesteal + 0.06);
+  }
+  if (tempBuffs.dmgReduceBonus > 0) {
+    dmgReduce = Math.min(0.88, dmgReduce + tempBuffs.dmgReduceBonus);
+  }
 
   const overflowHpMult = 1 + Math.log1p(Math.max(0, rawDr + rawLs - 1.0)) * 0.18;
 
-  // 汇总乘区：境界 × 四大独立修行乘区 × 构筑收藏（图鉴 × 星图 × 套装 × 猎场巅峰 × 法相收藏）× 飞升制霸 × 精通微增
-  const talentDmgMult = safeDec(talent.dmgMult, 1);
+  // 汇总乘区：境界 × 四大独立修行乘区 × 构筑收藏（图鉴 × 星图 × 套装 × 猎场巅峰 × 法相收藏）× 飞升制霸 × V0.8 世界体系 × 精通微增
+  const talentDmgMult = hasStarResonance
+    ? safeDec(talent.dmgMult, 1).mul(1.25)
+    : safeDec(talent.dmgMult, 1);
   const talentHpMult = safeDec(talent.hpMult, 1);
+  const worldMult = artifactMult.mul(caveMult).mul(vowMult);
   const buildDmgMult = talentDmgMult
     .mul(bestiary.dmgMult)
     .mul(setDmgMult * huntApexMult * skinCollectionMult);
@@ -826,11 +966,15 @@ function computeStatsFromSnapshot(
     .mul(cultivationMult)
     .mul(buildDmgMult)
     .mul(prestigeMult)
+    .mul(worldMult)
+    .mul(1 + natalDef.statBonuses.atkPct)
     .mul(overflowDmgMult);
   const totalHpMult = realmBreakMult
     .mul(cultivationMult)
     .mul(buildHpMult)
     .mul(prestigeMult)
+    .mul(worldMult)
+    .mul(1 + natalDef.statBonuses.hpPct)
     .mul(overflowHpMult);
 
   const maxHp = decMax(
@@ -842,7 +986,8 @@ function computeStatsFromSnapshot(
         .mul(totalHpMult)
     )
   );
-  let finalDmgMult = 1 + softCapPct(base.finalDmgPct + flat.finalDmgPct);
+  let finalDmgMult =
+    1 + softCapPct(base.finalDmgPct + flat.finalDmgPct) + caveArray.dmgBonus + tempBuffs.dmgPct;
   if (daoHeart === 'blood_demon') {
     lifesteal = Math.min(0.85, lifesteal + 0.1);
     finalDmgMult += 0.18;
@@ -877,9 +1022,11 @@ function computeStatsFromSnapshot(
   let critMult =
     rawCritMult <= 2.5 ? rawCritMult : 2.5 + Math.pow(rawCritMult - 2.5, 0.45) * 0.95;
   const atkSpeed = clamp(
-    (base.atkSpeed + flat.atkSpeed) * (1 + hyperbolicCap(pct.atkSpeed, 2.8, 1.8)),
+    (base.atkSpeed + flat.atkSpeed) *
+      (1 + hyperbolicCap(pct.atkSpeed, 2.8, 1.8)) *
+      (1 + tempBuffs.atkSpeedPct),
     0.6,
-    4.8
+    5.8
   );
 
   // 修为与灵石收益双曲平滑封顶：通过 decLog10(ascensionMult) * LN10 规避 1e308+ 溢出成 Infinity
@@ -889,14 +1036,23 @@ function computeStatsFromSnapshot(
     Math.max(0, flat.qiGainPct) +
     lnRawRes * 0.65 +
     Math.max(0, setResMult - 1) * 1.2;
-  let qiGainMult = 1 + hyperbolicCap(qiRaw, 4.5, 4.0);
+  let qiGainMult =
+    (1 + hyperbolicCap(qiRaw, 4.5, 4.0)) *
+    (1 + natalDef.statBonuses.qiGainBonus + caveArray.qiGainBonus + tempBuffs.qiMultAdd);
   const stoneRaw =
     Math.max(0, flat.stoneGainPct) +
     lnRawRes * 0.9 +
     Math.max(0, setResMult - 1) * 1.5;
-  let stoneGainMult = 1 + hyperbolicCap(stoneRaw, 9.0, 5.5);
+  let stoneGainMult =
+    (1 + hyperbolicCap(stoneRaw, 9.0, 5.5)) *
+    (1 + natalDef.statBonuses.stoneGainBonus + caveArray.stoneGainBonus + tempBuffs.stoneMultAdd);
   const rawDropLuck = base.dropLuck + flat.dropLuck;
-  const dropLuck = hyperbolicCap(rawDropLuck, 6.0, 4.5);
+  const dropLuck =
+    hyperbolicCap(rawDropLuck, 6.0, 4.5) +
+    natalDef.statBonuses.dropLuckBonus +
+    caveArray.dropLuckBonus +
+    (hasLuckyDragon ? 0.6 : 0) +
+    tempBuffs.dropLuckAdd;
   // 神通/灵兽基础词条走 0.22 软缩，星图基石真独立乘区原汁原味独立相乘（无限大数无 1e40 硬顶）
   const rawSkillBase = 1 + Math.max(0, base.skillPowerPct + flat.skillPowerPct);
   const skillMore = decMax(talent.skillMoreMult, ONE);
@@ -918,19 +1074,21 @@ function computeStatsFromSnapshot(
       .mul(petAddBoost)
       .mul(petMore)
       .mul(setPetMult)
+      .mul(1 + natalDef.statBonuses.petPowerBonus)
   );
 
   // 应用神兽羁绊加成（summarizePetBonds 的 petBondDmgMult 已是 >= 1 的倍率）
-  let petSpeedBoost = talent.petSpeedBoost;
+  let petSpeedBoost = talent.petSpeedBoost + (hasBeastFrenzy ? 0.18 : 0);
   let shieldDmgBonus = talent.shieldDmgBonus;
   let totalReflectPct = Math.min(0.14, setReflectPct + talent.thornsReflectPct);
+  const bossExecutePct = talent.bossExecutePct + (hasBloodHarvest ? 0.05 : 0);
 
   petPowerMult = petPowerMult.mul(Math.max(1, petBondSummary.petBondDmgMult));
-  petSpeedBoost = Math.min(0.68, petSpeedBoost + petBondSummary.petBondSpeedBonus);
+  petSpeedBoost = Math.min(0.75, petSpeedBoost + petBondSummary.petBondSpeedBonus);
   qiGainMult += petBondSummary.petBondResBonus;
   stoneGainMult += petBondSummary.petBondResBonus;
-  critChance = Math.min(0.95, critChance + petBondSummary.petBondCritBonus);
-  pctHpDmg = Math.min(0.22, pctHpDmg + petBondSummary.petBondPctHpDmg);
+  critChance = Math.min(0.98, critChance + petBondSummary.petBondCritBonus + tempBuffs.critBonus);
+  pctHpDmg = Math.min(0.26, pctHpDmg + petBondSummary.petBondPctHpDmg);
 
   // 应用本命道心核心数值修正
   if (daoHeart === 'lone_sword') {
@@ -939,16 +1097,18 @@ function computeStatsFromSnapshot(
     extraSlashChance = Math.min(1, extraSlashChance + 0.35);
   } else if (daoHeart === 'beast_lord') {
     petPowerMult = petPowerMult.mul(1.95);
-    petSpeedBoost = Math.min(0.68, petSpeedBoost + 0.3);
+    petSpeedBoost = Math.min(0.75, petSpeedBoost + 0.3);
   } else if (daoHeart === 'iron_aegis') {
-    dmgReduce = Math.min(0.84, dmgReduce + 0.12);
+    dmgReduce = Math.min(0.88, dmgReduce + 0.12);
     shieldDmgBonus += 0.35;
     totalReflectPct = Math.min(0.36, totalReflectPct + 0.18);
   }
 
   // 计算灵兽等效输出占比（让灵兽威力/套装/攻速/羁绊在战力与一键换装中真实计权）
   let petDpsShare =
-    daoHeart === 'lone_sword' ? ZERO : decMin(20, decMax(ZERO, petPowerMult.sub(1)).mul(0.14));
+    daoHeart === 'lone_sword' || vowNoPets
+      ? ZERO
+      : decMin(20, decMax(ZERO, petPowerMult.sub(1)).mul(0.14));
   if (effectiveActivePets.length > 0) {
     let petDpsRelSum = 0;
     for (const pid of effectiveActivePets) {
@@ -990,13 +1150,14 @@ function computeStatsFromSnapshot(
     (daoHeart === 'iron_aegis' || talent.overhealShieldRatio > 0 || setShieldOnHitPct > 0 || mainRoot === 'fire');
   const mechDpsFactor =
     (1 + talent.swordIntentPerStack * (daoHeart === 'lone_sword' ? 9.5 : 6.5)) *
-    (1 + talent.bossDmgBonus * 0.35 + talent.bossExecutePct * 0.22) *
+    (1 + talent.bossDmgBonus * 0.35 + bossExecutePct * 0.22) *
     (1 + talent.critLightningChance * critChance * 0.48) *
     (1 + talent.skillEchoChance * 0.32) *
     (1 + talent.skillPetFollowupChance * (effectiveActivePets.length > 0 ? 0.32 : 0.05)) *
     (1 + shieldDmgBonus * (hasShieldSource ? 0.65 : daoHeart === 'blood_demon' ? 0 : 0.2));
+  const skillPowerWeight = vowOneSkill ? 0.26 : 0.42;
   const skillAndPetFactor = decMax(ZERO, skillPowerMult.sub(1))
-    .mul(0.42)
+    .mul(skillPowerWeight)
     .add(
       1 +
         cdReduce * 0.38 +
@@ -1084,7 +1245,7 @@ function computeStatsFromSnapshot(
       chaosInfusionMult: safeDec(talent.chaosInfusionMult, 1),
       swordIntentPerStack: talent.swordIntentPerStack,
       bossDmgBonus: talent.bossDmgBonus,
-      bossExecutePct: talent.bossExecutePct,
+      bossExecutePct,
       petCdHaste: talent.petCdHaste,
       skillPetFollowupChance: talent.skillPetFollowupChance,
       overhealShieldRatio: talent.overhealShieldRatio,
@@ -1103,6 +1264,13 @@ function computeStatsFromSnapshot(
       petBondFourBeasts: petBondSummary.petBondFourBeasts,
       activePetBondIds: petBondSummary.activePetBondIds,
       activeSkillComboIds,
+      artifactMult,
+      caveMult,
+      vowMult,
+      activeInscriptions,
+      maxArtifactInscriptions,
+      maxExpeditionSlots,
+      maxEncounterSlips,
     },
     logStrength,
     logDps,
@@ -1161,9 +1329,9 @@ export function estimatePlayerDpsForFloor(
   const avgCrit = 1 + stats.critChance * (stats.critMult - 1);
   const comboBoost = 1 + stats.comboChance * 0.75 + stats.extraSlashChance * 0.65;
 
-  // 灵兽期望秒伤（孤剑无兽封印灵兽，万兽代战与独立计时同步反映）
+  // 灵兽期望秒伤（孤剑无兽或「无兽独行」誓约封印灵兽，万兽代战与独立计时同步反映）
   const activePets: PetId[] =
-    stats.daoHeart === 'lone_sword'
+    stats.daoHeart === 'lone_sword' || isVowActive(save, 'no_pets')
       ? []
       : save.activePets && save.activePets.length > 0
         ? save.activePets.filter((id) => (save.pets[id] ?? 0) > 0)
@@ -1206,9 +1374,10 @@ export function estimatePlayerDpsForFloor(
     (1 + stats.skillPetFollowupChance * (activePets.length > 0 ? 0.3 : 0)) *
     (1 + stats.shieldDmgBonus * (stats.overhealShieldRatio > 0 || stats.setShieldOnHitPct > 0 || stats.mainRoot === 'fire' ? 0.6 : 0.15));
 
+  const skillWeight = isVowActive(save, 'one_skill') ? 0.26 : 0.42;
   const skillFactor = decMax(ZERO, safeDec(stats.skillPowerMult, 1).sub(1))
-    .mul(0.42)
-    .add(1 + stats.cdReduce * 0.38 + stats.skillCdRefundChance * 0.22 + 0.35)
+    .mul(skillWeight)
+    .add(1 + stats.cdReduce * 0.38 + stats.skillCdRefundChance * 0.22 + (isVowActive(save, 'one_skill') ? 0.15 : 0.35))
     .add(petDpsShare);
 
   const atkDec = safeDec(stats.atk, 1);

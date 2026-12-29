@@ -263,14 +263,41 @@ export class BossKeyView {
       Math.min(HUNT_TRIALS.length, save.huntCleared ?? 0);
     const trialProgress = Math.min(100, Math.round((clearedTrials / Math.max(1, totalTrials)) * 100));
 
-    // 6. 样本知识库归档率
+    // 6. 外勤巡检与内部工单流转（零仙侠词汇，100% 运维台账口径）
+    const nowMs = Date.now();
+    const expeditions = save.cave?.expeditions ?? [];
+    let expRunning = 0;
+    let expReady = 0;
+    let expRatioSum = 0;
+    for (const exp of expeditions) {
+      const elapsedSec = Math.max(0, (nowMs - exp.startedAt) / 1000);
+      const dur = Math.max(1, exp.durationSec);
+      if (elapsedSec >= dur) {
+        expReady += 1;
+        expRatioSum += 1;
+      } else {
+        expRunning += 1;
+        expRatioSum += Math.min(0.99, elapsedSec / dur);
+      }
+    }
+    const maxExpSlots = Math.max(1, stats.maxExpeditionSlots ?? 1);
+    const pendingTickets = Math.max(0, Math.floor(save.encounterSlips ?? 0));
+    const maxTickets = Math.max(1, stats.maxEncounterSlips ?? 3);
+    const fieldOpsProgress =
+      expReady > 0
+        ? 100
+        : expeditions.length > 0
+          ? Math.min(99, Math.max(4, Math.round((expRatioSum / expeditions.length) * 100)))
+          : Math.min(100, Math.round((pendingTickets / maxTickets) * 100));
+
+    // 7. 样本知识库归档率
     const bestiary = computeBestiarySummary(save);
     const archiveProgress = Math.min(
       100,
       Math.round((bestiary.unlockedCount / Math.max(1, bestiary.totalUnique)) * 100)
     );
 
-    // 7. 后台守护进程 SLA 巡航
+    // 8. 后台守护进程 SLA 巡航
     const stealthActions = save.stealthActions ?? 0;
     const slaProgress =
       totalStealthSec >= 3600
@@ -343,6 +370,25 @@ export class BossKeyView {
           clearedTrials >= totalTrials ? 'green' : badges.trialsReady ? 'amber' : 'blue',
         milestone: `已通过 ${clearedTrials}/${totalTrials} 项`,
         updated: '12 分钟前',
+      },
+      {
+        code: 'OPS-204',
+        name: `外勤巡检调度与内部工单流转 (${expeditions.length}/${maxExpSlots} 通道)`,
+        group: 'perf',
+        owner: '陆景深',
+        progress: fieldOpsProgress,
+        status:
+          expReady > 0
+            ? '待签收验收'
+            : pendingTickets > 0
+              ? '有待办工单'
+              : expRunning > 0
+                ? '巡检执行中'
+                : '队列空闲',
+        statusTone:
+          expReady > 0 ? 'green' : pendingTickets > 0 ? 'amber' : expRunning > 0 ? 'blue' : 'gray',
+        milestone: `外勤巡检任务: ${expRunning} 进行中 / ${expReady} 待签收 · 待处理内部工单: ${pendingTickets}`,
+        updated: expReady > 0 || pendingTickets > 0 ? '刚刚' : '5 分钟前',
       },
       {
         code: 'DOC-318',

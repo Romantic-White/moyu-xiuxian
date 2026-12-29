@@ -32,18 +32,42 @@ import {
 } from './talents';
 import type {
   ActiveSkillId,
+  ActiveVowState,
+  ArtifactInscriptionId,
   AutoSalvageConfig,
+  CaveAbodeSave,
   DaoHeartId,
   EquipSlot,
+  ExpeditionSlotState,
   GearSetId,
+  HeavenlyVowId,
   LoadoutPreset,
+  NatalArtifactSave,
   PetId,
   PlayerSkinId,
   RarityId,
   SaveData,
   StatKey,
   StatModifier,
+  TacticalElixirId,
+  TempBuffState,
 } from './types';
+import {
+  createDefaultCaveAbode,
+  createDefaultNatalArtifact,
+  ENCOUNTER_BY_ID,
+  ENCOUNTER_INTERVAL_SEC,
+  EXPEDITION_ZONES,
+  getMaxArtifactInscriptions,
+  getMaxEncounterSlips,
+  getMaxExpeditionSlots,
+  isValidCaveArrayFocus,
+  isValidExpeditionZoneId,
+  isValidHeavenlyVowId,
+  isValidInscriptionId,
+  isValidNatalArtifactId,
+  TACTICAL_ELIXIR_ORDER,
+} from './worldSystems';
 
 const STORAGE_KEY = 'moyu_xiuxian_save_v1';
 let pendingStarRefundNoticePoints = 0;
@@ -207,6 +231,17 @@ export function createInitialSave(): SaveData {
     loadoutPreset: 'balanced',
     stealthSeconds: 0,
     stealthActions: 0,
+    artifactEssence: D(0),
+    natalArtifact: createDefaultNatalArtifact(),
+    encounterSlips: 1,
+    encounterTimerSec: 0,
+    activeEncounterId: null,
+    encounterHistory: [],
+    totalEncounters: 0,
+    tempBuffs: [],
+    cave: createDefaultCaveAbode(),
+    activeVow: null,
+    completedVows: [],
     numberFormat: 'zh',
     lastSavedAt: now,
     createdAt: now,
@@ -614,6 +649,162 @@ function sanitizeSave(raw: unknown): SaveData {
   const stealthSeconds = safeInt(obj.stealthSeconds, 0, 0, 1e12);
   const stealthActions = safeInt(obj.stealthActions, 0, 0, 1e12);
 
+  // V0.8 世界体系字段清洗（100% 向后兼容旧存档）
+  const completedVowSet = new Set<HeavenlyVowId>();
+  if (Array.isArray(obj.completedVows)) {
+    for (const vid of obj.completedVows) {
+      if (isValidHeavenlyVowId(vid)) completedVowSet.add(vid);
+    }
+  }
+  const completedVows = Array.from(completedVowSet);
+
+  let activeVow: ActiveVowState | null = null;
+  if (obj.activeVow && typeof obj.activeVow === 'object') {
+    const rv = obj.activeVow as Partial<ActiveVowState>;
+    if (isValidHeavenlyVowId(rv.id)) {
+      const targetFloor = safeInt(rv.targetFloor, 60, 1, 1e9);
+      const rawStart = Number(rv.startedAt);
+      const startedAt =
+        Number.isFinite(rawStart) && rawStart > 0 ? Math.min(Math.floor(rawStart), now) : now;
+      activeVow = { id: rv.id, targetFloor, startedAt };
+    }
+  }
+
+  const defaultArt = createDefaultNatalArtifact();
+  const rawArt =
+    obj.natalArtifact && typeof obj.natalArtifact === 'object'
+      ? (obj.natalArtifact as Partial<NatalArtifactSave>)
+      : undefined;
+  const artId = isValidNatalArtifactId(rawArt?.id) ? rawArt.id : defaultArt.id;
+  const artLevel = safeInt(rawArt?.level, 0, 0, INFINITE_UPGRADE_CAP);
+  const unlockedInscSet = new Set<ArtifactInscriptionId>();
+  if (Array.isArray(rawArt?.unlockedInscriptions)) {
+    for (const id of rawArt.unlockedInscriptions) {
+      if (isValidInscriptionId(id)) unlockedInscSet.add(id);
+    }
+  }
+  const equippedInscList: ArtifactInscriptionId[] = [];
+  if (Array.isArray(rawArt?.inscriptions)) {
+    for (const id of rawArt.inscriptions) {
+      if (isValidInscriptionId(id) && unlockedInscSet.has(id) && !equippedInscList.includes(id)) {
+        equippedInscList.push(id);
+      }
+    }
+  }
+  const maxArtInsc = getMaxArtifactInscriptions({
+    ...fresh,
+    natalArtifact: {
+      id: artId,
+      level: artLevel,
+      inscriptions: [],
+      unlockedInscriptions: Array.from(unlockedInscSet),
+    },
+    completedVows,
+  });
+  const natalArtifact: NatalArtifactSave = {
+    id: artId,
+    level: artLevel,
+    inscriptions: equippedInscList.slice(0, maxArtInsc),
+    unlockedInscriptions: Array.from(unlockedInscSet),
+  };
+
+  const defaultCave = createDefaultCaveAbode();
+  const rawCave =
+    obj.cave && typeof obj.cave === 'object' ? (obj.cave as Partial<CaveAbodeSave>) : undefined;
+  const veinLevel = safeInt(rawCave?.veinLevel, 0, 0, INFINITE_UPGRADE_CAP);
+  const arrayFocus = isValidCaveArrayFocus(rawCave?.arrayFocus)
+    ? rawCave.arrayFocus
+    : defaultCave.arrayFocus;
+  const cleanElixirs: Record<TacticalElixirId, number> = { ...defaultCave.elixirs };
+  const rawElixirs = rawCave?.elixirs as Partial<Record<TacticalElixirId, unknown>> | undefined;
+  for (const eid of TACTICAL_ELIXIR_ORDER) {
+    cleanElixirs[eid] = safeInt(rawElixirs?.[eid], 0, 0, 999999);
+  }
+  const cleanAutoElixirs: Record<TacticalElixirId, boolean> = { ...defaultCave.autoElixirs };
+  const rawAutoElixirs = rawCave?.autoElixirs as Partial<Record<TacticalElixirId, unknown>> | undefined;
+  for (const eid of TACTICAL_ELIXIR_ORDER) {
+    cleanAutoElixirs[eid] = Boolean(rawAutoElixirs?.[eid]);
+  }
+  const maxExpSlots = getMaxExpeditionSlots({
+    ...fresh,
+    cave: { ...defaultCave, veinLevel },
+    completedVows,
+  });
+  const activePetSet = new Set<PetId>(activePets);
+  const usedExpPetSet = new Set<PetId>();
+  const cleanExpeditions: ExpeditionSlotState[] = [];
+  if (Array.isArray(rawCave?.expeditions)) {
+    for (const rawEx of rawCave.expeditions) {
+      if (!rawEx || typeof rawEx !== 'object') continue;
+      const ex = rawEx as Partial<ExpeditionSlotState>;
+      if (!isValidExpeditionZoneId(ex.zoneId)) continue;
+      if (typeof ex.petId !== 'string' || !validPetSet.has(ex.petId)) continue;
+      const pid = ex.petId as PetId;
+      if ((mergedPets[pid] ?? 0) <= 0 || activePetSet.has(pid) || usedExpPetSet.has(pid)) continue;
+      const zoneDef = EXPEDITION_ZONES[ex.zoneId];
+      const rawStart = Number(ex.startedAt);
+      const startedAt =
+        Number.isFinite(rawStart) && rawStart > 0 ? Math.min(Math.floor(rawStart), now) : now;
+      const durationSec = safeInt(ex.durationSec, zoneDef.durationSec, 10, 86400);
+      usedExpPetSet.add(pid);
+      cleanExpeditions.push({ zoneId: ex.zoneId, petId: pid, startedAt, durationSec });
+      if (cleanExpeditions.length >= maxExpSlots) break;
+    }
+  }
+  const cave: CaveAbodeSave = {
+    veinLevel,
+    arrayFocus,
+    elixirs: cleanElixirs,
+    autoElixirs: cleanAutoElixirs,
+    expeditions: cleanExpeditions,
+  };
+
+  const maxSlips = getMaxEncounterSlips({ ...fresh, completedVows });
+  // 老存档首次升级至 V0.8 自动获赠 1 枚奇遇玉简，上线即可体验梦境奇遇
+  const encounterSlips =
+    obj.encounterSlips === undefined ? 1 : safeInt(obj.encounterSlips, 0, 0, maxSlips);
+  const encounterTimerSec = safeNum(obj.encounterTimerSec, 0, ENCOUNTER_INTERVAL_SEC);
+  const rawActiveEnc = obj.activeEncounterId;
+  const activeEncounterId =
+    typeof rawActiveEnc === 'string' && rawActiveEnc in ENCOUNTER_BY_ID ? rawActiveEnc : null;
+  const encHistorySet = new Set<string>();
+  if (Array.isArray(obj.encounterHistory)) {
+    for (const flag of obj.encounterHistory) {
+      if (typeof flag === 'string') {
+        const clean = flag.trim().slice(0, 64);
+        if (clean) encHistorySet.add(clean);
+      }
+      if (encHistorySet.size >= 200) break;
+    }
+  }
+  const encounterHistory = Array.from(encHistorySet);
+  const totalEncounters = safeInt(obj.totalEncounters, 0, 0, 1e12);
+
+  const cleanTempBuffs: TempBuffState[] = [];
+  if (Array.isArray(obj.tempBuffs)) {
+    for (const rawB of obj.tempBuffs) {
+      if (!rawB || typeof rawB !== 'object') continue;
+      const b = rawB as Partial<TempBuffState>;
+      const bid = typeof b.id === 'string' ? b.id.trim().slice(0, 48) : '';
+      const label = typeof b.label === 'string' ? b.label.trim().slice(0, 24) : '';
+      const color = typeof b.color === 'string' && b.color.trim() ? b.color.trim().slice(0, 24) : '#68f0cf';
+      const remainingSec = safeNum(b.remainingSec, 0, 86400);
+      if (!bid || !label || remainingSec <= 0) continue;
+      const item: TempBuffState = { id: bid, label, color, remainingSec };
+      if (Number.isFinite(Number(b.dmgPct)) && Number(b.dmgPct) > 0) item.dmgPct = safeNum(b.dmgPct, 0, 20);
+      if (Number.isFinite(Number(b.atkSpeedPct)) && Number(b.atkSpeedPct) > 0) item.atkSpeedPct = safeNum(b.atkSpeedPct, 0, 5);
+      if (Number.isFinite(Number(b.critBonus)) && Number(b.critBonus) > 0) item.critBonus = safeNum(b.critBonus, 0, 2);
+      if (Number.isFinite(Number(b.dmgReduceBonus)) && Number(b.dmgReduceBonus) > 0) item.dmgReduceBonus = safeNum(b.dmgReduceBonus, 0, 0.8);
+      if (Number.isFinite(Number(b.qiMultAdd)) && Number(b.qiMultAdd) > 0) item.qiMultAdd = safeNum(b.qiMultAdd, 0, 20);
+      if (Number.isFinite(Number(b.herbMultAdd)) && Number(b.herbMultAdd) > 0) item.herbMultAdd = safeNum(b.herbMultAdd, 0, 20);
+      if (Number.isFinite(Number(b.dropLuckAdd)) && Number(b.dropLuckAdd) > 0) item.dropLuckAdd = safeNum(b.dropLuckAdd, 0, 20);
+      if (Number.isFinite(Number(b.stoneMultAdd)) && Number(b.stoneMultAdd) > 0) item.stoneMultAdd = safeNum(b.stoneMultAdd, 0, 20);
+      if (Number.isFinite(Number(b.tribulationRateBonus)) && Number(b.tribulationRateBonus) > 0) item.tribulationRateBonus = safeNum(b.tribulationRateBonus, 0, 1);
+      cleanTempBuffs.push(item);
+      if (cleanTempBuffs.length >= 16) break;
+    }
+  }
+
   const rawDaoName = typeof obj.daoName === 'string' ? obj.daoName.trim().slice(0, 24) : '';
   const daoName = rawDaoName.length > 0 ? rawDaoName : fresh.daoName;
   const rawCreatedAt = Number(obj.createdAt);
@@ -676,6 +867,17 @@ function sanitizeSave(raw: unknown): SaveData {
     loadoutPreset,
     stealthSeconds,
     stealthActions,
+    artifactEssence: decFloor(decFromSaveValue(obj.artifactEssence, 0)),
+    natalArtifact,
+    encounterSlips,
+    encounterTimerSec,
+    activeEncounterId,
+    encounterHistory,
+    totalEncounters,
+    tempBuffs: cleanTempBuffs,
+    cave,
+    activeVow,
+    completedVows,
     createdAt,
   };
 
@@ -759,6 +961,9 @@ export function writeSave(save: SaveData, preserveTimestamp = false): void {
     save.qi = safeDec(save.qi, 0);
     save.stones = decFloor(safeDec(save.stones, 0));
     save.herbs = decFloor(safeDec(save.herbs, 0));
+    if (save.artifactEssence !== undefined) {
+      save.artifactEssence = decFloor(safeDec(save.artifactEssence, 0));
+    }
     if (!preserveTimestamp) {
       save.lastSavedAt = Date.now();
     }

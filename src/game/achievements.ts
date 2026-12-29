@@ -407,6 +407,14 @@ export const ACHIEVEMENTS: AchievementDef[] = [
   { id: 'ach_stealth_1', name: '表面写周报', category: 'cultivate', desc: '开启老板键潜修累计达 1 分钟（表面在加班，内心在成仙）', target: 60, getCurrent: (s) => Math.floor(s.stealthSeconds ?? 0) },
   { id: 'ach_stealth_2', name: '带薪渡劫', category: 'cultivate', desc: '在老板键伪装界面悄悄完成 1 次突破或换装', target: 1, getCurrent: (s) => Math.floor(s.stealthActions ?? 0) },
   { id: 'ach_stealth_3', name: '摸鱼大宗师', category: 'cultivate', desc: '开启老板键潜修累计达 30 分钟（年度优秀员工稳了）', target: 1800, getCurrent: (s) => Math.floor(s.stealthSeconds ?? 0) },
+  // V0.8 世界体系成就（7项：本命法宝、真言铭道、秘境奇遇、洞府灵脉、天道誓约）
+  { id: 'ach_artifact_lv_25', name: '器灵通玄', category: 'cultivate', desc: '本命法宝温养至 Lv.25（晋升「法宝」境）', target: 25, getCurrent: (s) => s.natalArtifact?.level ?? 0 },
+  { id: 'ach_artifact_lv_100', name: '通天灵宝', category: 'cultivate', desc: '本命法宝温养至 Lv.100（祭炼出世间至宝）', target: 100, getCurrent: (s) => s.natalArtifact?.level ?? 0 },
+  { id: 'ach_inscriptions_6', name: '真言铭道', category: 'cultivate', desc: '累计领悟 6 道法宝真言', target: 6, getCurrent: (s) => s.natalArtifact?.unlockedInscriptions?.length ?? 0 },
+  { id: 'ach_encounter_10', name: '秘境奇缘', category: 'floor', desc: '累计完成 10 次秘境梦境奇遇', target: 10, getCurrent: (s) => s.totalEncounters ?? 0 },
+  { id: 'ach_cave_vein_20', name: '洞天福地', category: 'cultivate', desc: '洞府灵脉温养至 Lv.20', target: 20, getCurrent: (s) => s.cave?.veinLevel ?? 0 },
+  { id: 'ach_vow_1', name: '立誓问道', category: 'trial', desc: '完成 1 项天道誓约挑战', target: 1, getCurrent: (s) => s.completedVows?.length ?? 0 },
+  { id: 'ach_vow_6', name: '六誓证道', category: 'trial', desc: '完成全部 6 项天道誓约挑战（逆天改命，万法归宗）', target: 6, getCurrent: (s) => s.completedVows?.length ?? 0 },
 ];
 
 /** 存档位图顺序仅追加不重排，保证历史存档码与新成就 100% 兼容 */
@@ -492,6 +500,14 @@ export const ACHIEVEMENT_ORDER: string[] = [
   'ach_stealth_1',
   'ach_stealth_2',
   'ach_stealth_3',
+  // V0.8 世界体系成就（仅末尾追加，保持历史位图 100% 兼容）
+  'ach_artifact_lv_25',
+  'ach_artifact_lv_100',
+  'ach_inscriptions_6',
+  'ach_encounter_10',
+  'ach_cave_vein_20',
+  'ach_vow_1',
+  'ach_vow_6',
 ];
 
 export function getPlayerSkin(skinId?: PlayerSkinId | null): PlayerSkinDef {

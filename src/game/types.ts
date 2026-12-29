@@ -79,6 +79,89 @@ export type PetId =
   | 'ice_phoenix'
   | 'chaos_beast';
 
+export type NatalArtifactId =
+  | 'bamboo_swords'
+  | 'chaos_bell'
+  | 'creation_jade'
+  | 'soul_banner'
+  | 'demon_pot';
+
+export type ArtifactInscriptionId =
+  | 'ten_kill_thunder'
+  | 'immortal_body'
+  | 'gold_touch'
+  | 'shield_devour'
+  | 'combo_master'
+  | 'eternal_intent'
+  | 'beast_frenzy'
+  | 'flame_eternal'
+  | 'star_resonance'
+  | 'blood_harvest'
+  | 'mirror_breaker'
+  | 'lucky_dragon';
+
+export type CaveArrayFocus = 'qi' | 'fortune' | 'forge' | 'combat';
+
+export type ExpeditionZoneId = 'herb_valley' | 'sword_tomb' | 'lava_abyss' | 'astral_sea';
+
+export type TacticalElixirId =
+  | 'tribulation_ward'
+  | 'berserk_fury'
+  | 'fortune_seeker'
+  | 'dao_enlightenment';
+
+export type HeavenlyVowId =
+  | 'no_pills'
+  | 'one_skill'
+  | 'three_gear'
+  | 'swift_horde'
+  | 'no_pets'
+  | 'mirror_gauntlet';
+
+export interface NatalArtifactSave {
+  id: NatalArtifactId;
+  level: number;
+  inscriptions: ArtifactInscriptionId[];
+  unlockedInscriptions: ArtifactInscriptionId[];
+}
+
+export interface ExpeditionSlotState {
+  zoneId: ExpeditionZoneId;
+  petId: PetId;
+  startedAt: number;
+  durationSec: number;
+}
+
+export interface CaveAbodeSave {
+  veinLevel: number;
+  arrayFocus: CaveArrayFocus;
+  elixirs: Record<TacticalElixirId, number>;
+  autoElixirs: Record<TacticalElixirId, boolean>;
+  expeditions: ExpeditionSlotState[];
+}
+
+export interface TempBuffState {
+  id: string;
+  label: string;
+  color: string;
+  remainingSec: number;
+  dmgPct?: number;
+  atkSpeedPct?: number;
+  critBonus?: number;
+  dmgReduceBonus?: number;
+  qiMultAdd?: number;
+  herbMultAdd?: number;
+  dropLuckAdd?: number;
+  stoneMultAdd?: number;
+  tribulationRateBonus?: number;
+}
+
+export interface ActiveVowState {
+  id: HeavenlyVowId;
+  targetFloor: number;
+  startedAt: number;
+}
+
 export type PillId =
   | 'peiyuan'
   | 'juqi'
@@ -311,6 +394,14 @@ export interface ComputedStats {
   petBondFourBeasts: boolean;
   activePetBondIds: string[];
   activeSkillComboIds: string[];
+  // V0.8 本命法宝、洞府灵脉与天道誓约世界体系
+  artifactMult: BigNum;
+  caveMult: BigNum;
+  vowMult: BigNum;
+  activeInscriptions: ArtifactInscriptionId[];
+  maxArtifactInscriptions: number;
+  maxExpeditionSlots: number;
+  maxEncounterSlips: number;
 }
 
 export interface AutoSalvageConfig {
@@ -384,6 +475,18 @@ export interface SaveData {
   loadoutPreset?: LoadoutPreset; // V0.7 一键换装偏好方案
   stealthSeconds?: number; // V0.7 老板键潜修累计秒数
   stealthActions?: number; // V0.7 老板键伪装界面悄悄完成突破/换装次数
+  // V0.8 本命法宝、秘境奇遇、洞府丹房与天道誓约（全可选字段，100% 向后兼容）
+  artifactEssence?: BigNum;
+  natalArtifact?: NatalArtifactSave;
+  encounterSlips?: number;
+  encounterTimerSec?: number;
+  activeEncounterId?: string | null;
+  encounterHistory?: string[];
+  totalEncounters?: number;
+  tempBuffs?: TempBuffState[];
+  cave?: CaveAbodeSave;
+  activeVow?: ActiveVowState | null;
+  completedVows?: HeavenlyVowId[];
   numberFormat: NumberFormatMode;
   lastSavedAt: number;
   createdAt: number;
@@ -461,6 +564,9 @@ export interface OfflineReport {
   itemsSalvaged: number;
   overflowDropsSalvaged?: number;
   salvageStones: BigNum;
+  essenceGained?: BigNum;
+  encounterSlipsGained?: number;
+  expeditionsCompleted?: number;
 }
 
 export interface VisualEvent {
@@ -486,7 +592,10 @@ export interface VisualEvent {
     | 'player_recover'
     | 'combo_proc'
     | 'shield_break'
-    | 'boss_trait_proc';
+    | 'boss_trait_proc'
+    | 'artifact_burst'
+    | 'immortal_trigger'
+    | 'encounter_ready';
   targetSlot?: number;
   targetSlots?: number[];
   value?: number | BigNum;
@@ -527,6 +636,13 @@ export interface RuntimeState {
   myriadEchoCd?: number;
   lastCastSchool?: SkillSchool;
   stealthActive?: boolean;
+  // V0.8 法宝真言与天道誓约运行期状态
+  artifactKillCounter?: number;
+  artifactBurstTimer?: number;
+  immortalBodyCd?: number;
+  immortalInvulnTimer?: number;
+  shieldDevourTimer?: number;
+  vowMirrorFloorTracker?: number;
   dpsWindowDamage: BigNum;
   dpsSample: BigNum;
   logs: CombatLogEntry[];

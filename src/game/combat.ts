@@ -47,7 +47,8 @@ import {
 } from './data';
 import { generateEquipment, getSalvageValue } from './loot';
 import {
-  type Decimal,
+  D,
+  Decimal,
   type DecimalSource,
   decAdd,
   decMax,
@@ -69,6 +70,8 @@ import {
 } from './stats';
 import type {
   ActiveSkillId,
+  ArtifactInscriptionId,
+  BossTraitId,
   ComputedStats,
   EnemyState,
   EquipmentItem,
@@ -81,6 +84,16 @@ import type {
   SkillId,
   VisualEvent,
 } from './types';
+import {
+  CAVE_ARRAYS,
+  ENCOUNTER_INTERVAL_SEC,
+  getMaxArtifactInscriptions,
+  getMaxEncounterSlips,
+  hasCompletedVow,
+  isVowActive,
+  NATAL_ARTIFACTS,
+  summarizeTempBuffs,
+} from './worldSystems';
 
 export const BOSS_TIME_LIMIT = 50;
 export const TOWER_TIME_LIMIT = 60;
@@ -123,21 +136,77 @@ function addBloodFury(runtime: RuntimeState, stacks = 1, duration = 8.0): void {
   runtime.bloodFuryTimer = Math.max(runtime.bloodFuryTimer ?? 0, duration);
 }
 
-/** 挂灼烧或续期灼烧（续期时保留小数相位，避免高攻速下每击重置整秒边界导致 1s DoT 高频连跳） */
-function applyEnemyBurn(enemy: EnemyState, duration: number, power: Decimal): void {
+function hasInscription(stats: ComputedStats, id: ArtifactInscriptionId): boolean {
+  return stats.activeInscriptions.includes(id);
+}
+
+function getEffectiveEquippedSkills(save: SaveData): ActiveSkillId[] {
+  if (isVowActive(save, 'one_skill')) {
+    return save.equippedSkills.slice(0, 1);
+  }
+  return save.equippedSkills;
+}
+
+/** 计算单件装备炼化产出的法宝灵韵（受洞府淬器阵 +60% 与真言应龙赐福 +50% 增幅） */
+export function getSalvageEssenceValue(save: SaveData, item: EquipmentItem): Decimal {
+  const caveFocus = save.cave?.arrayFocus ?? 'qi';
+  const forgeBoost = caveFocus === 'forge' ? 1 + CAVE_ARRAYS.forge.essenceGainBonus : 1;
+  const maxInsc = getMaxArtifactInscriptions(save);
+  const activeInsc = (save.natalArtifact?.inscriptions ?? []).slice(0, maxInsc);
+  const luckyBoost = activeInsc.includes('lucky_dragon') ? 1.5 : 1;
+  const floor = Math.max(1, item.itemLevel || save.floor || 1);
+  const raw = (item.rarity + 1) * (1 + floor * 0.02) * forgeBoost * luckyBoost;
+  return decMax(ONE, decRound(raw));
+}
+
+/** 计算斩杀妖王产出的法宝灵韵（平滑随层数递增，受淬器阵 / 应龙赐福 / 极速妖潮誓约圆满叠加） */
+export function getBossEssenceReward(
+  save: SaveData,
+  stats: ComputedStats,
+  floor: number
+): Decimal {
+  const caveFocus = save.cave?.arrayFocus ?? 'qi';
+  const forgeBoost = caveFocus === 'forge' ? 1 + CAVE_ARRAYS.forge.essenceGainBonus : 1;
+  const luckyBoost = hasInscription(stats, 'lucky_dragon') ? 1.5 : 1;
+  const vowSwiftBoost = hasCompletedVow(save, 'swift_horde') ? 2.0 : 1;
+  const f = Math.max(1, floor);
+  const early = Math.min(f, 100);
+  const mid = Math.min(Math.max(0, f - 100), 500);
+  const late = Math.max(0, f - 600);
+  const base = D(6 + f * 0.35)
+    .mul(Decimal.pow(1.005, early))
+    .mul(Decimal.pow(1.002, mid))
+    .mul(Decimal.pow(1.0005, late));
+  return decMax(ONE, decRound(base.mul(forgeBoost * luckyBoost * vowSwiftBoost)));
+}
+
+/** 挂灼烧或续期灼烧（续期时保留小数相位，避免高攻速下每击重置整秒边界导致 1s DoT 高频连跳；丹火焚天真言持续翻倍） */
+function applyEnemyBurn(
+  enemy: EnemyState,
+  duration: number,
+  power: Decimal,
+  stats?: ComputedStats
+): void {
+  const effDur = stats && hasInscription(stats, 'flame_eternal') ? duration * 2 : duration;
   const cur = enemy.burnTimer ?? 0;
   if (cur > 0) {
     const frac = cur - Math.floor(cur);
-    const refreshed = Math.max(1, Math.floor(duration)) - 1 + (frac > 1e-4 ? frac : 0.99);
+    const refreshed = Math.max(1, Math.floor(effDur)) - 1 + (frac > 1e-4 ? frac : 0.99);
     enemy.burnTimer = Math.max(cur, refreshed);
   } else {
-    enemy.burnTimer = Math.max(0.5, duration - 0.01);
+    enemy.burnTimer = Math.max(0.5, effDur - 0.01);
   }
   enemy.burnPower = enemy.burnPower && enemy.burnPower.gt(power) ? enemy.burnPower : power;
 }
 
+/** 挂易伤状态（丹火焚天真言持续翻倍） */
+function applyEnemyVuln(enemy: EnemyState, duration: number, stats?: ComputedStats): void {
+  const effDur = stats && hasInscription(stats, 'flame_eternal') ? duration * 2 : duration;
+  enemy.debuffVulnTimer = Math.max(enemy.debuffVulnTimer, effDur);
+}
+
 function getActivePetList(save: SaveData, stats?: ComputedStats): PetId[] {
-  if (stats?.daoHeart === 'lone_sword') return [];
+  if (stats?.daoHeart === 'lone_sword' || isVowActive(save, 'no_pets')) return [];
   if (save.activePets && save.activePets.length > 0) {
     return save.activePets.filter((id) => (save.pets[id] ?? 0) > 0);
   }
@@ -160,22 +229,46 @@ function getEffectiveCrit(
     critChance += 0.15;
     critMult += 0.35;
   }
-  if (target && target.freezeTimer > 0 && save.equippedSkills.includes('frost_bind')) {
+  if (target && target.freezeTimer > 0 && getEffectiveEquippedSkills(save).includes('frost_bind')) {
     const fBonus = getSkillAwakening('frost_bind', save.skills.frost_bind ?? 0).flags.frostCritBonus ?? 0;
     critChance += fBonus;
   }
   return { critChance: Math.min(0.98, Math.max(0, critChance)), critMult };
 }
 
+const VOW_EXTRA_BOSS_TRAITS: BossTraitId[] = [
+  'aegis_shield',
+  'frenzy',
+  'thorns',
+  'mist_evade',
+  'elem_ward',
+];
+
 function applyBossEcologyAndTraits(
   enemy: EnemyState,
   floor: number,
   realmSlot: number,
   isMajorTribulation: boolean,
-  isTrialBoss: boolean
+  isTrialBoss: boolean,
+  save?: SaveData
 ): void {
   const eco = getRealmEcologyBySlot(realmSlot);
-  const traits = rollBossTraits(floor, eco.realmSlot, isMajorTribulation, isTrialBoss);
+  const traits = [...rollBossTraits(floor, eco.realmSlot, isMajorTribulation, isTrialBoss)];
+  if (save && isVowActive(save, 'mirror_gauntlet') && !isTrialBoss && floor % 5 === 0) {
+    if (!traits.includes('heart_demon')) {
+      traits.unshift('heart_demon');
+    }
+  }
+  if (save && isVowActive(save, 'swift_horde')) {
+    let seed = Math.abs(Math.imul(floor, 31) + realmSlot * 7);
+    while (traits.length < 2) {
+      const cand = VOW_EXTRA_BOSS_TRAITS[seed % VOW_EXTRA_BOSS_TRAITS.length];
+      seed += 1;
+      if (!traits.includes(cand)) {
+        traits.push(cand);
+      }
+    }
+  }
   enemy.traits = traits;
   enemy.element = eco.element;
   if (traits.includes('aegis_shield')) {
@@ -244,7 +337,8 @@ function createSingleEnemy(
   slotIndex: number,
   isEscort = false,
   overrideTheme?: ReturnType<typeof getSecretRealmTheme>,
-  skipBossTraits = false
+  skipBossTraits = false,
+  save?: SaveData
 ): EnemyState {
   const theme = overrideTheme ?? getSecretRealmTheme(floor);
   const eco = getRealmEcology(floor);
@@ -289,7 +383,7 @@ function createSingleEnemy(
     };
     if (!skipBossTraits) {
       const isMajorTrib = floor >= 99 && (floor % 100 === 99 || floor % 100 === 0);
-      applyBossEcologyAndTraits(bossEnemy, floor, eco.realmSlot, isMajorTrib, false);
+      applyBossEcologyAndTraits(bossEnemy, floor, eco.realmSlot, isMajorTrib, false, save);
     }
     return bossEnemy;
   }
@@ -546,12 +640,12 @@ export function spawnHuntTrialWave(stage: number): EnemyState[] {
 
 type HuntTrialTwin = (typeof HUNT_TRIALS)[number]['bossA'];
 
-export function spawnWave(floor: number, isBossWave: boolean): EnemyState[] {
+export function spawnWave(floor: number, isBossWave: boolean, save?: SaveData): EnemyState[] {
   if (isBossWave) {
     return [
-      createSingleEnemy(floor, true, 0, false),
-      createSingleEnemy(floor, false, 1, true),
-      createSingleEnemy(floor, false, 2, true),
+      createSingleEnemy(floor, true, 0, false, undefined, false, save),
+      createSingleEnemy(floor, false, 1, true, undefined, false, save),
+      createSingleEnemy(floor, false, 2, true, undefined, false, save),
     ];
   }
   const minCount = floor >= 4 ? 3 : 2;
@@ -559,7 +653,7 @@ export function spawnWave(floor: number, isBossWave: boolean): EnemyState[] {
   const count = minCount + Math.floor(Math.random() * (maxCount - minCount + 1));
   const pack: EnemyState[] = [];
   for (let i = 0; i < count; i += 1) {
-    pack.push(createSingleEnemy(floor, false, i, false));
+    pack.push(createSingleEnemy(floor, false, i, false, undefined, false, save));
   }
   return pack;
 }
@@ -671,6 +765,7 @@ export function addItemToBagOrSalvage(
   if (shouldAutoSalvageItem(save, item)) {
     const stones = getSalvageValue(item);
     save.stones = decAdd(save.stones, stones);
+    save.artifactEssence = decAdd(safeDec(save.artifactEssence, 0), getSalvageEssenceValue(save, item));
     save.totalSalvaged = (save.totalSalvaged ?? 0) + 1;
     return { salvaged: true, stones };
   }
@@ -716,10 +811,15 @@ export function addItemToBagOrSalvage(
       const removed = save.bag.splice(worstIdx, 1)[0];
       evictedStones = getSalvageValue(removed);
       save.stones = decAdd(save.stones, evictedStones);
+      save.artifactEssence = decAdd(
+        safeDec(save.artifactEssence, 0),
+        getSalvageEssenceValue(save, removed)
+      );
       save.totalSalvaged = (save.totalSalvaged ?? 0) + 1;
     } else {
       const stones = getSalvageValue(item);
       save.stones = decAdd(save.stones, stones);
+      save.artifactEssence = decAdd(safeDec(save.artifactEssence, 0), getSalvageEssenceValue(save, item));
       save.totalSalvaged = (save.totalSalvaged ?? 0) + 1;
       return { salvaged: true, stones };
     }
@@ -729,6 +829,211 @@ export function addItemToBagOrSalvage(
   return { salvaged: false, stones: ZERO, evictedStones };
 }
 
+function triggerTenKillThunder(
+  save: SaveData,
+  runtime: RuntimeState,
+  stats: ComputedStats,
+  cb: TickCallbacks
+): void {
+  const targets = getAliveEnemies(runtime.enemies);
+  if (targets.length === 0) return;
+  const startGen = runtime.waveGeneration ?? 0;
+  runtime.artifactKillCounter = Math.max(0, (runtime.artifactKillCounter ?? 10) - 10);
+  const trueDmg = decMax(ONE, decRound(decMul(stats.atk, 4.2)));
+  cb.onVisual({
+    type: 'artifact_burst',
+    targetSlot: targets[0].slotIndex,
+    targetSlots: targets.map((e) => e.slotIndex),
+    label: '十斩天劫！',
+    color: '#7ee8ff',
+  });
+  targets.forEach((enemy, idx) => {
+    if ((runtime.waveGeneration ?? 0) !== startGen || enemy.hp.lte(0)) return;
+    hitEnemy(
+      enemy,
+      save,
+      runtime,
+      stats,
+      trueDmg,
+      true,
+      'damage_pop',
+      idx === 0 ? `十斩天劫 ${formatNum(trueDmg)}` : formatNum(trueDmg),
+      '#7ee8ff',
+      cb,
+      { allowProcs: false, sureHit: true, procScale: 0.45, shieldBreakMult: 2.0 }
+    );
+  });
+}
+
+function triggerNatalArtifactBurst(
+  save: SaveData,
+  runtime: RuntimeState,
+  stats: ComputedStats,
+  cb: TickCallbacks
+): void {
+  const natal = save.natalArtifact;
+  if (!natal || natal.level <= 0) return;
+  const targets = getAliveEnemies(runtime.enemies);
+  if (targets.length === 0) return;
+  const startGen = runtime.waveGeneration ?? 0;
+  const artDef = NATAL_ARTIFACTS[natal.id] ?? NATAL_ARTIFACTS.bamboo_swords;
+  const combatFloor = getActiveCombatFloor(save, runtime);
+  const playerArmorK = getArmorKMult(combatFloor);
+
+  cb.onVisual({
+    type: 'artifact_burst',
+    targetSlot: targets[0].slotIndex,
+    targetSlots: targets.map((e) => e.slotIndex),
+    label: artDef.burstName,
+    color: artDef.color,
+  });
+
+  if (natal.id === 'bamboo_swords') {
+    targets.forEach((enemy, idx) => {
+      if ((runtime.waveGeneration ?? 0) !== startGen || enemy.hp.lte(0)) return;
+      const crit = getEffectiveCrit(save, runtime, stats, enemy, 0.12);
+      const hit = calculateDamage(
+        decMul(stats.atk, 3.6),
+        enemy.def,
+        save.playerLevel,
+        crit.critChance,
+        crit.critMult,
+        enemy.debuffVulnTimer > 0 ? 0.3 : 0,
+        Math.min(0.95, stats.penetration + 0.25),
+        playerArmorK
+      );
+      hitEnemy(
+        enemy,
+        save,
+        runtime,
+        stats,
+        hit.damage,
+        hit.isCrit,
+        'damage_pop',
+        idx === 0 ? `${artDef.burstName} ${formatNum(hit.damage)}` : formatNum(hit.damage),
+        artDef.color,
+        cb,
+        { allowProcs: false, isSwordHit: true, sureHit: true, procScale: 0.4, shieldBreakMult: 1.5 }
+      );
+    });
+  } else if (natal.id === 'chaos_bell') {
+    const shieldAmt = decMax(ONE, decRound(decMul(stats.maxHp, 0.22)));
+    applyPlayerShield(runtime, stats, shieldAmt);
+    for (const enemy of targets) {
+      if (enemy.hp.lte(0)) continue;
+      enemy.freezeTimer = Math.max(enemy.freezeTimer, 1.4);
+      enemy.atkTimer += 1.4;
+    }
+    cb.onVisual({
+      type: 'player_recover',
+      label: `${artDef.burstName} +${formatNum(shieldAmt)}盾`,
+      color: artDef.color,
+    });
+  } else if (natal.id === 'creation_jade') {
+    const healAmt = decMax(ONE, decRound(decMul(stats.maxHp, 0.05)));
+    applyPlayerHeal(runtime, stats, healAmt);
+    const bonusQi = decMax(
+      ONE,
+      decRound(decMul(floorEconScale(combatFloor), 18 * stats.qiGainMult))
+    );
+    save.qi = decAdd(save.qi, bonusQi);
+    for (const key of Object.keys(runtime.skillCooldowns) as SkillId[]) {
+      if (runtime.skillCooldowns[key] > 0) {
+        runtime.skillCooldowns[key] = Math.max(0, Number((runtime.skillCooldowns[key] - 1.2).toFixed(2)));
+      }
+    }
+    cb.onVisual({
+      type: 'player_recover',
+      label: `${artDef.burstName} +${formatNum(bonusQi)}修为`,
+      color: artDef.color,
+    });
+  } else if (natal.id === 'soul_banner') {
+    const target = targets[0];
+    const crit = getEffectiveCrit(save, runtime, stats, target, 0.35);
+    const hit = calculateDamage(
+      decMul(stats.atk, 4.2),
+      target.def,
+      save.playerLevel,
+      crit.critChance,
+      crit.critMult,
+      target.debuffVulnTimer > 0 ? 0.3 : 0,
+      Math.min(0.95, stats.penetration + 0.3),
+      playerArmorK
+    );
+    hitEnemy(
+      target,
+      save,
+      runtime,
+      stats,
+      hit.damage,
+      hit.isCrit,
+      'damage_pop',
+      `${artDef.burstName} ${formatNum(hit.damage)}`,
+      artDef.color,
+      cb,
+      { allowProcs: false, sureHit: true, procScale: 0.5, extraExecPct: 0.1 }
+    );
+  } else if (natal.id === 'demon_pot') {
+    targets.forEach((enemy, idx) => {
+      if ((runtime.waveGeneration ?? 0) !== startGen || enemy.hp.lte(0)) return;
+      if ((enemy.shield ?? ZERO).gt(0)) {
+        enemy.shield = decRound(decMul(enemy.shield!, 0.6));
+      }
+      const crit = getEffectiveCrit(save, runtime, stats, enemy, 0.08);
+      const hit = calculateDamage(
+        decMul(stats.atk, 3.0),
+        enemy.def,
+        save.playerLevel,
+        crit.critChance,
+        crit.critMult,
+        enemy.debuffVulnTimer > 0 ? 0.3 : 0,
+        stats.penetration,
+        playerArmorK
+      );
+      hitEnemy(
+        enemy,
+        save,
+        runtime,
+        stats,
+        hit.damage,
+        hit.isCrit,
+        'damage_pop',
+        idx === 0 ? `${artDef.burstName} ${formatNum(hit.damage)}` : formatNum(hit.damage),
+        artDef.color,
+        cb,
+        { allowProcs: false, sureHit: true, procScale: 0.4, shieldBreakMult: 2.0 }
+      );
+    });
+    if (runtime.petAtkTimers) {
+      for (const pid of getActivePetList(save, stats)) {
+        if (runtime.petAtkTimers[pid] !== undefined) {
+          runtime.petAtkTimers[pid] = Math.max(0, (runtime.petAtkTimers[pid] ?? 0) - 0.6);
+        }
+      }
+    }
+  }
+}
+
+function tryTriggerImmortalBody(
+  runtime: RuntimeState,
+  stats: ComputedStats,
+  cb: TickCallbacks
+): boolean {
+  if (hasInscription(stats, 'immortal_body') && (runtime.immortalBodyCd ?? 0) <= 0) {
+    runtime.playerHp = decMax(ONE, decRound(decMul(stats.maxHp, 0.5)));
+    runtime.immortalInvulnTimer = 3.0;
+    runtime.immortalBodyCd = 60;
+    cb.onVisual({
+      type: 'immortal_trigger',
+      label: '不灭金身！',
+      color: '#ffe072',
+    });
+    cb.onLog('触发法宝真言【不灭金身】！免死回复 50% 气血并无敌 3 秒', 'realm');
+    return true;
+  }
+  return false;
+}
+
 function handleSingleEnemyKill(
   enemy: EnemyState,
   save: SaveData,
@@ -736,18 +1041,26 @@ function handleSingleEnemyKill(
   stats: ComputedStats,
   cb: TickCallbacks
 ): void {
+  const combatFloor = getActiveCombatFloor(save, runtime);
   const qiDecay = runtime.activeChallenge ? 1.0 : getFloorQiDecay(save.playerLevel, save.floor);
-  const eco = getRealmEcology(getActiveCombatFloor(save, runtime));
+  const eco = getRealmEcology(combatFloor);
+  const tempBuffs = summarizeTempBuffs(save.tempBuffs);
   const stealthMult = runtime.stealthActive ? 1.15 : 1.0;
+  const goldTouchMult = enemy.isBoss && hasInscription(stats, 'gold_touch') ? 2 : 1;
   const qiGain = decMax(
     1,
     decRound(decMul(enemy.qiReward, stats.qiGainMult * qiDecay * (1 + eco.qiBonusPct) * stealthMult))
   );
   const stoneGain = decMax(
     1,
-    decRound(decMul(enemy.stoneReward, stats.stoneGainMult * (1 + eco.stoneBonusPct)))
+    decRound(decMul(enemy.stoneReward, stats.stoneGainMult * (1 + eco.stoneBonusPct) * goldTouchMult))
   );
-  const herbMult = (1 + stats.dropLuck * 0.12) * (1 + eco.herbBonusPct) * stealthMult;
+  const herbMult =
+    (1 + stats.dropLuck * 0.12) *
+    (1 + eco.herbBonusPct) *
+    (1 + tempBuffs.herbMultAdd) *
+    stealthMult *
+    goldTouchMult;
   const herbGain = enemy.isBoss
     ? decMax(2, decRound(decMul(enemy.herbReward, herbMult)))
     : Math.random() < 0.28
@@ -757,7 +1070,14 @@ function handleSingleEnemyKill(
   save.qi = decAdd(save.qi, qiGain);
   save.stones = decAdd(save.stones, stoneGain);
   save.herbs = decAdd(save.herbs, herbGain);
+  if (enemy.isBoss) {
+    const bossEss = getBossEssenceReward(save, stats, combatFloor);
+    save.artifactEssence = decAdd(safeDec(save.artifactEssence, 0), bossEss);
+  }
   save.totalKills += 1;
+  if (hasInscription(stats, 'ten_kill_thunder')) {
+    runtime.artifactKillCounter = (runtime.artifactKillCounter ?? 0) + 1;
+  }
   const prevBestiaryKills = save.bestiary[enemy.bestiaryId] ?? 0;
   const nextBestiaryKills = prevBestiaryKills + (enemy.isMutant ? 3 : 1);
   save.bestiary[enemy.bestiaryId] = nextBestiaryKills;
@@ -843,6 +1163,11 @@ function handleSingleEnemyKill(
   const remaining = getAliveEnemies(runtime.enemies);
   if (remaining.length === 0) {
     handleWaveCleared(save, runtime, stats, cb);
+  } else if (
+    hasInscription(stats, 'ten_kill_thunder') &&
+    (runtime.artifactKillCounter ?? 0) >= 10
+  ) {
+    triggerTenKillThunder(save, runtime, stats, cb);
   }
 }
 
@@ -1168,7 +1493,7 @@ function handleWaveCleared(
       const startBoss = shouldStartFloorAtBoss(save, stats, save.floor);
       save.wave = startBoss ? 5 : 1;
       runtime.playerHp = decMin(stats.maxHp, decAdd(runtime.playerHp, decRound(decMul(stats.maxHp, 0.5))));
-      runtime.enemies = spawnWave(save.floor, startBoss);
+      runtime.enemies = spawnWave(save.floor, startBoss, save);
       runtime.bossTimer = BOSS_TIME_LIMIT;
       return;
     }
@@ -1234,7 +1559,7 @@ function handleWaveCleared(
       const startBoss = shouldStartFloorAtBoss(save, stats, save.floor);
       save.wave = startBoss ? 5 : 1;
       runtime.playerHp = stats.maxHp;
-      runtime.enemies = spawnWave(save.floor, startBoss);
+      runtime.enemies = spawnWave(save.floor, startBoss, save);
       runtime.bossTimer = BOSS_TIME_LIMIT;
       return;
     }
@@ -1305,7 +1630,7 @@ function handleWaveCleared(
       const startBoss = shouldStartFloorAtBoss(save, stats, save.floor);
       save.wave = startBoss ? 5 : 1;
       runtime.playerHp = stats.maxHp;
-      runtime.enemies = spawnWave(save.floor, startBoss);
+      runtime.enemies = spawnWave(save.floor, startBoss, save);
       runtime.bossTimer = BOSS_TIME_LIMIT;
       return;
     }
@@ -1391,7 +1716,7 @@ function handleWaveCleared(
       const startBoss = shouldStartFloorAtBoss(save, stats, save.floor);
       save.wave = startBoss ? 5 : 1;
       runtime.playerHp = stats.maxHp;
-      runtime.enemies = spawnWave(save.floor, startBoss);
+      runtime.enemies = spawnWave(save.floor, startBoss, save);
       runtime.bossTimer = BOSS_TIME_LIMIT;
       return;
     }
@@ -1402,7 +1727,7 @@ function handleWaveCleared(
     const startBoss = shouldStartFloorAtBoss(save, stats, save.floor);
     save.wave = startBoss ? 5 : 1;
     runtime.playerHp = decMin(stats.maxHp, decAdd(runtime.playerHp, decRound(decMul(stats.maxHp, 0.5))));
-    runtime.enemies = spawnWave(save.floor, startBoss);
+    runtime.enemies = spawnWave(save.floor, startBoss, save);
     runtime.bossTimer = BOSS_TIME_LIMIT;
     return;
   }
@@ -1606,7 +1931,7 @@ function executeSinglePetAttack(
   dmgScale = 1,
   tagPrefix?: string
 ): boolean {
-  if (stats.daoHeart === 'lone_sword') return false;
+  if (stats.daoHeart === 'lone_sword' || isVowActive(save, 'no_pets')) return false;
   const petLv = save.pets[pid] ?? 0;
   if (petLv <= 0) return false;
   const aliveNow = getAliveEnemies(runtime.enemies);
@@ -1644,7 +1969,7 @@ function executeSinglePetAttack(
     // 缩减当前处于冷却中、剩余冷却最短的主动神通 0.4s
     let lowestKey: ActiveSkillId | null = null;
     let lowestCd = Infinity;
-    for (const skId of save.equippedSkills) {
+    for (const skId of getEffectiveEquippedSkills(save)) {
       const cd = runtime.skillCooldowns[skId] ?? 0;
       if (cd > 0 && cd < lowestCd) {
         lowestCd = cd;
@@ -1675,7 +2000,7 @@ function executeSinglePetAttack(
   chosen.forEach((t, idx) => {
     if ((runtime.waveGeneration ?? 0) !== startGen || t.hp.lte(0)) return;
     if (pid === 'fox') {
-      t.debuffVulnTimer = Math.max(t.debuffVulnTimer, 4.0);
+      applyEnemyVuln(t, 4.0, stats);
     } else if (pid === 'dragon') {
       t.shockTimer = Math.max(t.shockTimer ?? 0, 4.0);
     } else if (pid === 'chaos_beast' && (t.shield ?? ZERO).gt(0)) {
@@ -1703,7 +2028,7 @@ function executeSinglePetAttack(
     );
 
     if (pid === 'phoenix' && t.hp.gt(0)) {
-      applyEnemyBurn(t, 4.0, decMax(1, decRound(decMul(petHit.damage, 0.35))));
+      applyEnemyBurn(t, 4.0, decMax(1, decRound(decMul(petHit.damage, 0.35))), stats);
     } else if (pid === 'ice_phoenix' && t.hp.gt(0) && Math.random() < 0.35) {
       t.freezeTimer = Math.max(t.freezeTimer, 1.2);
       t.atkTimer += 1.2;
@@ -1846,9 +2171,22 @@ function hitEnemy(
       finalDamage = decRound(decMul(finalDamage, xbTier >= 6 ? 2.3 : 1.65));
     }
   }
-  // 妖王词缀【玄罡护盾】破盾瘫痪期间承受 +80% 伤害
+  // 妖王词缀【玄罡护盾】破盾瘫痪期间承受 +80% 伤害（完成「极速妖潮」誓约后翻倍至 +160%）
   if ((target.shieldBrokenTimer ?? 0) > 0) {
-    finalDamage = decRound(decMul(finalDamage, 1.8));
+    finalDamage = decRound(
+      decMul(finalDamage, hasCompletedVow(save, 'swift_horde') ? 2.6 : 1.8)
+    );
+  }
+  // 真言【吞盾化刃】：破盾后 6 秒内全伤害 +65%
+  if ((runtime.shieldDevourTimer ?? 0) > 0) {
+    finalDamage = decRound(decMul(finalDamage, 1.65));
+  }
+  // 真言【破魔明心】：对携带词缀的妖王或心魔镜像全伤害 +45%
+  if (
+    hasInscription(stats, 'mirror_breaker') &&
+    ((target.traits && target.traits.length > 0) || target.traits?.includes('heart_demon'))
+  ) {
+    finalDamage = decRound(decMul(finalDamage, 1.45));
   }
 
   // 剑道星域 / 孤剑无兽【剑意叠层】：常规上限 10 层，孤剑无兽上限翻倍至 20 层
@@ -1865,10 +2203,12 @@ function hitEnemy(
       finalDamage = decRound(decMul(finalDamage, 1 + stacks * effectiveIntentPerStack));
     }
     if (options?.isSwordHit) {
-      stacks += 1;
+      stacks += hasCompletedVow(save, 'no_pets') ? 2 : 1;
       if (stacks >= intentCap) {
         runtime.swordIntentStacks = 0;
-        finalDamage = decRound(decMul(finalDamage, stats.daoHeart === 'lone_sword' ? 2.25 : 1.9));
+        const baseBurst = stats.daoHeart === 'lone_sword' ? 2.25 : 1.9;
+        const burstMult = hasInscription(stats, 'eternal_intent') ? baseBurst * 1.3 : baseBurst;
+        finalDamage = decRound(decMul(finalDamage, burstMult));
         displayLabel = `剑意爆发 ${formatNum(finalDamage)}`;
         displayColor = '#58f7d2';
       } else {
@@ -1892,7 +2232,11 @@ function hitEnemy(
 
   // 妖王词缀【玄罡护盾】：存盾时减伤 45%（高破盾倍率可穿盾），并按 shieldBreakMult 削盾
   if ((target.shield ?? ZERO).gt(0)) {
-    const breakMult = Math.max(1, options?.shieldBreakMult ?? 1);
+    const natalBonusBreak =
+      NATAL_ARTIFACTS[save.natalArtifact?.id ?? 'bamboo_swords']?.statBonuses.shieldBreakBonus ?? 0;
+    const caveBonusBreak =
+      CAVE_ARRAYS[save.cave?.arrayFocus ?? 'qi']?.shieldBreakBonus ?? 0;
+    const breakMult = Math.max(1, (options?.shieldBreakMult ?? 1) + natalBonusBreak + caveBonusBreak);
     const shieldDmg = decMax(1, decRound(decMul(finalDamage, breakMult)));
     target.shield = decMax(ZERO, decSub(target.shield!, shieldDmg));
     const pierceFactor = breakMult >= 2.2 ? 0.9 : breakMult >= 1.5 ? 0.75 : 0.55;
@@ -1901,6 +2245,9 @@ function hitEnemy(
       target.shield = ZERO;
       target.shieldBrokenTimer = 4.0;
       target.shieldRegenTimer = 12;
+      if (hasInscription(stats, 'shield_devour')) {
+        runtime.shieldDevourTimer = 6.0;
+      }
       cb.onVisual({
         type: 'shield_break',
         targetSlot: target.slotIndex,
@@ -2082,7 +2429,7 @@ function hitEnemy(
       const burnTick = decMax(1, decRound(decMul(stats.atk, cyTier >= 6 ? 0.9 : 0.55)));
       if ((target.burnTimer ?? 0) > 0 || (target.woodMarkTimer ?? 0) > 0) {
         const burstDmg = decMax(1, decRound(decMul(finalDamage, cyTier >= 6 ? 0.65 : 0.35)));
-        applyEnemyBurn(target, 4.0, burnTick);
+        applyEnemyBurn(target, 4.0, burnTick, stats);
         hitEnemy(
           target,
           save,
@@ -2097,7 +2444,7 @@ function hitEnemy(
           { allowProcs: false, procScale: 0.25, sureHit: true }
         );
       } else {
-        applyEnemyBurn(target, 4.0, burnTick);
+        applyEnemyBurn(target, 4.0, burnTick, stats);
       }
     }
   }
@@ -2255,9 +2602,10 @@ export function tryCastSkill(
     return true;
   }
 
-  // 御兽星域【人兽合击】：释放主动神通概率触发出战灵兽协同追加扑击（孤剑无兽封印灵兽）
+  // 御兽星域【人兽合击】：释放主动神通概率触发出战灵兽协同追加扑击（孤剑无兽或「无兽独行」誓约封印灵兽）
   if (
     stats.daoHeart !== 'lone_sword' &&
+    !isVowActive(save, 'no_pets') &&
     stats.skillPetFollowupChance > 0 &&
     Math.random() < stats.skillPetFollowupChance
   ) {
@@ -2277,7 +2625,8 @@ function executeSkillCastCore(
   const def = SKILLS[skillId];
   const rawLevel = save.skills[skillId] ?? 0;
   if (def.kind !== 'active' || rawLevel <= 0 || runtime.recoveringTimer > 0) return false;
-  if (!save.equippedSkills.includes(skillId)) return false;
+  const effectiveSkills = getEffectiveEquippedSkills(save);
+  if (!effectiveSkills.includes(skillId)) return false;
   const level = softActionScale(rawLevel);
   if (runtime.skillCooldowns[skillId] > 0) return false;
 
@@ -2287,7 +2636,10 @@ function executeSkillCastCore(
   const awaken = getSkillAwakening(skillId, rawLevel);
   const af = awaken.flags;
   const school = SKILL_SCHOOL_MAP[skillId];
-  const activeCombos = new Set(getActiveSkillCombos(save.equippedSkills).map((c) => c.id));
+  const activeCombos = new Set(getActiveSkillCombos(effectiveSkills).map((c) => c.id));
+  const comboDamageScale =
+    (hasInscription(stats, 'combo_master') ? 1.85 : 1.0) +
+    (hasCompletedVow(save, 'one_skill') ? 0.4 : 0);
   const prevSchool = runtime.lastCastSchool;
   const intentCap = stats.daoHeart === 'lone_sword' ? 20 : 10;
 
@@ -2314,13 +2666,13 @@ function executeSkillCastCore(
   let comboTriggered = false;
   let guardTrueBonus: Decimal = ZERO;
 
-  // 6 大神通连携（前置增益型：护道反潮 / 碎冰天雷 / 焚血爆燃）
+  // 6 大神通连携（前置增益型：护道反潮 / 碎冰天雷 / 焚血爆燃；受真言「器灵连携」与誓约「孤剑登天」放大）
   if (school === 'guard' && activeCombos.has('guard_empower')) {
     runtime.guardEmpowerPending = true;
   } else if (school !== 'guard' && runtime.guardEmpowerPending) {
     runtime.guardEmpowerPending = false;
-    castAmp *= 1.8;
-    guardTrueBonus = decRound(decMul(runtime.playerShield, 0.25));
+    castAmp *= 1 + 0.8 * comboDamageScale;
+    guardTrueBonus = decRound(decMul(runtime.playerShield, 0.25 * comboDamageScale));
     comboTriggered = true;
     cb.onVisual({
       type: 'combo_proc',
@@ -2335,7 +2687,7 @@ function executeSkillCastCore(
     activeCombos.has('frost_thunder') &&
     (prevSchool === 'frost' || alive.some((e) => e.freezeTimer > 0))
   ) {
-    castAmp *= 2.4;
+    castAmp *= 1 + 1.4 * comboDamageScale;
     comboShieldBreak = Math.max(comboShieldBreak, 2.2);
     comboTriggered = true;
     cb.onVisual({
@@ -2351,7 +2703,7 @@ function executeSkillCastCore(
     activeCombos.has('flame_blood') &&
     (prevSchool === 'flame' || alive.some((e) => (e.burnTimer ?? 0) > 0))
   ) {
-    castAmp *= 2.25;
+    castAmp *= 1 + 1.25 * comboDamageScale;
     applyPlayerHeal(runtime, stats, decRound(decMul(stats.maxHp, 0.15)));
     comboTriggered = true;
     cb.onVisual({
@@ -2418,7 +2770,7 @@ function executeSkillCastCore(
     cb.onVisual({ type: 'skill_thunder', targetSlots: targets.map((e) => e.slotIndex) });
     targets.forEach((enemy, idx) => {
       if ((runtime.waveGeneration ?? 0) !== castGen || enemy.hp.lte(0)) return;
-      enemy.debuffVulnTimer = 5.0;
+      applyEnemyVuln(enemy, 5.0, stats);
       if (af.applyShock) {
         enemy.shockTimer = Math.max(enemy.shockTimer ?? 0, 5.0);
       }
@@ -2463,7 +2815,7 @@ function executeSkillCastCore(
     alive.forEach((enemy, idx) => {
       if ((runtime.waveGeneration ?? 0) !== castGen || enemy.hp.lte(0)) return;
       if (af.applyBurn) {
-        applyEnemyBurn(enemy, 5.0, decMax(1, decRound(decMul(stats.atk, 0.75))));
+        applyEnemyBurn(enemy, 5.0, decMax(1, decRound(decMul(stats.atk, 0.75))), stats);
       }
       const vuln = enemy.debuffVulnTimer > 0 ? 0.3 : 0;
       const crit = getEffectiveCrit(save, runtime, stats, enemy);
@@ -2700,8 +3052,8 @@ function executeSkillCastCore(
     let totalDmg: Decimal = ZERO;
     alive.forEach((enemy, idx) => {
       if ((runtime.waveGeneration ?? 0) !== castGen || enemy.hp.lte(0)) return;
-      enemy.debuffVulnTimer = Math.max(enemy.debuffVulnTimer, 6.0);
-      applyEnemyBurn(enemy, 5.0, decMax(1, decRound(decMul(stats.atk, 0.85))));
+      applyEnemyVuln(enemy, 6.0, stats);
+      applyEnemyBurn(enemy, 5.0, decMax(1, decRound(decMul(stats.atk, 0.85))), stats);
       const crit = getEffectiveCrit(save, runtime, stats, enemy);
       const hit = calculateDamage(
         decMul(stats.atk, mult),
@@ -2908,7 +3260,7 @@ function executeSkillCastCore(
             label: '三才剑阵！',
             color: '#68f0cf',
           });
-          const volleyMult = decMul(1.8, stats.skillPowerMult);
+          const volleyMult = decMul(1.8 * comboDamageScale, stats.skillPowerMult);
           rem.forEach((enemy, idx) => {
             if ((runtime.waveGeneration ?? 0) !== castGen || enemy.hp.lte(0)) return;
             const crit = getEffectiveCrit(save, runtime, stats, enemy, 0.12);
@@ -2952,7 +3304,7 @@ function executeSkillCastCore(
           label: '星穹雷劫！',
           color: '#ffe072',
         });
-        const boltMult = decMul(1.1, stats.skillPowerMult);
+        const boltMult = decMul(1.1 * comboDamageScale, stats.skillPowerMult);
         rem.forEach((enemy, idx) => {
           if ((runtime.waveGeneration ?? 0) !== castGen || enemy.hp.lte(0)) return;
           const crit = getEffectiveCrit(save, runtime, stats, enemy, 0.1);
@@ -2988,6 +3340,7 @@ function executeSkillCastCore(
     skillId === 'beast_roar' &&
     activeCombos.has('beast_echo') &&
     stats.daoHeart !== 'lone_sword' &&
+    !isVowActive(save, 'no_pets') &&
     (runtime.waveGeneration ?? 0) === castGen
   ) {
     comboTriggered = true;
@@ -2999,7 +3352,7 @@ function executeSkillCastCore(
         label: '万兽合鸣！',
         color: '#7ef5a8',
       });
-      executeActivePetsAttack(save, runtime, stats, cb, 1.0, '合鸣');
+      executeActivePetsAttack(save, runtime, stats, cb, 1.0 * comboDamageScale, '合鸣');
     }
   }
 
@@ -3147,7 +3500,7 @@ export function stepCombat(
       runtime.playerHp = stats.maxHp;
       runtime.playerShield = ZERO;
       const isBoss = save.wave === 5;
-      runtime.enemies = spawnWave(save.floor, isBoss);
+      runtime.enemies = spawnWave(save.floor, isBoss, save);
       runtime.bossTimer = BOSS_TIME_LIMIT;
       cb.onVisual({ type: 'player_recover', label: '调息圆满' });
     }
@@ -3194,9 +3547,12 @@ export function stepCombat(
       runtime.floorTransitionMode = undefined;
       runtime.lastLeapDelta = undefined;
       const isBoss = save.wave === 5;
-      runtime.enemies = spawnWave(save.floor, isBoss);
+      runtime.enemies = spawnWave(save.floor, isBoss, save);
       runtime.bossTimer = BOSS_TIME_LIMIT;
       if (isBoss && runtime.enemies[0]) {
+        if (isVowActive(save, 'mirror_gauntlet') && runtime.enemies[0].traits?.includes('heart_demon')) {
+          runtime.vowMirrorFloorTracker = save.floor;
+        }
         cb.onLog(`第 ${save.floor} 层妖王【${runtime.enemies[0].name}】现身`, 'boss');
       }
     }
@@ -3205,7 +3561,7 @@ export function stepCombat(
 
   const aliveList = getAliveEnemies(runtime.enemies);
   if (aliveList.length === 0) {
-    runtime.enemies = spawnWave(save.floor, save.wave === 5);
+    runtime.enemies = spawnWave(save.floor, save.wave === 5, save);
     return;
   }
 
@@ -3223,6 +3579,15 @@ export function stepCombat(
   }
   if ((runtime.myriadEchoCd ?? 0) > 0) {
     runtime.myriadEchoCd = Math.max(0, (runtime.myriadEchoCd ?? 0) - dt);
+  }
+  if ((runtime.immortalBodyCd ?? 0) > 0) {
+    runtime.immortalBodyCd = Math.max(0, (runtime.immortalBodyCd ?? 0) - dt);
+  }
+  if ((runtime.immortalInvulnTimer ?? 0) > 0) {
+    runtime.immortalInvulnTimer = Math.max(0, (runtime.immortalInvulnTimer ?? 0) - dt);
+  }
+  if ((runtime.shieldDevourTimer ?? 0) > 0) {
+    runtime.shieldDevourTimer = Math.max(0, (runtime.shieldDevourTimer ?? 0) - dt);
   }
 
   // 太虚套装 4/6 件：战斗中每秒回复 2% / 4% 最大气血
@@ -3295,16 +3660,19 @@ export function stepCombat(
       });
     }
 
-    // 灼烧 DoT：每秒结算一次灼烧伤害
+    // 灼烧 DoT：每秒结算一次灼烧伤害（丹火焚天真言提升 +60%）
     if ((e.burnTimer ?? 0) > 0 && e.hp.gt(0)) {
       const prevSec = Math.floor(e.burnTimer!);
       e.burnTimer = Math.max(0, e.burnTimer! - dt);
       const nextSec = Math.floor(e.burnTimer);
       if (nextSec < prevSec || e.burnTimer <= 0) {
-        const burnDmg = decMax(
+        const baseBurn = decMax(
           1,
           e.burnPower ? safeDec(e.burnPower, 1) : decRound(decMul(stats.atk, 0.55))
         );
+        const burnDmg = hasInscription(stats, 'flame_eternal')
+          ? decMax(1, decRound(decMul(baseBurn, 1.6)))
+          : baseBurn;
         hitEnemy(
           e,
           save,
@@ -3344,7 +3712,7 @@ export function stepCombat(
         cb.onLog(`${modeLabel}超时未过，退回第 ${save.floor} 层挂机`, 'system');
         runtime.playerHp = stats.maxHp;
         runtime.playerShield = ZERO;
-        runtime.enemies = spawnWave(save.floor, false);
+        runtime.enemies = spawnWave(save.floor, false, save);
         runtime.bossTimer = BOSS_TIME_LIMIT;
         return;
       }
@@ -3376,18 +3744,37 @@ export function stepCombat(
       runtime.playerHp = stats.maxHp;
       runtime.playerShield = ZERO;
       runtime.bossTimer = BOSS_TIME_LIMIT;
-      runtime.enemies = spawnWave(save.floor, save.wave === 5);
+      runtime.enemies = spawnWave(save.floor, save.wave === 5, save);
       return;
     }
   }
 
   const tickGen = runtime.waveGeneration ?? 0;
 
-  // 自动释放已装配的主动神通（0.5s 轮转节拍，避免开场同帧齐爆秒怪）
+  // 真言【十斩天劫】：若上一波击杀凑满 10 斩，在新波次开场立即引落天劫神雷
+  if (
+    hasInscription(stats, 'ten_kill_thunder') &&
+    (runtime.artifactKillCounter ?? 0) >= 10
+  ) {
+    triggerTenKillThunder(save, runtime, stats, cb);
+    if ((runtime.waveGeneration ?? 0) !== tickGen) return;
+  }
+
+  // 本命法宝周期大招（每 7.5s 触发一次，需本命法宝 Lv.1+）
+  if ((save.natalArtifact?.level ?? 0) > 0 && getAliveEnemies(runtime.enemies).length > 0) {
+    runtime.artifactBurstTimer = (runtime.artifactBurstTimer ?? 7.5) - dt;
+    if (runtime.artifactBurstTimer <= 0) {
+      runtime.artifactBurstTimer = 7.5;
+      triggerNatalArtifactBurst(save, runtime, stats, cb);
+      if ((runtime.waveGeneration ?? 0) !== tickGen) return;
+    }
+  }
+
+  // 自动释放已装配的主动神通（0.5s 轮转节拍，避免开场同帧齐爆秒怪；天道誓约「孤剑登天」仅首槽可放）
   const activeCombosNow = new Set(stats.activeSkillComboIds);
   runtime.skillAutoCastTimer = Math.max(0, (runtime.skillAutoCastTimer ?? 0) - dt);
   if (runtime.skillAutoCastTimer <= 0) {
-    for (const skId of save.equippedSkills) {
+    for (const skId of getEffectiveEquippedSkills(save)) {
       if (
         skId === 'lotus_guard' &&
         decRatio(runtime.playerHp, stats.maxHp) >= 0.75 &&
@@ -3576,11 +3963,12 @@ export function stepCombat(
       runtime.petAtkTimer = Math.max(0, minPetTimer);
     }
 
-    // 四象天阵（four_beasts_4）：每 6s 降临四象镇天合击轰击全场
+    // 四象天阵（four_beasts_4）：每 6s（万兽狂潮真言缩至 4s）降临四象镇天合击轰击全场
     if (stats.petBondFourBeasts && (runtime.waveGeneration ?? 0) === tickGen) {
-      runtime.fourBeastsTimer = (runtime.fourBeastsTimer ?? 6) - dt;
+      const fourBeastsInterval = hasInscription(stats, 'beast_frenzy') ? 4 : 6;
+      runtime.fourBeastsTimer = (runtime.fourBeastsTimer ?? fourBeastsInterval) - dt;
       if (runtime.fourBeastsTimer <= 0) {
-        runtime.fourBeastsTimer = 6;
+        runtime.fourBeastsTimer = fourBeastsInterval;
         const targets = getAliveEnemies(runtime.enemies);
         if (targets.length > 0) {
           cb.onVisual({
@@ -3626,52 +4014,64 @@ export function stepCombat(
   // 1vN 多怪轮番进攻（玩家护体采用同量纲比值缓和模型，永不在高层归零）
   const playerDefKRef = getPlayerDefReferenceK(combatFloor);
   const flameLv = save.skills.flame_ring ?? 0;
+  const vowSwiftMult = isVowActive(save, 'swift_horde') ? 1.8 : 1;
   for (const enemy of getAliveEnemies(runtime.enemies)) {
     if ((runtime.waveGeneration ?? 0) !== tickGen) return;
     if (enemy.hp.lte(0)) continue;
 
     // 妖王词缀【心魔幻象】：每 6s 释放一次 1.45× 攻击的心魔剑气
     if (enemy.traits?.includes('heart_demon')) {
-      enemy.mirrorSkillTimer = (enemy.mirrorSkillTimer ?? 6) - dt;
+      enemy.mirrorSkillTimer = (enemy.mirrorSkillTimer ?? 6) - dt * vowSwiftMult;
       if (enemy.mirrorSkillTimer <= 0 && enemy.freezeTimer <= 0) {
         enemy.mirrorSkillTimer = 6;
-        const mHit = calculateDamage(
-          decMul(enemy.atk, 1.45),
-          stats.def,
-          enemy.level,
-          0.18,
-          1.5,
-          0,
-          0.2,
-          1,
-          true,
-          playerDefKRef
-        );
-        let mRem = decMax(1, decRound(decMul(mHit.damage, 1 - stats.dmgReduce)));
-        let mShieldAbsorbed: Decimal = ZERO;
-        const mPrevShield = runtime.playerShield;
-        if (runtime.playerShield.gt(0)) {
-          mShieldAbsorbed = decMin(runtime.playerShield, mRem);
-          runtime.playerShield = decSub(runtime.playerShield, mShieldAbsorbed);
-          mRem = decSub(mRem, mShieldAbsorbed);
-        }
-        if (mRem.gt(0)) {
-          runtime.playerHp = decSub(runtime.playerHp, mRem);
-        }
-        cb.onVisual({
-          type: 'boss_trait_proc',
-          targetSlot: enemy.slotIndex,
-          value: mRem,
-          label: '心魔剑气',
-          color: '#ff70a6',
-        });
-        if (mShieldAbsorbed.gt(0) && runtime.playerHp.gt(0)) {
-          triggerIronAegisReflect(mPrevShield, save, runtime, stats, cb);
-          if ((runtime.waveGeneration ?? 0) !== tickGen) return;
-        }
-        if (runtime.playerHp.lte(0)) {
-          handlePlayerDefeat(save, runtime, stats, cb);
-          return;
+        if ((runtime.immortalInvulnTimer ?? 0) > 0) {
+          cb.onVisual({
+            type: 'player_dodge',
+            targetSlot: enemy.slotIndex,
+            label: '金身免疫',
+            color: '#ffe072',
+          });
+        } else {
+          const mHit = calculateDamage(
+            decMul(enemy.atk, 1.45),
+            stats.def,
+            enemy.level,
+            0.18,
+            1.5,
+            0,
+            0.2,
+            1,
+            true,
+            playerDefKRef
+          );
+          let mRem = decMax(1, decRound(decMul(mHit.damage, 1 - stats.dmgReduce)));
+          let mShieldAbsorbed: Decimal = ZERO;
+          const mPrevShield = runtime.playerShield;
+          if (runtime.playerShield.gt(0)) {
+            mShieldAbsorbed = decMin(runtime.playerShield, mRem);
+            runtime.playerShield = decSub(runtime.playerShield, mShieldAbsorbed);
+            mRem = decSub(mRem, mShieldAbsorbed);
+          }
+          if (mRem.gt(0)) {
+            runtime.playerHp = decSub(runtime.playerHp, mRem);
+          }
+          cb.onVisual({
+            type: 'boss_trait_proc',
+            targetSlot: enemy.slotIndex,
+            value: mRem,
+            label: '心魔剑气',
+            color: '#ff70a6',
+          });
+          if (mShieldAbsorbed.gt(0) && runtime.playerHp.gt(0)) {
+            triggerIronAegisReflect(mPrevShield, save, runtime, stats, cb);
+            if ((runtime.waveGeneration ?? 0) !== tickGen) return;
+          }
+          if (runtime.playerHp.lte(0)) {
+            if (!tryTriggerImmortalBody(runtime, stats, cb)) {
+              handlePlayerDefeat(save, runtime, stats, cb);
+              return;
+            }
+          }
         }
       }
     }
@@ -3685,9 +4085,18 @@ export function stepCombat(
       frenzyAtkMult = 1 + 0.35 * dampen;
     }
 
-    enemy.atkTimer -= dt * frenzySpeedMult;
+    enemy.atkTimer -= dt * frenzySpeedMult * vowSwiftMult;
     if (enemy.atkTimer <= 0) {
       enemy.atkTimer = enemy.atkInterval;
+      if ((runtime.immortalInvulnTimer ?? 0) > 0) {
+        cb.onVisual({
+          type: 'player_dodge',
+          targetSlot: enemy.slotIndex,
+          label: '金身无敌',
+          color: '#ffe072',
+        });
+        continue;
+      }
       if (Math.random() < stats.dodgeChance) {
         cb.onVisual({ type: 'player_dodge', targetSlot: enemy.slotIndex, label: '闪避' });
         triggerWaterWoodSpring(runtime, stats, cb);
@@ -3767,8 +4176,10 @@ export function stepCombat(
       }
 
       if (runtime.playerHp.lte(0)) {
-        handlePlayerDefeat(save, runtime, stats, cb);
-        return;
+        if (!tryTriggerImmortalBody(runtime, stats, cb)) {
+          handlePlayerDefeat(save, runtime, stats, cb);
+          return;
+        }
       }
     }
   }
@@ -3831,6 +4242,8 @@ export function computeAndApplyOfflineProgress(
   const elapsedSec = Math.min(rawElapsedSec, maxOfflineSec);
   const levelBefore = save.playerLevel;
   const floorBefore = Math.max(1, save.floor);
+  const essenceBefore = safeDec(save.artifactEssence, 0);
+  let offlineAdvanceBossKills = 0;
 
   let simFloor = floorBefore;
   let simLv = save.playerLevel;
@@ -3963,6 +4376,11 @@ export function computeAndApplyOfflineProgress(
             const bossTpl = cfTheme.bosses[(cf - 1) % cfTheme.bosses.length];
             save.bestiary[bossTpl.id] = (save.bestiary[bossTpl.id] ?? 0) + 1;
           }
+          save.artifactEssence = decAdd(
+            safeDec(save.artifactEssence, 0),
+            getBossEssenceReward(save, simStats, cf)
+          );
+          offlineAdvanceBossKills += 1;
         }
         simStats = computePlayerStats(simSave);
       }
@@ -4007,6 +4425,14 @@ export function computeAndApplyOfflineProgress(
   }
 
   const finalStats = computePlayerStats(save);
+  const estTotalOfflineBosses = Math.floor(kills / 18);
+  const extraFarmBosses = Math.max(0, estTotalOfflineBosses - offlineAdvanceBossKills);
+  if (extraFarmBosses > 0) {
+    const farmBossEss = decRound(
+      decMul(getBossEssenceReward(save, finalStats, save.floor), extraFarmBosses)
+    );
+    save.artifactEssence = decAdd(safeDec(save.artifactEssence, 0), farmBossEss);
+  }
   const theoreticalDrops = Math.max(2, Math.floor(kills * 0.18));
   const simulatedDrops = Math.min(120, theoreticalDrops);
   const overflowDrops = Math.max(0, theoreticalDrops - 120);
@@ -4033,7 +4459,7 @@ export function computeAndApplyOfflineProgress(
     }
   }
 
-  // 超出 120 件模拟上限的离线掉落按当前层数与气运折算保底炼化灵石并推进保底计数，杜绝静默吞装
+  // 超出 120 件模拟上限的离线掉落按当前层数与气运折算保底炼化灵石与法宝灵韵并推进保底计数，杜绝静默吞装
   if (overflowDrops > 0) {
     const perOverflowStones = decMul(
       1.85 * (1 + Math.min(2.5, finalStats.dropLuck * 0.35)),
@@ -4042,11 +4468,40 @@ export function computeAndApplyOfflineProgress(
     const overflowStones = decMax(overflowDrops, decRound(decMul(overflowDrops, perOverflowStones)));
     save.stones = decAdd(save.stones, overflowStones);
     salvageStones = decAdd(salvageStones, overflowStones);
+    const caveFocus = save.cave?.arrayFocus ?? 'qi';
+    const forgeBoost = caveFocus === 'forge' ? 1 + CAVE_ARRAYS.forge.essenceGainBonus : 1;
+    const luckyBoost = finalStats.activeInscriptions.includes('lucky_dragon') ? 1.5 : 1;
+    const overflowEss = decMax(
+      overflowDrops,
+      decRound(overflowDrops * 2.2 * (1 + Math.max(1, save.floor) * 0.02) * forgeBoost * luckyBoost)
+    );
+    save.artifactEssence = decAdd(safeDec(save.artifactEssence, 0), overflowEss);
     itemsSalvaged += overflowDrops;
     save.totalSalvaged = (save.totalSalvaged ?? 0) + overflowDrops;
     save.pityMid = Math.min(25, (save.pityMid ?? 0) + Math.min(25, Math.ceil(overflowDrops * 0.25)));
     save.pityHigh = Math.min(80, (save.pityHigh ?? 0) + Math.min(80, Math.ceil(overflowDrops * 0.35)));
   }
+
+  // 离线期间同步凝聚奇遇玉简（受洞府聚气阵加速影响，受上限封顶）
+  const maxSlips = getMaxEncounterSlips(save);
+  const curSlips = save.encounterSlips ?? 0;
+  let encounterSlipsGained = 0;
+  if (curSlips < maxSlips) {
+    const caveFocus = save.cave?.arrayFocus ?? 'qi';
+    const speedMult = 1 + (CAVE_ARRAYS[caveFocus]?.encounterSpeedBonus ?? 0);
+    const totalTimer = (save.encounterTimerSec ?? 0) + elapsedSec * speedMult;
+    const gainedSlips = Math.min(maxSlips - curSlips, Math.floor(totalTimer / ENCOUNTER_INTERVAL_SEC));
+    encounterSlipsGained = Math.max(0, gainedSlips);
+    save.encounterSlips = curSlips + encounterSlipsGained;
+    save.encounterTimerSec =
+      save.encounterSlips >= maxSlips ? 0 : totalTimer % ENCOUNTER_INTERVAL_SEC;
+  }
+
+  const essenceGained = decMax(ZERO, decSub(safeDec(save.artifactEssence, 0), essenceBefore));
+  const expeditionsCompleted = (save.cave?.expeditions ?? []).reduce(
+    (acc, exp) => (exp.startedAt + exp.durationSec * 1000 <= now ? acc + 1 : acc),
+    0
+  );
 
   // 只统计最终真正留在行囊里的离线掉落装备，绝不虚报超出 bagCapacity 的留包数量
   const itemsKept = save.bag.filter((it) => droppedIds.has(it.id));
@@ -4071,5 +4526,8 @@ export function computeAndApplyOfflineProgress(
     itemsSalvaged,
     overflowDropsSalvaged: overflowDrops,
     salvageStones,
+    essenceGained,
+    encounterSlipsGained,
+    expeditionsCompleted,
   };
 }

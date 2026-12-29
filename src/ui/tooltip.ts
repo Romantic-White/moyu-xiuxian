@@ -1,11 +1,16 @@
 const SHOW_DELAY_MS = 160;
 const FAST_SWITCH_DELAY_MS = 45;
 const FAST_SWITCH_WINDOW_MS = 140;
+const TOUCH_LONG_PRESS_MS = 420;
+const TOUCH_LONG_PRESS_MOVE_PX = 8;
+const TOUCH_CLICK_SUPPRESS_MS = 650;
 const VIEWPORT_PAD = 10;
 const ANCHOR_GAP = 9;
 const WIDE_TARGET_THRESHOLD = 240;
 
 const BOSS_OVERLAY_SELECTOR = '.boss-screen, .boss-overlay';
+const INTERACTIVE_TIP_SELECTOR =
+  'button, a, input, select, textarea, [data-act], [data-action], [data-skill-cast], [data-enc-choice], [data-cave-tab], [data-trial-go]';
 
 let initialized = false;
 let tooltipEl: HTMLDivElement | null = null;
@@ -13,6 +18,7 @@ let activeTarget: HTMLElement | null = null;
 let pendingTarget: HTMLElement | null = null;
 let showTimer: number | null = null;
 let visible = false;
+let touchOpen = false;
 let lastHideAt = 0;
 let lastPointerX = 0;
 let lastPointerY = 0;
@@ -20,8 +26,41 @@ let lastTriggerMode: 'pointer' | 'focus' = 'pointer';
 let disabledProbeRaf: number | null = null;
 let lastMoveRawTarget: Element | null = null;
 
+let longPressTimer: number | null = null;
+let longPressPointerId: number | null = null;
+let longPressTarget: HTMLElement | null = null;
+let longPressText = '';
+let longPressStartX = 0;
+let longPressStartY = 0;
+let longPressTriggeredPointerId: number | null = null;
+let suppressNextClickTarget: HTMLElement | null = null;
+let suppressNextClickUntil = 0;
+
 function isInsideBossOverlay(el: Element): boolean {
   return Boolean(el.closest(BOSS_OVERLAY_SELECTOR));
+}
+
+function isPureInfoTipTarget(el: HTMLElement): boolean {
+  if (!el.hasAttribute('data-tip') && !el.hasAttribute('title')) {
+    return false;
+  }
+  return !el.closest(INTERACTIVE_TIP_SELECTOR);
+}
+
+function clearTouchLongPress(): void {
+  if (longPressTimer !== null) {
+    window.clearTimeout(longPressTimer);
+    longPressTimer = null;
+  }
+  longPressPointerId = null;
+  longPressTarget = null;
+  longPressText = '';
+}
+
+function clearClickSuppression(): void {
+  longPressTriggeredPointerId = null;
+  suppressNextClickTarget = null;
+  suppressNextClickUntil = 0;
 }
 
 function liftSingleTitle(el: HTMLElement): string {
@@ -101,8 +140,11 @@ function positionTooltip(target: HTMLElement, mode: 'pointer' | 'focus'): void {
     return;
   }
 
-  const vw = window.innerWidth;
-  const vh = window.innerHeight;
+  const vv = window.visualViewport;
+  const vw = vv ? vv.width : window.innerWidth;
+  const vh = vv ? vv.height : window.innerHeight;
+  const vLeft = vv ? vv.offsetLeft : 0;
+  const vTop = vv ? vv.offsetTop : 0;
   const tipW = el.offsetWidth;
   const tipH = el.offsetHeight;
 
@@ -111,22 +153,25 @@ function positionTooltip(target: HTMLElement, mode: 'pointer' | 'focus'): void {
       ? Math.max(rect.left + 16, Math.min(rect.right - 16, lastPointerX))
       : rect.left + rect.width / 2;
 
-  const maxLeft = Math.max(VIEWPORT_PAD, vw - tipW - VIEWPORT_PAD);
-  const left = Math.round(Math.max(VIEWPORT_PAD, Math.min(maxLeft, rawAnchorX - tipW / 2)));
+  const minLeft = vLeft + VIEWPORT_PAD;
+  const maxLeft = Math.max(minLeft, vLeft + vw - tipW - VIEWPORT_PAD);
+  const left = Math.round(Math.max(minLeft, Math.min(maxLeft, rawAnchorX - tipW / 2)));
 
+  const minTop = vTop + VIEWPORT_PAD;
+  const viewBottom = vTop + vh - VIEWPORT_PAD;
   const topAbove = rect.top - tipH - ANCHOR_GAP;
   const topBelow = rect.bottom + ANCHOR_GAP;
 
   let placement: 'top' | 'bottom';
   let top: number;
 
-  if (topAbove >= VIEWPORT_PAD) {
+  if (topAbove >= minTop) {
     placement = 'top';
     top = topAbove;
-  } else if (topBelow + tipH <= vh - VIEWPORT_PAD) {
+  } else if (topBelow + tipH <= viewBottom) {
     placement = 'bottom';
     top = topBelow;
-  } else if (rect.top >= vh - rect.bottom) {
+  } else if (rect.top - vTop >= vTop + vh - rect.bottom) {
     placement = 'top';
     top = topAbove;
   } else {
@@ -134,8 +179,8 @@ function positionTooltip(target: HTMLElement, mode: 'pointer' | 'focus'): void {
     top = topBelow;
   }
 
-  const maxTop = Math.max(VIEWPORT_PAD, vh - tipH - VIEWPORT_PAD);
-  const clampedTop = Math.round(Math.max(VIEWPORT_PAD, Math.min(maxTop, top)));
+  const maxTop = Math.max(minTop, viewBottom - tipH);
+  const clampedTop = Math.round(Math.max(minTop, Math.min(maxTop, top)));
 
   el.dataset.placement = placement;
   el.style.left = `${left}px`;
@@ -164,7 +209,12 @@ function renderTooltipText(el: HTMLDivElement, text: string): void {
   });
 }
 
-function showTooltipNow(target: HTMLElement, text: string, mode: 'pointer' | 'focus'): void {
+function showTooltipNow(
+  target: HTMLElement,
+  text: string,
+  mode: 'pointer' | 'focus',
+  isTouch = false
+): void {
   if (!target.isConnected || isInsideBossOverlay(target)) {
     hideGameTooltip();
     return;
@@ -181,8 +231,12 @@ function showTooltipNow(target: HTMLElement, text: string, mode: 'pointer' | 'fo
   activeTarget = target;
   lastTriggerMode = mode;
   visible = true;
+  touchOpen = isTouch;
 
+  // 先标记 touch-open 解除粗指针隐藏，确保 offsetWidth/offsetHeight 按真实尺寸钳制视口
+  el.classList.toggle('touch-open', isTouch);
   positionTooltip(target, mode);
+  if (!visible) return;
   el.classList.add('visible');
   el.setAttribute('aria-hidden', 'false');
 }
@@ -231,13 +285,15 @@ function clearDisabledProbe(): void {
 export function hideGameTooltip(): void {
   clearShowTimer();
   clearDisabledProbe();
+  clearTouchLongPress();
   if (visible) {
     lastHideAt = performance.now();
   }
   visible = false;
+  touchOpen = false;
   activeTarget = null;
   if (tooltipEl) {
-    tooltipEl.classList.remove('visible');
+    tooltipEl.classList.remove('visible', 'touch-open');
     tooltipEl.setAttribute('aria-hidden', 'true');
   }
 }
@@ -317,7 +373,16 @@ function runDisabledProbe(): void {
 }
 
 function handlePointerMove(ev: PointerEvent): void {
-  if (ev.pointerType === 'touch') return;
+  if (ev.pointerType === 'touch') {
+    if (longPressTimer !== null && ev.pointerId === longPressPointerId) {
+      const dx = ev.clientX - longPressStartX;
+      const dy = ev.clientY - longPressStartY;
+      if (dx * dx + dy * dy > TOUCH_LONG_PRESS_MOVE_PX * TOUCH_LONG_PRESS_MOVE_PX) {
+        clearTouchLongPress();
+      }
+    }
+    return;
+  }
   lastPointerX = ev.clientX;
   lastPointerY = ev.clientY;
 
@@ -372,6 +437,115 @@ function handleFocusOut(ev: FocusEvent): void {
   hideGameTooltip();
 }
 
+function handlePointerDown(ev: PointerEvent): void {
+  clearClickSuppression();
+
+  if (ev.pointerType !== 'touch') {
+    hideGameTooltip();
+    return;
+  }
+
+  if (!ev.isPrimary) {
+    hideGameTooltip();
+    return;
+  }
+
+  clearTouchLongPress();
+
+  if (tooltipEl && ev.target instanceof Node && tooltipEl.contains(ev.target)) {
+    hideGameTooltip();
+    return;
+  }
+
+  let found = findTipTarget(ev.target);
+  if (!found) {
+    const hit = document.elementFromPoint(ev.clientX, ev.clientY);
+    if (hit && hit.matches(':disabled')) {
+      found = findTipTarget(hit);
+    }
+  }
+
+  if (!found) {
+    hideGameTooltip();
+    return;
+  }
+
+  if (isPureInfoTipTarget(found.target)) {
+    if (visible && touchOpen && activeTarget === found.target) {
+      hideGameTooltip();
+    } else {
+      clearShowTimer();
+      clearDisabledProbe();
+      showTooltipNow(found.target, found.text, 'focus', true);
+    }
+    return;
+  }
+
+  if (visible || activeTarget || pendingTarget) {
+    hideGameTooltip();
+  }
+
+  const capturedPointerId = ev.pointerId;
+  longPressPointerId = capturedPointerId;
+  longPressTarget = found.target;
+  longPressText = found.text;
+  longPressStartX = ev.clientX;
+  longPressStartY = ev.clientY;
+  longPressTimer = window.setTimeout(() => {
+    const target = longPressTarget;
+    const text = longPressText;
+    longPressTimer = null;
+    longPressPointerId = null;
+    longPressTarget = null;
+    longPressText = '';
+    if (!target || !target.isConnected || isInsideBossOverlay(target)) return;
+    showTooltipNow(target, text, 'focus', true);
+    if (visible) {
+      longPressTriggeredPointerId = capturedPointerId;
+      suppressNextClickTarget = target;
+      suppressNextClickUntil = Number.POSITIVE_INFINITY;
+    }
+  }, TOUCH_LONG_PRESS_MS);
+}
+
+function handlePointerUpOrCancel(ev: PointerEvent): void {
+  if (ev.pointerType !== 'touch') return;
+  if (longPressPointerId !== null && ev.pointerId === longPressPointerId) {
+    clearTouchLongPress();
+  }
+  if (longPressTriggeredPointerId !== null && ev.pointerId === longPressTriggeredPointerId) {
+    longPressTriggeredPointerId = null;
+    suppressNextClickUntil = performance.now() + TOUCH_CLICK_SUPPRESS_MS;
+  }
+}
+
+function handleCaptureClick(ev: MouseEvent): void {
+  if (!suppressNextClickTarget) return;
+  if (performance.now() > suppressNextClickUntil) {
+    clearClickSuppression();
+    return;
+  }
+  const clickedNode = ev.target instanceof Node ? ev.target : null;
+  const sameChain =
+    !suppressNextClickTarget.isConnected ||
+    !clickedNode ||
+    suppressNextClickTarget === clickedNode ||
+    suppressNextClickTarget.contains(clickedNode) ||
+    clickedNode.contains(suppressNextClickTarget);
+  if (sameChain) {
+    clearClickSuppression();
+    ev.preventDefault();
+    ev.stopPropagation();
+    ev.stopImmediatePropagation();
+  }
+}
+
+function handleContextMenu(ev: MouseEvent): void {
+  if (suppressNextClickTarget && performance.now() <= suppressNextClickUntil) {
+    ev.preventDefault();
+  }
+}
+
 /** 初始化全局事件委托式修仙悬浮提示窗（应用启动时调用一次） */
 export function initGameTooltip(): void {
   if (initialized) return;
@@ -382,9 +556,15 @@ export function initGameTooltip(): void {
   document.addEventListener('pointerout', handlePointerOut, { passive: true });
   document.addEventListener('focusin', handleFocusIn, { passive: true });
   document.addEventListener('focusout', handleFocusOut, { passive: true });
-  document.addEventListener('pointerdown', hideGameTooltip, { capture: true, passive: true });
+  document.addEventListener('pointerdown', handlePointerDown, { capture: true, passive: true });
+  document.addEventListener('pointerup', handlePointerUpOrCancel, { capture: true, passive: true });
+  document.addEventListener('pointercancel', handlePointerUpOrCancel, { capture: true, passive: true });
+  document.addEventListener('click', handleCaptureClick, { capture: true });
+  document.addEventListener('contextmenu', handleContextMenu, { capture: true });
   document.addEventListener('scroll', hideGameTooltip, { capture: true, passive: true });
   document.addEventListener('keydown', hideGameTooltip, { capture: true, passive: true });
   window.addEventListener('blur', hideGameTooltip, { passive: true });
   window.addEventListener('resize', hideGameTooltip, { passive: true });
+  window.addEventListener('orientationchange', hideGameTooltip, { passive: true });
+  window.visualViewport?.addEventListener('resize', hideGameTooltip, { passive: true });
 }

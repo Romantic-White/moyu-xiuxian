@@ -1,0 +1,1111 @@
+import { getActiveSoundSynth } from '../game/audio';
+import { PET_ORDER, PETS } from '../game/data';
+import type { GameEngine } from '../game/engine';
+import { decMax, decSub, safeDec, ZERO, type Decimal } from '../game/mathSafe';
+import type {
+  ArtifactInscriptionId,
+  CaveArrayFocus,
+  ExpeditionZoneId,
+  HeavenlyVowId,
+  NatalArtifactId,
+  PetId,
+  TacticalElixirId,
+  TempBuffState,
+} from '../game/types';
+import {
+  ARTIFACT_INSCRIPTIONS,
+  calcBulkArtifactUpgrade,
+  calcBulkCaveVeinUpgrade,
+  calcVowStartFloor,
+  calcVowTargetFloor,
+  CAVE_ARRAY_ORDER,
+  CAVE_ARRAYS,
+  createDefaultCaveAbode,
+  createDefaultNatalArtifact,
+  EXPEDITION_ZONE_ORDER,
+  EXPEDITION_ZONES,
+  getArtifactPowerMult,
+  getArtifactRealmTier,
+  getCaveVeinMult,
+  getElixirBrewCost,
+  getMaxArtifactInscriptions,
+  getMaxExpeditionSlots,
+  getVowCompletionMult,
+  HEAVENLY_VOW_ORDER,
+  HEAVENLY_VOWS,
+  INSCRIPTION_ORDER,
+  isValidCaveArrayFocus,
+  isValidExpeditionZoneId,
+  isValidHeavenlyVowId,
+  isValidInscriptionId,
+  isValidNatalArtifactId,
+  isValidTacticalElixirId,
+  NATAL_ARTIFACT_ORDER,
+  NATAL_ARTIFACTS,
+  TACTICAL_ELIXIR_ORDER,
+  TACTICAL_ELIXIRS,
+} from '../game/worldSystems';
+import { formatMult, formatNum } from './format';
+
+export type CaveModalTab = 'artifact' | 'cave' | 'expedition' | 'vow';
+
+type CaveBulkMode = '1' | '10' | 'max';
+
+const BULK_OPTIONS: ReadonlyArray<{ mode: CaveBulkMode; label: string }> = [
+  { mode: '1', label: '×1' },
+  { mode: '10', label: '×10' },
+  { mode: 'max', label: '最高' },
+];
+
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function formatMmSs(totalSec: number): string {
+  const sec = Math.max(0, Math.ceil(totalSec));
+  const m = Math.floor(sec / 60);
+  const s = sec % 60;
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+}
+
+function summarizeTempBuffEffects(b: TempBuffState): string {
+  const parts: string[] = [];
+  if (b.dmgPct) parts.push(`全伤+${Math.round(b.dmgPct * 100)}%`);
+  if (b.atkSpeedPct) parts.push(`攻速+${Math.round(b.atkSpeedPct * 100)}%`);
+  if (b.critBonus) parts.push(`暴击+${Math.round(b.critBonus * 100)}%`);
+  if (b.dmgReduceBonus) parts.push(`减伤+${Math.round(b.dmgReduceBonus * 100)}%`);
+  if (b.qiMultAdd) parts.push(`修为+${Math.round(b.qiMultAdd * 100)}%`);
+  if (b.herbMultAdd) parts.push(`灵草+${Math.round(b.herbMultAdd * 100)}%`);
+  if (b.dropLuckAdd) parts.push(`气运+${Math.round(b.dropLuckAdd * 100)}%`);
+  if (b.stoneMultAdd) parts.push(`灵石+${Math.round(b.stoneMultAdd * 100)}%`);
+  if (b.tribulationRateBonus) parts.push(`渡劫+${Math.round(b.tribulationRateBonus * 100)}%`);
+  return parts.join(' · ');
+}
+
+function sumElixirs(elixirs?: Partial<Record<TacticalElixirId, number>> | null): number {
+  if (!elixirs) return 0;
+  let total = 0;
+  for (const id of TACTICAL_ELIXIR_ORDER) {
+    total += Math.max(0, Math.floor(elixirs[id] ?? 0));
+  }
+  return total;
+}
+
+function isValidPetId(value: string): value is PetId {
+  return value in PETS;
+}
+
+function isValidBulkMode(value: string): value is CaveBulkMode {
+  return value === '1' || value === '10' || value === 'max';
+}
+
+function isValidCaveTab(value: string): value is CaveModalTab {
+  return value === 'artifact' || value === 'cave' || value === 'expedition' || value === 'vow';
+}
+
+export class CaveModal {
+  private activeTab: CaveModalTab = 'artifact';
+  private lastRenderedTab: CaveModalTab | null = null;
+  private artifactBulkMode: CaveBulkMode = '1';
+  private veinBulkMode: CaveBulkMode = '1';
+  private selectedBenchPetId: PetId | null = null;
+  private claimNotice: { text: string; expiresAt: number } | null = null;
+
+  private hostRef: HTMLElement | null = null;
+  private engineRef: GameEngine | null = null;
+  private onCloseRef: (() => void) | null = null;
+
+  private lastResHtml = '';
+  private lastTabsHtml = '';
+  private lastBodyHtml = '';
+
+  private mountShell(host: HTMLElement): void {
+    host.innerHTML = `
+      <div class="modal-backdrop" data-cave-backdrop>
+        <div class="modal-card cave-modal" role="dialog" aria-modal="true" aria-label="洞天福地 · 本命至宝">
+          <div class="modal-head-row cave-head-row">
+            <div class="cave-title-wrap">
+              <h2 class="serif">洞天福地 · 本命至宝</h2>
+              <div class="cave-res-badges mono" data-cave-res></div>
+            </div>
+            <button class="act-btn" type="button" data-cave-close>关闭</button>
+          </div>
+
+          <div class="cave-tabs" data-cave-tabs></div>
+
+          <div class="cave-body" data-cave-body></div>
+        </div>
+      </div>
+    `;
+
+    this.lastRenderedTab = null;
+    this.lastResHtml = '';
+    this.lastTabsHtml = '';
+    this.lastBodyHtml = '';
+    this.claimNotice = null;
+
+    const backdrop = host.querySelector<HTMLElement>('[data-cave-backdrop]');
+    backdrop?.addEventListener('click', (ev) => {
+      const sound = getActiveSoundSynth() ?? this.engineRef?.sound ?? null;
+      if (ev.target === backdrop) {
+        sound?.playUiClick();
+        this.onCloseRef?.();
+        return;
+      }
+
+      const target = ev.target as HTMLElement;
+      if (target.closest('[data-cave-close]')) {
+        sound?.playUiClick();
+        this.onCloseRef?.();
+        return;
+      }
+
+      const engine = this.engineRef;
+      const hostEl = this.hostRef;
+      const onClose = this.onCloseRef;
+      if (!engine || !hostEl || !onClose) return;
+
+      const tabBtn = target.closest<HTMLButtonElement>('[data-cave-tab]');
+      if (tabBtn) {
+        const next = tabBtn.dataset.caveTab ?? '';
+        if (isValidCaveTab(next) && next !== this.activeTab) {
+          sound?.playUiTab();
+          this.activeTab = next;
+          this.render(hostEl, engine, onClose);
+        }
+        return;
+      }
+
+      const artBulkBtn = target.closest<HTMLButtonElement>('[data-cave-art-bulk]');
+      if (artBulkBtn) {
+        const mode = artBulkBtn.dataset.caveArtBulk ?? '';
+        if (isValidBulkMode(mode) && mode !== this.artifactBulkMode) {
+          sound?.playUiClick();
+          this.artifactBulkMode = mode;
+          this.render(hostEl, engine, onClose);
+        }
+        return;
+      }
+
+      const artUpgradeBtn = target.closest<HTMLButtonElement>('[data-cave-art-upgrade]');
+      if (artUpgradeBtn && !artUpgradeBtn.disabled) {
+        const prevLv = engine.save.natalArtifact?.level ?? 0;
+        engine.upgradeNatalArtifact(this.artifactBulkMode);
+        const nextLv = engine.save.natalArtifact?.level ?? 0;
+        if (nextLv > prevLv) {
+          sound?.playUiUpgrade();
+        } else {
+          sound?.playUiClick();
+        }
+        this.render(hostEl, engine, onClose);
+        return;
+      }
+
+      const artSelectBtn = target.closest<HTMLElement>('[data-cave-art-select]');
+      if (artSelectBtn) {
+        const id = artSelectBtn.dataset.caveArtSelect ?? '';
+        if (isValidNatalArtifactId(id)) {
+          sound?.playUiClick();
+          engine.selectNatalArtifact(id);
+          this.render(hostEl, engine, onClose);
+        }
+        return;
+      }
+
+      const inscBtn = target.closest<HTMLButtonElement>('[data-cave-inscription]');
+      if (inscBtn && !inscBtn.disabled) {
+        const id = inscBtn.dataset.caveInscription ?? '';
+        if (isValidInscriptionId(id)) {
+          const wasUnlocked = Boolean(engine.save.natalArtifact?.unlockedInscriptions.includes(id));
+          const wasEquipped = Boolean(engine.save.natalArtifact?.inscriptions.includes(id));
+          engine.toggleArtifactInscription(id);
+          if (!wasUnlocked || !wasEquipped) {
+            sound?.playUiUpgrade();
+          } else {
+            sound?.playUiClick();
+          }
+          this.render(hostEl, engine, onClose);
+        }
+        return;
+      }
+
+      const veinBulkBtn = target.closest<HTMLButtonElement>('[data-cave-vein-bulk]');
+      if (veinBulkBtn) {
+        const mode = veinBulkBtn.dataset.caveVeinBulk ?? '';
+        if (isValidBulkMode(mode) && mode !== this.veinBulkMode) {
+          sound?.playUiClick();
+          this.veinBulkMode = mode;
+          this.render(hostEl, engine, onClose);
+        }
+        return;
+      }
+
+      const veinUpgradeBtn = target.closest<HTMLButtonElement>('[data-cave-vein-upgrade]');
+      if (veinUpgradeBtn && !veinUpgradeBtn.disabled) {
+        const prevLv = engine.save.cave?.veinLevel ?? 0;
+        engine.upgradeCaveVein(this.veinBulkMode);
+        const nextLv = engine.save.cave?.veinLevel ?? 0;
+        if (nextLv > prevLv) {
+          sound?.playUiUpgrade();
+        } else {
+          sound?.playUiClick();
+        }
+        this.render(hostEl, engine, onClose);
+        return;
+      }
+
+      const arrayBtn = target.closest<HTMLElement>('[data-cave-array]');
+      if (arrayBtn) {
+        const focus = arrayBtn.dataset.caveArray ?? '';
+        if (isValidCaveArrayFocus(focus)) {
+          sound?.playUiClick();
+          engine.setCaveArray(focus);
+          this.render(hostEl, engine, onClose);
+        }
+        return;
+      }
+
+      const brewBtn = target.closest<HTMLButtonElement>('[data-cave-elixir-brew]');
+      if (brewBtn && !brewBtn.disabled) {
+        const id = brewBtn.dataset.caveElixirBrew ?? '';
+        if (isValidTacticalElixirId(id)) {
+          engine.brewTacticalElixir(id, 1);
+          sound?.playUiUpgrade();
+          this.render(hostEl, engine, onClose);
+        }
+        return;
+      }
+
+      const useBtn = target.closest<HTMLButtonElement>('[data-cave-elixir-use]');
+      if (useBtn && !useBtn.disabled) {
+        const id = useBtn.dataset.caveElixirUse ?? '';
+        if (isValidTacticalElixirId(id)) {
+          engine.useTacticalElixir(id);
+          sound?.playUiUpgrade();
+          this.render(hostEl, engine, onClose);
+        }
+        return;
+      }
+
+      const autoBtn = target.closest<HTMLButtonElement>('[data-cave-elixir-auto]');
+      if (autoBtn) {
+        const id = autoBtn.dataset.caveElixirAuto ?? '';
+        if (isValidTacticalElixirId(id)) {
+          engine.toggleAutoElixir(id);
+          sound?.playUiClick();
+          this.render(hostEl, engine, onClose);
+        }
+        return;
+      }
+
+      const petSelectBtn = target.closest<HTMLButtonElement>('[data-cave-exp-pet]');
+      if (petSelectBtn) {
+        const pid = petSelectBtn.dataset.caveExpPet ?? '';
+        if (isValidPetId(pid)) {
+          sound?.playUiClick();
+          this.selectedBenchPetId = pid;
+          this.render(hostEl, engine, onClose);
+        }
+        return;
+      }
+
+      const dispatchBtn = target.closest<HTMLButtonElement>('[data-cave-exp-dispatch]');
+      if (dispatchBtn && !dispatchBtn.disabled) {
+        const raw = dispatchBtn.dataset.caveExpDispatch ?? '';
+        const [zoneStr, petStr] = raw.split(':');
+        if (isValidExpeditionZoneId(zoneStr) && isValidPetId(petStr)) {
+          engine.dispatchExpedition(zoneStr, petStr);
+          sound?.playUiUpgrade();
+          this.render(hostEl, engine, onClose);
+        }
+        return;
+      }
+
+      const claimBtn = target.closest<HTMLButtonElement>('[data-cave-exp-claim-all]');
+      if (claimBtn && !claimBtn.disabled) {
+        this.handleClaimAllExpeditions(engine, sound);
+        this.render(hostEl, engine, onClose);
+        return;
+      }
+
+      const vowStartBtn = target.closest<HTMLButtonElement>('[data-cave-vow-start]');
+      if (vowStartBtn && !vowStartBtn.disabled) {
+        const vid = vowStartBtn.dataset.caveVowStart ?? '';
+        if (isValidHeavenlyVowId(vid)) {
+          engine.startHeavenlyVow(vid);
+          sound?.playUiUpgrade();
+          this.render(hostEl, engine, onClose);
+        }
+        return;
+      }
+
+      const vowAbandonBtn = target.closest<HTMLButtonElement>('[data-cave-vow-abandon]');
+      if (vowAbandonBtn) {
+        engine.abandonHeavenlyVow();
+        sound?.playUiClick();
+        this.render(hostEl, engine, onClose);
+      }
+    });
+  }
+
+  private handleClaimAllExpeditions(
+    engine: GameEngine,
+    sound: ReturnType<typeof getActiveSoundSynth>
+  ): void {
+    const save = engine.save;
+    const prevCave = save.cave ?? createDefaultCaveAbode();
+    const now = Date.now();
+    const readyBefore = prevCave.expeditions.filter(
+      (ex) => now >= ex.startedAt + ex.durationSec * 1000
+    ).length;
+    const prevCount = prevCave.expeditions.length;
+    const prevHerbs = safeDec(save.herbs, 0);
+    const prevStones = safeDec(save.stones, 0);
+    const prevEssence = safeDec(save.artifactEssence, 0);
+    const prevSlips = save.encounterSlips ?? 0;
+    const prevElixirTotal = sumElixirs(prevCave.elixirs);
+
+    const res: unknown = engine.claimAllExpeditions();
+
+    const afterCave = engine.save.cave ?? createDefaultCaveAbode();
+    const claimedByDiff = Math.max(0, prevCount - afterCave.expeditions.length);
+    const claimedCount =
+      claimedByDiff > 0 ? claimedByDiff : typeof res === 'number' ? res : readyBefore;
+
+    if (claimedCount <= 0) {
+      sound?.playUiClick();
+      return;
+    }
+
+    sound?.playUiUpgrade();
+
+    const dHerbs = decMax(ZERO, decSub(safeDec(save.herbs, 0), prevHerbs));
+    const dStones = decMax(ZERO, decSub(safeDec(save.stones, 0), prevStones));
+    const dEssence = decMax(ZERO, decSub(safeDec(save.artifactEssence, 0), prevEssence));
+    const dSlips = Math.max(0, (save.encounterSlips ?? 0) - prevSlips);
+    const dElixirs = Math.max(0, sumElixirs(afterCave.elixirs) - prevElixirTotal);
+
+    const parts: string[] = [];
+    if (dEssence.gt(0)) parts.push(`+${formatNum(dEssence)} 灵韵`);
+    if (dHerbs.gt(0)) parts.push(`+${formatNum(dHerbs)} 灵草`);
+    if (dStones.gt(0)) parts.push(`+${formatNum(dStones)} 灵石`);
+    if (dElixirs > 0) parts.push(`+${dElixirs} 战术灵丹`);
+    if (dSlips > 0) parts.push(`+${dSlips} 奇遇玉简`);
+
+    this.claimNotice = {
+      text:
+        parts.length > 0
+          ? `巡山丰收（${claimedCount} 队归来）：${parts.join(' · ')}`
+          : `巡山归来（${claimedCount} 队已收菜入库）`,
+      expiresAt: Date.now() + 8000,
+    };
+  }
+
+  render(
+    host: HTMLElement,
+    engine: GameEngine,
+    onClose: () => void,
+    initialTab?: CaveModalTab
+  ): void {
+    this.hostRef = host;
+    this.engineRef = engine;
+    this.onCloseRef = onClose;
+
+    const isFreshMount = !host.querySelector('[data-cave-backdrop]');
+    if (isFreshMount) {
+      if (initialTab && isValidCaveTab(initialTab)) {
+        this.activeTab = initialTab;
+      }
+      this.mountShell(host);
+    }
+
+    const modalEl = host.querySelector<HTMLElement>('.cave-modal');
+    const bodyEl = host.querySelector<HTMLElement>('[data-cave-body]');
+    const sameTab = this.lastRenderedTab === this.activeTab;
+    const prevBodyScroll = sameTab ? (bodyEl?.scrollTop ?? 0) : 0;
+    const prevModalScroll = sameTab ? (modalEl?.scrollTop ?? 0) : 0;
+    this.lastRenderedTab = this.activeTab;
+
+    const save = engine.save;
+    const essence = safeDec(save.artifactEssence, 0);
+    const stones = safeDec(save.stones, 0);
+    const herbs = safeDec(save.herbs, 0);
+    const art = save.natalArtifact ?? createDefaultNatalArtifact();
+    const cave = save.cave ?? createDefaultCaveAbode();
+    const completedVows = save.completedVows ?? [];
+    const activeVow = save.activeVow ?? null;
+
+    const resHtml = `
+      <span class="cave-res-pill essence">法宝灵韵 ${formatNum(essence)}</span>
+      <span class="cave-res-pill stone">灵石 ${formatNum(stones)}</span>
+      <span class="cave-res-pill herb">灵草 ${formatNum(herbs)}</span>
+    `;
+
+    const artNextPlan = calcBulkArtifactUpgrade(art.level, essence, '1');
+    const anyInscAffordable = INSCRIPTION_ORDER.some(
+      (id) => !art.unlockedInscriptions.includes(id) && essence.gte(ARTIFACT_INSCRIPTIONS[id].costEssence)
+    );
+    const artifactReady = artNextPlan.canAfford || anyInscAffordable;
+
+    const veinNextPlan = calcBulkCaveVeinUpgrade(cave.veinLevel, stones, '1');
+    const caveReady = veinNextPlan.canAfford;
+
+    const now = Date.now();
+    const readyExpeditions = cave.expeditions.filter(
+      (ex) => now >= ex.startedAt + ex.durationSec * 1000
+    ).length;
+
+    const tabs: Array<{
+      id: CaveModalTab;
+      label: string;
+      badge?: string;
+      badgeTone?: 'gold' | 'jade';
+      dot?: boolean;
+    }> = [
+      {
+        id: 'artifact',
+        label: '本命至宝',
+        badge: artNextPlan.canAfford
+          ? `Lv.${art.level} · 可升`
+          : anyInscAffordable
+            ? `Lv.${art.level} · 可悟`
+            : `Lv.${art.level}`,
+        badgeTone: artifactReady ? 'gold' : undefined,
+        dot: artifactReady,
+      },
+      { id: 'cave', label: '洞府灵脉与丹炉', badge: `灵脉${cave.veinLevel}`, dot: caveReady },
+      {
+        id: 'expedition',
+        label: '灵兽巡山',
+        badge:
+          readyExpeditions > 0
+            ? `可收菜 ${readyExpeditions}`
+            : `${cave.expeditions.length}/${engine.stats.maxExpeditionSlots ?? getMaxExpeditionSlots(save)}`,
+        badgeTone: readyExpeditions > 0 ? 'jade' : undefined,
+        dot: readyExpeditions > 0,
+      },
+      {
+        id: 'vow',
+        label: '天道誓约',
+        badge: activeVow ? '誓约中' : `${completedVows.length}/${HEAVENLY_VOW_ORDER.length}`,
+        dot: activeVow !== null,
+      },
+    ];
+
+    const tabsHtml = tabs
+      .map((t) => {
+        const badgeStyle =
+          t.badgeTone === 'jade'
+            ? ' style="border-color:rgba(104,240,207,0.58);color:#9bf7dd;background:rgba(46,160,124,0.22)"'
+            : t.badgeTone === 'gold'
+              ? ' style="border-color:rgba(242,202,118,0.55);color:#ffe7a3;background:rgba(222,176,90,0.18)"'
+              : '';
+        return `
+          <button class="cave-tab ${this.activeTab === t.id ? 'active' : ''}" type="button" data-cave-tab="${t.id}">
+            <span class="cave-tab-label">${t.label}${t.dot ? '<span class="cave-tab-dot"></span>' : ''}</span>
+            ${t.badge ? `<span class="cave-tab-badge mono"${badgeStyle}>${t.badge}</span>` : ''}
+          </button>
+        `;
+      })
+      .join('');
+
+    let bodyHtml = '';
+    if (this.activeTab === 'artifact') {
+      bodyHtml = this.renderArtifactTab(engine, essence);
+    } else if (this.activeTab === 'cave') {
+      bodyHtml = this.renderCaveTab(engine, stones, herbs);
+    } else if (this.activeTab === 'expedition') {
+      bodyHtml = this.renderExpeditionTab(engine, now);
+    } else {
+      bodyHtml = this.renderVowTab(engine);
+    }
+
+    const resEl = host.querySelector<HTMLElement>('[data-cave-res]');
+    if (resEl && resHtml !== this.lastResHtml) {
+      this.lastResHtml = resHtml;
+      resEl.innerHTML = resHtml;
+    }
+
+    const tabsEl = host.querySelector<HTMLElement>('[data-cave-tabs]');
+    if (tabsEl && tabsHtml !== this.lastTabsHtml) {
+      this.lastTabsHtml = tabsHtml;
+      tabsEl.innerHTML = tabsHtml;
+    }
+    if (!sameTab && tabsEl) {
+      const activeTabBtn = tabsEl.querySelector<HTMLElement>('.cave-tab.active');
+      activeTabBtn?.scrollIntoView?.({ block: 'nearest', inline: 'center' });
+    }
+
+    if (bodyEl) {
+      if (bodyHtml !== this.lastBodyHtml) {
+        this.lastBodyHtml = bodyHtml;
+        bodyEl.innerHTML = bodyHtml;
+      }
+      bodyEl.scrollTop = sameTab ? prevBodyScroll : 0;
+    }
+    if (modalEl) {
+      modalEl.scrollTop = sameTab ? prevModalScroll : 0;
+    }
+  }
+
+  private renderArtifactTab(engine: GameEngine, essence: Decimal): string {
+    const save = engine.save;
+    const art = save.natalArtifact ?? createDefaultNatalArtifact();
+    const curDef = NATAL_ARTIFACTS[art.id];
+    const tier = getArtifactRealmTier(art.level);
+    const artMult = safeDec(engine.stats.artifactMult, 0).gt(0)
+      ? engine.stats.artifactMult
+      : getArtifactPowerMult(art.level);
+    const plan = calcBulkArtifactUpgrade(art.level, essence, this.artifactBulkMode);
+    const maxInsc = engine.stats.maxArtifactInscriptions ?? getMaxArtifactInscriptions(save);
+
+    const bulkBtnsHtml = BULK_OPTIONS.map(
+      (opt) => `
+        <button class="cave-bulk-btn ${this.artifactBulkMode === opt.mode ? 'active' : ''}" type="button" data-cave-art-bulk="${opt.mode}"
+                style="min-height:32px;min-width:38px;padding:6px 11px;display:inline-flex;align-items:center;justify-content:center;touch-action:manipulation">
+          ${opt.label}
+        </button>
+      `
+    ).join('');
+
+    const tierProgressText =
+      tier.nextLevel !== null ? `距下一品阶 Lv.${tier.nextLevel}` : '已臻鸿蒙道器巅峰';
+
+    const selectorCardsHtml = NATAL_ARTIFACT_ORDER.map((id: NatalArtifactId) => {
+      const def = NATAL_ARTIFACTS[id];
+      const isSelected = art.id === id;
+      return `
+        <button class="cave-artifact-card ${isSelected ? 'active' : ''}" type="button" data-cave-art-select="${id}"
+                style="--art-accent:${def.color};--art-glow:${def.glow}">
+          <div class="cave-art-card-head">
+            <span class="cave-art-icon" aria-hidden="true">${def.icon}</span>
+            <div class="cave-art-card-titles">
+              <strong style="color:${def.color}">${def.name}</strong>
+              <span class="cave-art-tag">${def.tag}</span>
+            </div>
+            <span class="cave-art-state ${isSelected ? 'equipped' : ''}">${isSelected ? '御使中' : '切换'}</span>
+          </div>
+          <div class="cave-art-passive">${def.passiveSummary}</div>
+          <div class="cave-art-burst">
+            <strong>${def.burstName}</strong>（${def.burstIntervalSec}s）：${def.burstDesc}
+          </div>
+        </button>
+      `;
+    }).join('');
+
+    const slotsFull = art.inscriptions.length >= maxInsc;
+    const inscriptionCardsHtml = INSCRIPTION_ORDER.map((id: ArtifactInscriptionId) => {
+      const def = ARTIFACT_INSCRIPTIONS[id];
+      const isUnlocked = art.unlockedInscriptions.includes(id);
+      const isEquipped = art.inscriptions.includes(id);
+      const canAfford = essence.gte(def.costEssence);
+
+      let btnClass = 'mini-act-btn';
+      let btnLabel = '';
+      let btnDisabled = false;
+      let btnTitle = '';
+
+      if (!isUnlocked) {
+        btnClass += canAfford ? ' gold' : '';
+        btnLabel = `参悟 · ${formatNum(def.costEssence)} 灵韵`;
+        btnDisabled = !canAfford;
+        btnTitle = canAfford
+          ? '消耗法宝灵韵参悟真言；若有空槽将自动镶嵌'
+          : `还差 ${formatNum(decSub(safeDec(def.costEssence, 0), essence))} 法宝灵韵`;
+      } else if (isEquipped) {
+        btnClass += ' primary active';
+        btnLabel = '已镶嵌';
+        btnTitle = '点击卸下该道真言';
+      } else if (slotsFull) {
+        btnLabel = '槽位已满';
+        btnDisabled = true;
+        btnTitle = '真言槽位已满，请先卸下一道已镶嵌真言';
+      } else {
+        btnClass += ' primary';
+        btnLabel = '镶嵌';
+        btnTitle = '将此真言镶嵌至本命法宝';
+      }
+
+      return `
+        <article class="cave-inscription-card ${isEquipped ? 'equipped' : isUnlocked ? 'unlocked' : 'locked'}" style="--insc-color:${def.color}">
+          <div class="cave-insc-head">
+            <div class="cave-insc-title-wrap">
+              <strong style="color:${isUnlocked ? def.color : 'var(--ink-primary)'}">${def.name}</strong>
+              <span class="cave-insc-tag">${def.tag}</span>
+            </div>
+            <button class="${btnClass}" type="button" data-cave-inscription="${id}"
+                    title="${escapeHtml(btnTitle)}" ${btnDisabled ? 'disabled' : ''}>
+              ${btnLabel}
+            </button>
+          </div>
+          <p class="cave-insc-desc">${def.desc}</p>
+        </article>
+      `;
+    }).join('');
+
+    return `
+      <section class="cave-artifact-hero" style="--art-accent:${curDef.color};--art-glow:${curDef.glow}">
+        <div class="cave-hero-main">
+          <div class="cave-hero-emblem" aria-hidden="true">${curDef.icon}</div>
+          <div class="cave-hero-info">
+            <div class="cave-hero-title-row">
+              <h3 class="serif" style="color:${curDef.color}">${curDef.name}</h3>
+              <span class="cave-tier-badge" style="color:${tier.color};border-color:${tier.color}">${tier.name}</span>
+              <span class="cave-level-pill mono">Lv.${art.level}</span>
+              <span class="cave-mult-pill mono">至宝倍率 ${formatMult(artMult)}</span>
+            </div>
+            <p class="cave-hero-desc">${curDef.desc}</p>
+            <div class="cave-hero-meta">
+              <span class="cave-hero-chip">被动：${curDef.passiveSummary}</span>
+              <span class="cave-hero-chip burst">共鸣 · ${curDef.burstName}（${curDef.burstIntervalSec}s）：${curDef.burstDesc}</span>
+            </div>
+          </div>
+        </div>
+        <div class="cave-upgrade-bar">
+          <div class="cave-bulk-group">
+            <span class="cave-bulk-hint mono">${tierProgressText}</span>
+            <div class="cave-bulk-btns">${bulkBtnsHtml}</div>
+          </div>
+          <button class="act-btn gold cave-cta-btn" type="button" data-cave-art-upgrade ${!plan.canAfford || plan.count <= 0 ? 'disabled' : ''}>
+            祭炼至宝 +${plan.count} · ${formatNum(plan.cost)} 灵韵
+          </button>
+        </div>
+      </section>
+
+      <section class="cave-section">
+        <div class="cave-section-head">
+          <h4 class="serif">五大本命法相</h4>
+          <span class="cave-section-sub">随时无损切换御使法相，温养等级与真言完全继承</span>
+        </div>
+        <div class="cave-artifact-grid">${selectorCardsHtml}</div>
+      </section>
+
+      <section class="cave-section">
+        <div class="cave-section-head">
+          <h4 class="serif">器灵真言 <span class="mono cave-slot-counter">${art.inscriptions.length} / ${maxInsc} 槽</span></h4>
+          <span class="cave-section-sub">基础 1 槽 · 法宝 Lv.25 解锁第 2 槽 · 「孤剑登天」誓约解锁第 3 槽</span>
+        </div>
+        <div class="cave-inscription-grid">${inscriptionCardsHtml}</div>
+      </section>
+    `;
+  }
+
+  private renderCaveTab(engine: GameEngine, stones: Decimal, herbs: Decimal): string {
+    const save = engine.save;
+    const cave = save.cave ?? createDefaultCaveAbode();
+    const veinMult = safeDec(engine.stats.caveMult, 0).gt(0)
+      ? engine.stats.caveMult
+      : getCaveVeinMult(cave.veinLevel);
+    const veinPlan = calcBulkCaveVeinUpgrade(cave.veinLevel, stones, this.veinBulkMode);
+
+    const veinBulkHtml = BULK_OPTIONS.map(
+      (opt) => `
+        <button class="cave-bulk-btn ${this.veinBulkMode === opt.mode ? 'active' : ''}" type="button" data-cave-vein-bulk="${opt.mode}"
+                style="min-height:32px;min-width:38px;padding:6px 11px;display:inline-flex;align-items:center;justify-content:center;touch-action:manipulation">
+          ${opt.label}
+        </button>
+      `
+    ).join('');
+
+    const veinMilestoneHint =
+      cave.veinLevel < 10
+        ? `灵脉达 Lv.10 额外解锁第 2 巡山槽位（当前 ${cave.veinLevel}/10）`
+        : '已激活双巡山槽位 · 持续温养可无限放大洞府底蕴倍率';
+
+    const arrayCardsHtml = CAVE_ARRAY_ORDER.map((focus: CaveArrayFocus) => {
+      const def = CAVE_ARRAYS[focus];
+      const isActive = cave.arrayFocus === focus;
+      return `
+        <button class="cave-array-card ${isActive ? 'active' : ''}" type="button" data-cave-array="${focus}"
+                style="--arr-color:${def.color}">
+          <div class="cave-array-head">
+            <strong style="color:${def.color}">${def.name}</strong>
+            <span class="cave-array-pill ${isActive ? 'on' : ''}">${isActive ? '运转中' : '切换'}</span>
+          </div>
+          <p class="cave-array-desc">${def.desc}</p>
+        </button>
+      `;
+    }).join('');
+
+    const activeBuffs = (save.tempBuffs ?? []).filter((b) => b && b.remainingSec > 0);
+    const buffsStripHtml =
+      activeBuffs.length > 0
+        ? activeBuffs
+            .map((b) => {
+              const effText = summarizeTempBuffEffects(b);
+              return `
+                <div class="cave-buff-pill" style="--buff-color:${escapeHtml(b.color)}" title="${escapeHtml(effText)}">
+                  <span class="cave-buff-dot"></span>
+                  <strong>${escapeHtml(b.label)}</strong>
+                  ${effText ? `<span class="cave-buff-eff">${escapeHtml(effText)}</span>` : ''}
+                  <span class="cave-buff-time mono">${formatMmSs(b.remainingSec)}</span>
+                </div>
+              `;
+            })
+            .join('')
+        : `<span class="cave-buff-empty">当前暂无生效中的灵丹或奇遇天福</span>`;
+
+    const elixirCardsHtml = TACTICAL_ELIXIR_ORDER.map((id: TacticalElixirId) => {
+      const def = TACTICAL_ELIXIRS[id];
+      const owned = cave.elixirs[id] ?? 0;
+      const autoOn = Boolean(cave.autoElixirs[id]);
+      const cost = getElixirBrewCost(id, save.floor);
+      const canBrew = herbs.gte(cost.herbs) && stones.gte(cost.stones);
+
+      return `
+        <article class="cave-elixir-card" style="--elixir-color:${def.color}">
+          <div class="cave-elixir-head">
+            <div class="cave-elixir-title">
+              <strong style="color:${def.color}">${def.name}</strong>
+              <span class="cave-elixir-dur mono">${Math.round(def.durationSec / 60)}分钟</span>
+            </div>
+            <span class="cave-elixir-stock mono ${owned > 0 ? 'has-stock' : ''}">库存 ${owned}</span>
+          </div>
+          <p class="cave-elixir-desc">${def.desc}</p>
+          <div class="cave-elixir-cost mono">
+            炼丹消耗：<span>${formatNum(cost.herbs)} 灵草</span> · <span>${formatNum(cost.stones)} 灵石</span>
+          </div>
+          <div class="cave-elixir-actions">
+            <button class="mini-act-btn ${canBrew ? 'primary' : ''}" type="button" data-cave-elixir-brew="${id}" ${!canBrew ? 'disabled' : ''}>
+              炼制
+            </button>
+            <button class="mini-act-btn ${owned > 0 ? 'gold' : ''}" type="button" data-cave-elixir-use="${id}" ${owned <= 0 ? 'disabled' : ''}>
+              服丹
+            </button>
+            <button class="mini-act-btn cave-auto-toggle ${autoOn ? 'active' : ''}" type="button" data-cave-elixir-auto="${id}"
+                    title="遭遇妖王/历练首领时自动服用（有库存且未生效时触发）">
+              Boss自动服：${autoOn ? '开' : '关'}
+            </button>
+          </div>
+        </article>
+      `;
+    }).join('');
+
+    return `
+      <section class="cave-vein-card">
+        <div class="cave-vein-top">
+          <div>
+            <div class="cave-hero-title-row">
+              <h3 class="serif">洞府灵脉</h3>
+              <span class="cave-level-pill mono">Lv.${cave.veinLevel}</span>
+              <span class="cave-mult-pill mono">洞府底蕴 ${formatMult(veinMult)}</span>
+            </div>
+            <p class="cave-section-sub">${veinMilestoneHint}</p>
+          </div>
+          <div class="cave-upgrade-bar compact">
+            <div class="cave-bulk-btns">${veinBulkHtml}</div>
+            <button class="act-btn gold cave-cta-btn" type="button" data-cave-vein-upgrade ${!veinPlan.canAfford || veinPlan.count <= 0 ? 'disabled' : ''}>
+              温养灵脉 +${veinPlan.count} · ${formatNum(veinPlan.cost)} 灵石
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <section class="cave-section">
+        <div class="cave-section-head">
+          <h4 class="serif">聚灵护洞四象阵</h4>
+          <span class="cave-section-sub">随时切换阵眼偏向，即时生效</span>
+        </div>
+        <div class="cave-array-grid">${arrayCardsHtml}</div>
+      </section>
+
+      <section class="cave-section">
+        <div class="cave-section-head">
+          <h4 class="serif">异火战术丹炉</h4>
+          <span class="cave-section-sub">炼制高阶短效战术灵丹，支持迎战妖王自动服丹</span>
+        </div>
+        <div class="cave-buff-strip">${buffsStripHtml}</div>
+        <div class="cave-elixir-grid">${elixirCardsHtml}</div>
+      </section>
+    `;
+  }
+
+  private renderExpeditionTab(engine: GameEngine, now: number): string {
+    const save = engine.save;
+    const cave = save.cave ?? createDefaultCaveAbode();
+    const expeditions = cave.expeditions ?? [];
+    const maxSlots = engine.stats.maxExpeditionSlots ?? getMaxExpeditionSlots(save);
+
+    const readyCount = expeditions.filter(
+      (ex) => now >= ex.startedAt + ex.durationSec * 1000
+    ).length;
+
+    const activePetSet = new Set<PetId>(save.activePets ?? []);
+    const busyPetSet = new Set<PetId>(expeditions.map((ex) => ex.petId));
+    const ownedPets = PET_ORDER.filter((id) => (save.pets[id] ?? 0) > 0);
+    const benchPets = ownedPets.filter((id) => !activePetSet.has(id) && !busyPetSet.has(id));
+
+    if (
+      this.selectedBenchPetId === null ||
+      !benchPets.includes(this.selectedBenchPetId)
+    ) {
+      this.selectedBenchPetId = benchPets[0] ?? null;
+    }
+    const pickedPetId = this.selectedBenchPetId;
+
+    const showNotice = this.claimNotice !== null && now < this.claimNotice.expiresAt;
+    const noticeHtml = showNotice
+      ? `<div class="cave-claim-toast">${escapeHtml(this.claimNotice!.text)}</div>`
+      : '';
+
+    const activeCardsHtml =
+      expeditions.length > 0
+        ? expeditions
+            .map((ex) => {
+              const zone = EXPEDITION_ZONES[ex.zoneId];
+              const pet = PETS[ex.petId];
+              const petLv = save.pets[ex.petId] ?? 1;
+              const elapsedSec = Math.max(0, (now - ex.startedAt) / 1000);
+              const remainSec = Math.max(0, Math.ceil(ex.durationSec - elapsedSec));
+              const pct = Math.min(100, Math.round((elapsedSec / Math.max(1, ex.durationSec)) * 100));
+              const isDone = remainSec <= 0;
+
+              return `
+                <article class="cave-exp-active-card ${isDone ? 'ready' : ''}" style="--zone-color:${zone.color}">
+                  <div class="cave-exp-active-head">
+                    <div class="cave-exp-pet-info">
+                      <strong style="color:${pet.color}">${pet.name}</strong>
+                      <span class="mono cave-exp-pet-lv">Lv.${petLv}</span>
+                      <span class="cave-exp-arrow">→</span>
+                      <strong style="color:${zone.color}">${zone.name}</strong>
+                    </div>
+                    <span class="cave-exp-status mono ${isDone ? 'done' : ''}">
+                      ${isDone ? '可收菜！' : `剩余 ${formatMmSs(remainSec)}`}
+                    </span>
+                  </div>
+                  <div class="cave-exp-progress-track">
+                    <div class="cave-exp-progress-fill" style="width:${pct}%"></div>
+                  </div>
+                </article>
+              `;
+            })
+            .join('')
+        : `<div class="cave-exp-empty">当前暂无灵兽巡山。挑选闲置灵兽并选择下方秘境，即可一键派出寻宝。</div>`;
+
+    let benchHtml = '';
+    if (benchPets.length > 0) {
+      benchHtml = `
+        <div class="cave-bench-list">
+          ${benchPets
+            .map((pid) => {
+              const p = PETS[pid];
+              const lv = save.pets[pid] ?? 1;
+              const selected = pid === pickedPetId;
+              return `
+                <button class="cave-bench-chip ${selected ? 'active' : ''}" type="button" data-cave-exp-pet="${pid}"
+                        style="--pet-color:${p.color};min-height:32px;padding:6px 12px;touch-action:manipulation">
+                  <span class="cave-bench-dot"></span>
+                  <strong>${p.name}</strong>
+                  <span class="mono">Lv.${lv}</span>
+                </button>
+              `;
+            })
+            .join('')}
+        </div>
+      `;
+    } else if (ownedPets.length === 0) {
+      benchHtml = `<div class="cave-exp-tip">尚未解锁任何灵兽，请先在「技能 → 灵兽」中契约灵兽后再派往巡山。</div>`;
+    } else if (busyPetSet.size === 0 || ownedPets.every((id) => activePetSet.has(id))) {
+      benchHtml = `<div class="cave-exp-tip">当前已解锁灵兽均在出战，解锁更多灵兽或下阵闲置灵兽即可派往巡山</div>`;
+    } else {
+      benchHtml = `<div class="cave-exp-tip">所有闲置灵兽均已在巡山途中，耐心等待收菜或解锁更多灵兽扩充编队。</div>`;
+    }
+
+    const slotsFull = expeditions.length >= maxSlots;
+    const zonesHtml = EXPEDITION_ZONE_ORDER.map((zoneId: ExpeditionZoneId) => {
+      const z = EXPEDITION_ZONES[zoneId];
+      const mins = Math.round(z.durationSec / 60);
+      const canDispatch = !slotsFull && pickedPetId !== null;
+      const btnText = slotsFull
+        ? '巡山槽位已满'
+        : pickedPetId
+          ? `派【${PETS[pickedPetId].name}】巡山`
+          : '无闲置灵兽';
+
+      return `
+        <article class="cave-exp-zone-card" style="--zone-color:${z.color}">
+          <div class="cave-zone-head">
+            <strong style="color:${z.color}">${z.name}</strong>
+            <span class="cave-zone-dur mono">${mins} 分钟</span>
+          </div>
+          <p class="cave-zone-desc">${z.desc}</p>
+          <div class="cave-zone-rewards">
+            <span class="cave-zone-chip main">${z.rewardSummary}</span>
+            ${z.elixirChance > 0 ? `<span class="cave-zone-chip mono">灵丹 ${Math.round(z.elixirChance * 100)}%</span>` : ''}
+            ${z.slipChance > 0 ? `<span class="cave-zone-chip mono">玉简 ${Math.round(z.slipChance * 100)}%</span>` : ''}
+          </div>
+          <button class="mini-act-btn ${canDispatch ? 'primary' : ''}" type="button"
+                  data-cave-exp-dispatch="${zoneId}:${pickedPetId ?? ''}" ${!canDispatch ? 'disabled' : ''}>
+            ${btnText}
+          </button>
+        </article>
+      `;
+    }).join('');
+
+    return `
+      <section class="cave-exp-header">
+        <div>
+          <div class="cave-hero-title-row">
+            <h3 class="serif">灵兽巡山</h3>
+            <span class="cave-level-pill mono">编队 ${expeditions.length} / ${maxSlots}</span>
+          </div>
+          <p class="cave-section-sub">闲置灵兽外出探寻秘境，归来带回灵草、灵韵、战术灵丹与奇遇玉简（灵脉 Lv.10 / 「无丹问道」各 +1 槽）</p>
+        </div>
+        <button class="act-btn ${readyCount > 0 ? 'gold' : ''}" type="button" data-cave-exp-claim-all ${readyCount === 0 ? 'disabled' : ''}>
+          ${readyCount > 0 ? `一键收菜 (${readyCount})` : '一键收菜'}
+        </button>
+      </section>
+
+      ${noticeHtml}
+
+      <section class="cave-section">
+        <div class="cave-section-head">
+          <h4 class="serif">巡山进行中</h4>
+        </div>
+        <div class="cave-exp-active-list">${activeCardsHtml}</div>
+      </section>
+
+      <section class="cave-section">
+        <div class="cave-section-head">
+          <h4 class="serif">选择闲置灵兽</h4>
+          <span class="cave-section-sub">仅展示已解锁、未上阵且未巡山的灵兽</span>
+        </div>
+        ${benchHtml}
+      </section>
+
+      <section class="cave-section">
+        <div class="cave-section-head">
+          <h4 class="serif">四大巡山秘境</h4>
+        </div>
+        <div class="cave-exp-zone-grid">${zonesHtml}</div>
+      </section>
+    `;
+  }
+
+  private renderVowTab(engine: GameEngine): string {
+    const save = engine.save;
+    const completed = save.completedVows ?? [];
+    const activeVow = save.activeVow ?? null;
+    const vowMult = safeDec(engine.stats.vowMult, 0).gt(0)
+      ? engine.stats.vowMult
+      : getVowCompletionMult(completed.length);
+    const maxFloor = save.maxFloor ?? 1;
+    const floor = save.floor ?? 1;
+    const ascensionCount = save.ascensionCount ?? 0;
+    const canTry = maxFloor >= 30 || ascensionCount >= 1;
+
+    const readinessNote =
+      ascensionCount < 1 && maxFloor < 50
+        ? `<div class="cave-vow-advisory">建议达第 50 层或飞升后挑战（满第 30 层即可尝鲜立誓，立誓不清装备与境界，随时可无损放弃）</div>`
+        : '';
+
+    let activeBannerHtml = '';
+    if (activeVow) {
+      const activeDef = HEAVENLY_VOWS[activeVow.id];
+      const pct = Math.min(100, Math.max(0, Math.round((floor / Math.max(1, activeVow.targetFloor)) * 100)));
+      activeBannerHtml = `
+        <section class="cave-vow-active-banner" style="--vow-color:${activeDef.color}">
+          <div class="cave-vow-active-info">
+            <div class="cave-hero-title-row">
+              <strong class="serif" style="color:${activeDef.color}">当前誓约：${activeDef.name}</strong>
+              <span class="cave-level-pill mono">进度 ${floor} / ${activeVow.targetFloor} 层</span>
+            </div>
+            <p class="cave-vow-active-rule">${activeDef.restrictionText}</p>
+            <div class="cave-exp-progress-track">
+              <div class="cave-exp-progress-fill" style="width:${pct}%"></div>
+            </div>
+          </div>
+          <button class="act-btn danger-btn" type="button" data-cave-vow-abandon>随时放弃誓约</button>
+        </section>
+      `;
+    }
+
+    const vowCardsHtml = HEAVENLY_VOW_ORDER.map((id: HeavenlyVowId) => {
+      const def = HEAVENLY_VOWS[id];
+      const isDone = completed.includes(id);
+      const isActive = activeVow?.id === id;
+      const targetFloor =
+        isActive && activeVow ? activeVow.targetFloor : calcVowTargetFloor(id, save);
+      const startFloor = calcVowStartFloor(id, save);
+
+      let statusHtml = `<span class="cave-vow-badge pending">待证道</span>`;
+      if (isActive) {
+        statusHtml = `<span class="cave-vow-badge active">誓约进行中</span>`;
+      } else if (isDone) {
+        statusHtml = `<span class="cave-vow-badge done">已证道 ✓</span>`;
+      }
+
+      let btnLabel = '立誓挑战';
+      let btnDisabled = false;
+      let btnClass = 'mini-act-btn';
+      if (isActive) {
+        btnLabel = '誓约进行中';
+        btnDisabled = true;
+      } else if (isDone) {
+        btnLabel = '已证道 ✓';
+        btnDisabled = true;
+      } else if (activeVow !== null) {
+        btnLabel = '需先结束当前誓约';
+        btnDisabled = true;
+      } else if (!canTry) {
+        btnLabel = '需达第 30 层';
+        btnDisabled = true;
+      } else {
+        btnClass += ' gold';
+      }
+
+      return `
+        <article class="cave-vow-card ${isDone ? 'done' : ''} ${isActive ? 'active' : ''}" style="--vow-color:${def.color}">
+          <div class="cave-vow-card-head">
+            <div class="cave-vow-title-wrap">
+              <strong style="color:${def.color}">${def.name}</strong>
+              <span class="cave-vow-tag">${def.tag}</span>
+            </div>
+            ${statusHtml}
+          </div>
+          <div class="cave-vow-rows">
+            <div class="cave-vow-row">
+              <span class="cave-vow-row-label">誓约束缚</span>
+              <span class="cave-vow-row-val">${def.restrictionText}</span>
+            </div>
+            <div class="cave-vow-row">
+              <span class="cave-vow-row-label">目标层数</span>
+              <span class="cave-vow-row-val mono">目标第 ${targetFloor} 层 <small>（起跑第 ${startFloor} 层）</small></span>
+            </div>
+            <div class="cave-vow-row reward">
+              <span class="cave-vow-row-label">永久天道赐福</span>
+              <span class="cave-vow-row-val">${def.rewardText}</span>
+            </div>
+          </div>
+          <div class="cave-vow-card-foot">
+            <span class="cave-vow-mult-hint mono">证道额外 +×1.45 全局倍率</span>
+            <button class="${btnClass}" type="button" data-cave-vow-start="${id}" ${btnDisabled ? 'disabled' : ''}>
+              ${btnLabel}
+            </button>
+          </div>
+        </article>
+      `;
+    }).join('');
+
+    return `
+      <section class="cave-vow-header">
+        <div class="cave-hero-title-row">
+          <h3 class="serif">天道誓约</h3>
+          <span class="cave-level-pill mono">已证道 ${completed.length} / ${HEAVENLY_VOW_ORDER.length}</span>
+          <span class="cave-mult-pill mono">全局誓约倍率 ${formatMult(vowMult)}</span>
+        </div>
+        <p class="cave-section-sub">以严苛戒律问鼎天道：立誓不清空境界与装备，每证道 1 项永久解锁规则特权并叠加 ×1.45 独立乘区。</p>
+      </section>
+
+      ${readinessNote}
+      ${activeBannerHtml}
+
+      <div class="cave-vow-grid">${vowCardsHtml}</div>
+    `;
+  }
+}

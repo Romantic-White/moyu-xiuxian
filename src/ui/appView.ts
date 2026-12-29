@@ -78,7 +78,14 @@ import {
 } from '../game/data';
 import type { GameEngine } from '../game/engine';
 import { getSalvageValue } from '../game/loot';
-import { type Decimal, decRatio, ZERO } from '../game/mathSafe';
+import { type Decimal, decRatio, safeDec, ZERO } from '../game/mathSafe';
+import {
+  ENCOUNTER_INTERVAL_SEC,
+  getArtifactUpgradeCost,
+  getMaxEncounterSlips,
+  HEAVENLY_VOWS,
+  NATAL_ARTIFACTS,
+} from '../game/worldSystems';
 import { canEquipItem, createPowerDeltaEvaluator, findBestLoadout } from '../game/stats';
 import { getAvailableTalentPoints } from '../game/talents';
 import type {
@@ -99,7 +106,9 @@ import type {
 import { BattleCanvas } from '../render/battleCanvas';
 import { AchievementModal } from './achievementModal';
 import { BestiaryModal } from './bestiaryModal';
+import { CaveModal, type CaveModalTab } from './caveModal';
 import { dismissConfirmModal, showConfirmModal } from './confirmModal';
+import { EncounterModal } from './encounterModal';
 import { FloorJumpModal } from './floorJumpModal';
 import { formatDuration, formatModifier, formatMult, formatNum, formatPct } from './format';
 import { getSkillVisualMeta } from './skillIcons';
@@ -130,6 +139,9 @@ export class AppView {
   private towerModalOpen = false;
   private floorJumpModalOpen = false;
   private achievementModalOpen = false;
+  private caveModalOpen = false;
+  private caveInitialTab: CaveModalTab | undefined = undefined;
+  private encounterModalOpen = false;
   private salvagePopoverOpen = false;
   private salvagePopoverTriggerRect: DOMRect | null = null;
   private wishPopoverOpen = false;
@@ -142,6 +154,8 @@ export class AppView {
   private towerModal = new TowerModal();
   private floorJumpModal = new FloorJumpModal();
   private achievementModal = new AchievementModal();
+  private caveModal = new CaveModal();
+  private encounterModal = new EncounterModal();
   private saveToast = '';
   private redeemFeedback: { ok: boolean; text: string } | null = null;
   private lastPanelSig = '';
@@ -155,6 +169,7 @@ export class AppView {
   private lastPrimaryEnemyId: number | null = null;
   private lastRealmEcoSig = '';
   private lastBossTraitsSig = '';
+  private lastStatusStripSig = '';
   private lastPopoverBagSig = '';
   private lastSubScrollKey = '';
   private bagFitLastAvailH = 0;
@@ -184,6 +199,10 @@ export class AppView {
   private towerProgTagEl!: HTMLElement;
   private towerReadyDotEl!: HTMLElement;
   private achDotEl!: HTMLElement;
+  private caveBtnEl!: HTMLButtonElement;
+  private caveReadyDotEl!: HTMLElement;
+  private encounterBtnEl!: HTMLButtonElement;
+  private encSlipBadgeEl!: HTMLElement;
   private soundBtnEl!: HTMLButtonElement;
 
   private sideBagBadgeEl!: HTMLElement;
@@ -205,6 +224,7 @@ export class AppView {
   private autoAdvBtn!: HTMLButtonElement;
   private bossRushBtnEl!: HTMLButtonElement;
   private bossChallengeBtn!: HTMLButtonElement;
+  private stageStatusStripEl!: HTMLElement;
 
   private playerHpTextEl!: HTMLElement;
   private playerHpGhostEl!: HTMLElement;
@@ -300,6 +320,12 @@ export class AppView {
             <button class="icon-btn feature-btn ach-btn" type="button" data-action="open-achievement">
               仙途 <span class="ach-dot mono" data-ref="ach-dot"></span>
             </button>
+            <button class="icon-btn feature-btn cave-btn" type="button" data-action="open-cave" data-ref="cave-btn">
+              洞府 <span class="nav-dot cave-ready-dot" data-ref="cave-ready-dot" aria-hidden="true"></span>
+            </button>
+            <button class="icon-btn feature-btn encounter-btn" type="button" data-action="open-encounter" data-ref="encounter-btn">
+              奇遇 <span class="enc-slip-badge mono" data-ref="enc-slip-badge"></span>
+            </button>
             <button class="icon-btn" type="button" data-action="toggle-sound">已静音</button>
             <button class="icon-btn" type="button" data-action="open-save">设置</button>
             <button class="boss-trigger-btn" type="button" data-action="boss-key">
@@ -337,6 +363,8 @@ export class AppView {
                   <button class="pill-boss hidden" type="button" data-action="challenge-boss">退出试炼</button>
                 </div>
               </div>
+
+              <div class="stage-status-strip hidden" data-ref="stage-status-strip"></div>
 
               <div class="canvas-wrap">
                 <canvas id="battle-canvas"></canvas>
@@ -449,6 +477,10 @@ export class AppView {
     this.towerProgTagEl = q('[data-ref="tower-prog-tag"]');
     this.towerReadyDotEl = q('[data-ref="tower-ready-dot"]');
     this.achDotEl = q('[data-ref="ach-dot"]');
+    this.caveBtnEl = q<HTMLButtonElement>('[data-ref="cave-btn"]');
+    this.caveReadyDotEl = q('[data-ref="cave-ready-dot"]');
+    this.encounterBtnEl = q<HTMLButtonElement>('[data-ref="encounter-btn"]');
+    this.encSlipBadgeEl = q('[data-ref="enc-slip-badge"]');
     this.soundBtnEl = q('[data-action="toggle-sound"]');
 
     this.sideBagBadgeEl = q('[data-ref="side-bag-badge"]');
@@ -470,6 +502,7 @@ export class AppView {
     this.autoAdvBtn = q('[data-action="toggle-auto"]');
     this.bossRushBtnEl = q('[data-action="boss-rush"]');
     this.bossChallengeBtn = q('[data-action="challenge-boss"]');
+    this.stageStatusStripEl = q('[data-ref="stage-status-strip"]');
 
     this.playerHpTextEl = q('[data-ref="player-hp-text"]');
     this.playerHpGhostEl = q('[data-ref="player-hp-ghost"]');
@@ -542,46 +575,53 @@ export class AppView {
     });
     this.root.querySelector('[data-action="open-tower"]')?.addEventListener('click', () => {
       this.playUiSfx('click');
-      this.bestiaryModalOpen = false;
-      this.talentModalOpen = false;
-      this.saveModalOpen = false;
-      this.floorJumpModalOpen = false;
-      this.achievementModalOpen = false;
+      this.closeAllModals();
       this.towerModalOpen = true;
       this.renderModals();
     });
     this.root.querySelector('[data-action="open-bestiary"]')?.addEventListener('click', () => {
       this.playUiSfx('click');
-      this.towerModalOpen = false;
-      this.talentModalOpen = false;
-      this.saveModalOpen = false;
-      this.floorJumpModalOpen = false;
-      this.achievementModalOpen = false;
+      this.closeAllModals();
       this.bestiaryModalOpen = true;
       this.renderModals();
     });
     this.root.querySelector('[data-action="open-talent"]')?.addEventListener('click', () => {
       this.playUiSfx('click');
-      this.towerModalOpen = false;
-      this.bestiaryModalOpen = false;
-      this.saveModalOpen = false;
-      this.floorJumpModalOpen = false;
-      this.achievementModalOpen = false;
+      this.closeAllModals();
       this.talentModalOpen = true;
       this.renderModals();
     });
     this.root.querySelector('[data-action="open-achievement"]')?.addEventListener('click', () => {
       this.playUiSfx('click');
-      this.towerModalOpen = false;
-      this.bestiaryModalOpen = false;
-      this.talentModalOpen = false;
-      this.saveModalOpen = false;
-      this.floorJumpModalOpen = false;
+      this.closeAllModals();
       this.achievementModalOpen = true;
       this.lastModalSig = '';
       this.renderModals();
       if (this.engine.getUnseenAchievementCount() > 0) {
         this.engine.markAchievementsSeen();
+      }
+    });
+    this.root.querySelector('[data-action="open-cave"]')?.addEventListener('click', () => {
+      this.playUiSfx('click');
+      this.openCaveModal();
+    });
+    this.root.querySelector('[data-action="open-encounter"]')?.addEventListener('click', () => {
+      this.playUiSfx('click');
+      this.closeAllModals();
+      this.encounterModalOpen = true;
+      this.lastModalSig = '';
+      this.renderModals();
+    });
+    this.stageStatusStripEl.addEventListener('click', (ev) => {
+      const target = (ev.target as HTMLElement | null)?.closest<HTMLElement>('[data-status-act]');
+      if (!target) return;
+      const act = target.dataset.statusAct;
+      if (act === 'open-vow') {
+        this.playUiSfx('click');
+        this.openCaveModal('vow');
+      } else if (act === 'open-cave-elixir') {
+        this.playUiSfx('click');
+        this.openCaveModal('cave');
       }
     });
     this.logToggleBtn.addEventListener('click', () => {
@@ -592,11 +632,7 @@ export class AppView {
     });
     this.root.querySelector('[data-action="open-save"]')?.addEventListener('click', () => {
       this.playUiSfx('click');
-      this.towerModalOpen = false;
-      this.bestiaryModalOpen = false;
-      this.talentModalOpen = false;
-      this.floorJumpModalOpen = false;
-      this.achievementModalOpen = false;
+      this.closeAllModals();
       this.saveModalOpen = true;
       this.saveToast = '';
       this.redeemFeedback = null;
@@ -606,11 +642,7 @@ export class AppView {
       btn.addEventListener('click', () => {
         if (this.engine.runtime.activeChallenge !== null) return;
         this.playUiSfx('click');
-        this.towerModalOpen = false;
-        this.bestiaryModalOpen = false;
-        this.talentModalOpen = false;
-        this.saveModalOpen = false;
-        this.achievementModalOpen = false;
+        this.closeAllModals();
         this.floorJumpModalOpen = true;
         this.renderModals();
       });
@@ -719,8 +751,9 @@ export class AppView {
       });
     });
 
-    document.addEventListener('mousedown', this.handleDocumentMouseDown);
+    document.addEventListener('pointerdown', this.handleDocumentPointerDown);
     window.addEventListener('resize', this.handleWindowResize);
+    window.addEventListener('orientationchange', this.handleOrientationChange);
 
     this.popoverHostEl.addEventListener('click', (ev) => {
       const target = (ev.target as HTMLElement).closest<HTMLElement>('[data-pop-act]');
@@ -1000,6 +1033,25 @@ export class AppView {
     });
   }
 
+  private isPortraitPhone(): boolean {
+    return window.innerWidth <= 640 && window.innerHeight > 540;
+  }
+
+  private isLandscapeHandheld(): boolean {
+    return window.innerWidth >= 560 && window.innerHeight <= 540;
+  }
+
+  private isDualPaneLayout(): boolean {
+    return window.innerWidth > 960 || this.isLandscapeHandheld();
+  }
+
+  private getViewportLayoutMode(): 'portrait' | 'landscape' | 'tablet' | 'desktop' {
+    if (this.isPortraitPhone()) return 'portrait';
+    if (this.isLandscapeHandheld()) return 'landscape';
+    if (window.innerWidth <= 960) return 'tablet';
+    return 'desktop';
+  }
+
   private scheduleBagFitCheck(): void {
     if (this.adjustRafId !== null) {
       window.cancelAnimationFrame(this.adjustRafId);
@@ -1010,7 +1062,23 @@ export class AppView {
         this.sideRenderDeferred = true;
         return;
       }
-      if (this.activeTab !== 'bag' || window.innerWidth <= 960) return;
+      if (this.activeTab !== 'bag') return;
+      if (this.isLandscapeHandheld()) {
+        if (this.bagPageSize !== 6) {
+          this.bagPageSize = 6;
+          this.renderSidePanel();
+          this.lastPanelSig = this.computePanelSignature();
+        }
+        return;
+      }
+      if (!(this.isDualPaneLayout() && window.innerHeight > 540)) {
+        if (this.bagPageSize !== 6) {
+          this.bagPageSize = 6;
+          this.renderSidePanel();
+          this.lastPanelSig = this.computePanelSignature();
+        }
+        return;
+      }
       const listEl = this.sideBodyEl.querySelector<HTMLElement>('.bag-list');
       if (!listEl) return;
       const availH = listEl.clientHeight;
@@ -1103,6 +1171,8 @@ export class AppView {
       this.achDotEl.textContent = nextAchTxt;
     }
     this.achDotEl.classList.toggle('has-pts', unseenAch > 0);
+    this.syncCaveAndEncounterButtons(badges);
+    this.syncStageStatusStrip();
     this.syncNavigationBadges(badges);
     const towerCleared = save.towerCleared ?? 0;
     const herbCleared = save.herbCleared ?? 0;
@@ -1531,9 +1601,9 @@ export class AppView {
     this.dpsTextEl.textContent = `秒伤 ${formatNum(runtime.dpsSample)}`;
 
     const anyModalOpen = this.isAnyModalOpen();
-    const isPhone = window.innerWidth <= 640;
-    const stageHidden = anyModalOpen || this.disguised || (isPhone && this.mobilePane !== 'battle');
-    const sideHidden = anyModalOpen || this.disguised || (isPhone && this.mobilePane === 'battle');
+    const isPortraitPhone = this.isPortraitPhone();
+    const stageHidden = anyModalOpen || this.disguised || (isPortraitPhone && this.mobilePane !== 'battle');
+    const sideHidden = anyModalOpen || this.disguised || (isPortraitPhone && this.mobilePane === 'battle');
 
     if (!stageHidden || force) {
       this.renderSkillBar();
@@ -1546,7 +1616,7 @@ export class AppView {
         this.sideRenderDeferred = true;
       } else {
         const now = performance.now();
-        const throttleMs = window.innerWidth <= 960 ? 650 : 320;
+        const throttleMs = window.innerWidth <= 960 || this.isLandscapeHandheld() ? 550 : 300;
         const backgroundThrottled = !immediate && now - this.lastSideAutoRenderAt < throttleMs;
         if (!backgroundThrottled) {
           const sig = this.computePanelSignature();
@@ -1844,7 +1914,10 @@ export class AppView {
       return `${lv}:${p.count}:${p.canAfford ? 1 : 0}`;
     }).join(',');
     const avgEnh = this.engine.previewAverageEnhance();
-    return `refine#${fmt}#${this.bulkMode}#${avgEnh}#${save.playerLevel}#${save.maxFloor}#${save.totalKills}#${formatNum(this.engine.stats.combatPower)}#${enhSig}`;
+    const artLv = save.natalArtifact?.level ?? 0;
+    const veinLv = save.cave?.veinLevel ?? 0;
+    const vowCnt = save.completedVows?.length ?? 0;
+    return `refine#${fmt}#${this.bulkMode}#${avgEnh}#${save.playerLevel}#${save.maxFloor}#${save.totalKills}#${artLv}#${veinLv}#${vowCnt}#${formatNum(this.engine.stats.combatPower)}#${enhSig}`;
   }
 
   private renderSidePanel(): void {
@@ -2966,6 +3039,9 @@ export class AppView {
       ['心法独立', formatMult(stats.passiveMult)],
       ['万妖图鉴', `×${stats.bestiaryDmgMult.toFixed(2)}`],
       ['法相收藏', `×${skinBonus.dmgHpMult.toFixed(2)}`],
+      ['本命至宝', formatMult(stats.artifactMult)],
+      ['洞府仙脉', formatMult(stats.caveMult)],
+      ['天道誓约', formatMult(stats.vowMult)],
       ['道果星图', formatMult(stats.talentDmgMult)],
       ['混沌道果', formatMult(stats.chaosInfusionMult)],
       ['套装独立', activeSetMultText, activeSetParts.length >= 2],
@@ -3028,6 +3104,156 @@ export class AppView {
     }
   }
 
+  private closeAllModals(): void {
+    this.towerModalOpen = false;
+    this.bestiaryModalOpen = false;
+    this.talentModalOpen = false;
+    this.saveModalOpen = false;
+    this.floorJumpModalOpen = false;
+    this.achievementModalOpen = false;
+    this.caveModalOpen = false;
+    this.encounterModalOpen = false;
+  }
+
+  private openCaveModal(initialTab?: CaveModalTab): void {
+    this.closeAllModals();
+    this.caveModalOpen = true;
+    this.caveInitialTab = initialTab;
+    this.lastModalSig = '';
+    this.renderModals();
+  }
+
+  private formatShortClock(sec: number): string {
+    const s = Math.max(0, Math.ceil(sec));
+    const m = Math.floor(s / 60);
+    const r = s % 60;
+    return `${m}:${String(r).padStart(2, '0')}`;
+  }
+
+  private syncCaveAndEncounterButtons(
+    badges: ReturnType<GameEngine['getNavigationBadges']>
+  ): void {
+    const { save, stats } = this.engine;
+    const nowMs = Date.now();
+    const exps = save.cave?.expeditions ?? [];
+    let readyExps = 0;
+    for (const exp of exps) {
+      if ((nowMs - exp.startedAt) / 1000 >= exp.durationSec) {
+        readyExps += 1;
+      }
+    }
+    const artId = save.natalArtifact?.id ?? 'bamboo_swords';
+    const artDef = NATAL_ARTIFACTS[artId] ?? NATAL_ARTIFACTS.bamboo_swords;
+    const artLv = save.natalArtifact?.level ?? 0;
+    const essence = safeDec(save.artifactEssence, 0);
+    const canUpgradeArtifact = essence.gte(getArtifactUpgradeCost(artLv));
+    const badgeExt = badges as typeof badges & { caveReady?: boolean };
+    const caveReady =
+      badgeExt.caveReady !== undefined
+        ? Boolean(badgeExt.caveReady)
+        : readyExps > 0 || canUpgradeArtifact;
+
+    this.caveBtnEl.classList.toggle('cave-ready', caveReady);
+    this.caveReadyDotEl.classList.toggle('on', caveReady);
+    const expLine =
+      readyExps > 0
+        ? `灵兽巡山：${readyExps} 队待一键收菜！`
+        : exps.length > 0
+          ? `灵兽巡山：${exps.length}/${stats.maxExpeditionSlots || 1} 队探索中`
+          : `灵兽巡山：空闲（可派驻 ${stats.maxExpeditionSlots || 1} 队）`;
+    setElementTooltip(
+      this.caveBtnEl,
+      `仙府洞天 · 本命法宝 / 灵脉丹房 / 灵兽巡山 / 天道誓约\n本命法宝：${artDef.name} Lv.${artLv}（灵韵 ${formatNum(essence)}）\n${expLine}`
+    );
+
+    const slips = Math.max(0, Math.floor(save.encounterSlips ?? 0));
+    const maxSlips = Math.max(1, stats.maxEncounterSlips || getMaxEncounterSlips(save));
+    const hasSlips = slips > 0;
+    const nextSlipTxt = hasSlips ? `${slips}` : '';
+    if (this.encSlipBadgeEl.textContent !== nextSlipTxt) {
+      this.encSlipBadgeEl.textContent = nextSlipTxt;
+    }
+    this.encSlipBadgeEl.classList.toggle('has-slips', hasSlips);
+    this.encounterBtnEl.classList.toggle('has-slips', hasSlips);
+
+    const elapsedSec = Math.max(0, save.encounterTimerSec ?? 0);
+    const remainSec = Math.max(0, ENCOUNTER_INTERVAL_SEC - elapsedSec);
+    const encTip =
+      slips >= maxSlips
+        ? `梦境奇遇玉简 · ${slips}/${maxSlips} 枚（已满）\n点击展开玉简，抉择诗意因果与丰厚机缘`
+        : `梦境奇遇玉简 · ${slips}/${maxSlips} 枚\n下枚玉简凝聚倒计时：${this.formatShortClock(remainSec)}\n已历奇遇：${save.totalEncounters ?? 0} 次`;
+    setElementTooltip(this.encounterBtnEl, encTip);
+  }
+
+  private syncStageStatusStrip(): void {
+    const { save } = this.engine;
+    const activeVow = save.activeVow ?? null;
+    const activeBuffs = (save.tempBuffs ?? []).filter((b) => b && b.remainingSec > 0);
+
+    if (!activeVow && activeBuffs.length === 0) {
+      if (this.lastStatusStripSig !== 'empty') {
+        this.lastStatusStripSig = 'empty';
+        this.stageStatusStripEl.classList.add('hidden');
+        this.stageStatusStripEl.innerHTML = '';
+      }
+      return;
+    }
+
+    const vowSig = activeVow ? `${activeVow.id}:${save.floor}/${activeVow.targetFloor}` : '';
+    const buffsSig = activeBuffs
+      .map((b) => `${b.id}:${Math.ceil(b.remainingSec)}`)
+      .join(',');
+    const sig = `${vowSig}|${buffsSig}`;
+    if (sig === this.lastStatusStripSig) return;
+    this.lastStatusStripSig = sig;
+
+    const parts: string[] = [];
+    if (activeVow) {
+      const vowDef = HEAVENLY_VOWS[activeVow.id];
+      if (vowDef) {
+        const vowTip = this.escapeHtml(
+          `天道誓约 · ${vowDef.name}（${vowDef.tag}）\n誓约限制：${vowDef.restrictionText}\n永久奖励：${vowDef.rewardText}\n目标：登临第 ${activeVow.targetFloor} 层（当前第 ${save.floor} 层）\n点击前往洞府·天道誓约页查看或放弃`
+        );
+        parts.push(
+          `<button class="status-vow-pill" type="button" data-status-act="open-vow" data-tip="${vowTip}">
+            <span class="status-pill-dot"></span>
+            <span>誓约·${vowDef.name}</span>
+            <strong class="mono">${save.floor}/${activeVow.targetFloor}</strong>
+          </button>`
+        );
+      }
+    }
+
+    for (const buff of activeBuffs) {
+      const mods: string[] = [];
+      if (buff.dmgPct) mods.push(`全伤 +${Math.round(buff.dmgPct * 100)}%`);
+      if (buff.atkSpeedPct) mods.push(`攻速 +${Math.round(buff.atkSpeedPct * 100)}%`);
+      if (buff.critBonus) mods.push(`暴击 +${Math.round(buff.critBonus * 100)}%`);
+      if (buff.dmgReduceBonus) mods.push(`御伤 +${Math.round(buff.dmgReduceBonus * 100)}%`);
+      if (buff.qiMultAdd) mods.push(`修为 +${Math.round(buff.qiMultAdd * 100)}%`);
+      if (buff.herbMultAdd) mods.push(`灵草 +${Math.round(buff.herbMultAdd * 100)}%`);
+      if (buff.dropLuckAdd) mods.push(`掉宝 +${Math.round(buff.dropLuckAdd * 100)}%`);
+      if (buff.stoneMultAdd) mods.push(`灵石 +${Math.round(buff.stoneMultAdd * 100)}%`);
+      if (buff.tribulationRateBonus) {
+        mods.push(`渡劫成功率 +${Math.round(buff.tribulationRateBonus * 100)}%`);
+      }
+      const clock = this.formatShortClock(buff.remainingSec);
+      const buffTip = this.escapeHtml(
+        `${buff.label} · 剩余 ${clock}\n${mods.length > 0 ? mods.join(' · ') : '奇遇灵韵加持中'}`
+      );
+      const col = buff.color || '#68f0cf';
+      parts.push(
+        `<button class="status-buff-pill" type="button" data-status-act="open-cave-elixir" style="--buff-col:${col};border-color:${col}66;color:${col}" data-tip="${buffTip}">
+          <span>${this.escapeHtml(buff.label)}</span>
+          <strong class="mono">${clock}</strong>
+        </button>`
+      );
+    }
+
+    this.stageStatusStripEl.innerHTML = parts.join('');
+    this.stageStatusStripEl.classList.remove('hidden');
+  }
+
   private isAnyModalOpen(): boolean {
     return (
       this.talentModalOpen ||
@@ -3036,13 +3262,15 @@ export class AppView {
       this.saveModalOpen ||
       this.floorJumpModalOpen ||
       this.achievementModalOpen ||
+      this.caveModalOpen ||
+      this.encounterModalOpen ||
       Boolean(this.engine.runtime.pendingOfflineReport)
     );
   }
 
   private updateBattleCanvasPause(): void {
     const anyModalOpen = this.isAnyModalOpen();
-    const stageHiddenOnPhone = window.innerWidth <= 640 && this.mobilePane !== 'battle';
+    const stageHiddenOnPhone = this.isPortraitPhone() && this.mobilePane !== 'battle';
     this.battleCanvas?.setPaused(this.disguised || anyModalOpen || stageHiddenOnPhone);
   }
 
@@ -3050,7 +3278,7 @@ export class AppView {
     const report = this.engine.runtime.pendingOfflineReport;
     const fmt = this.engine.save.numberFormat;
     if (report) {
-      return `offline#${report.id}#${report.rawElapsedSec}#${report.kills}#${report.itemsKept.length}#${report.levelAfter}#${report.floorBefore ?? report.floor}#${report.floor}#${report.tribulationsCleared ?? 0}#${report.overflowDropsSalvaged ?? 0}#${fmt}`;
+      return `offline#${report.id}#${report.rawElapsedSec}#${report.kills}#${report.itemsKept.length}#${report.levelAfter}#${report.floorBefore ?? report.floor}#${report.floor}#${report.tribulationsCleared ?? 0}#${report.overflowDropsSalvaged ?? 0}#${formatNum(safeDec(report.essenceGained, 0))}#${report.encounterSlipsGained ?? 0}#${report.expeditionsCompleted ?? 0}#${fmt}`;
     }
     if (this.talentModalOpen) {
       return `talent#open`;
@@ -3065,6 +3293,27 @@ export class AppView {
     }
     if (this.achievementModalOpen) {
       return `ach#${this.engine.save.activeSkin ?? 'default'}#${(this.engine.save.unlockedSkins ?? []).length}#${(this.engine.save.achievements ?? []).length}`;
+    }
+    if (this.caveModalOpen) {
+      const s = this.engine.save;
+      const art = s.natalArtifact;
+      const cave = s.cave;
+      const exps = cave?.expeditions ?? [];
+      const buffs = (s.tempBuffs ?? []).filter((b) => b && b.remainingSec > 0);
+      const liveTick = exps.length > 0 || buffs.length > 0 ? Math.floor(Date.now() / 1000) : 0;
+      const elixSig = cave
+        ? `${cave.elixirs.tribulation_ward},${cave.elixirs.berserk_fury},${cave.elixirs.fortune_seeker},${cave.elixirs.dao_enlightenment}|${cave.autoElixirs.tribulation_ward ? 1 : 0}${cave.autoElixirs.berserk_fury ? 1 : 0}${cave.autoElixirs.fortune_seeker ? 1 : 0}${cave.autoElixirs.dao_enlightenment ? 1 : 0}`
+        : '';
+      const expSig = exps.map((e) => `${e.zoneId}:${e.petId}:${e.startedAt}`).join(',');
+      const vowSig = s.activeVow ? `${s.activeVow.id}:${s.floor}/${s.activeVow.targetFloor}` : '-';
+      return `cave#${fmt}#${art?.id ?? ''}:${art?.level ?? 0}:${art?.inscriptions.join(',') ?? ''}:${art?.unlockedInscriptions.length ?? 0}#${formatNum(safeDec(s.artifactEssence, 0))}#${cave?.veinLevel ?? 0}:${cave?.arrayFocus ?? ''}#${elixSig}#${expSig}#${vowSig}#${(s.completedVows ?? []).join(',')}#${formatNum(s.stones)}#${formatNum(s.herbs)}#${liveTick}`;
+    }
+    if (this.encounterModalOpen) {
+      const s = this.engine.save;
+      const slips = s.encounterSlips ?? 0;
+      const activeId = s.activeEncounterId ?? '';
+      const timerTick = !activeId && slips < getMaxEncounterSlips(s) ? Math.floor(s.encounterTimerSec ?? 0) : 0;
+      return `enc#${fmt}#${slips}#${activeId}#${s.totalEncounters ?? 0}#${(s.encounterHistory ?? []).length}#${timerTick}`;
     }
     if (this.floorJumpModalOpen) {
       return `floorjump#${this.engine.save.floor}#${this.engine.save.maxFloor}`;
@@ -3105,6 +3354,27 @@ export class AppView {
         !leveledUp &&
         isAtTribulationCap(this.engine.save.playerLevel, this.engine.save.tribulationStage);
       const totalStones = report.stonesGained.add(report.salvageStones);
+      const essenceGained = safeDec(report.essenceGained, 0);
+      const encounterSlipsGained = Math.max(0, Math.floor(report.encounterSlipsGained ?? 0));
+      const expeditionsCompleted = Math.max(0, Math.floor(report.expeditionsCompleted ?? 0));
+      const v08Badges: string[] = [];
+      if (essenceGained.gt(0)) {
+        v08Badges.push(
+          `<span class="offline-v08-badge offline-v08-essence mono">法宝灵韵 +${formatNum(essenceGained)}</span>`
+        );
+      }
+      if (encounterSlipsGained > 0) {
+        v08Badges.push(
+          `<span class="offline-v08-badge offline-v08-enc mono">奇遇玉简 +${encounterSlipsGained}</span>`
+        );
+      }
+      if (expeditionsCompleted > 0) {
+        v08Badges.push(
+          `<span class="offline-v08-badge offline-v08-exp mono">巡山灵兽 ${expeditionsCompleted} 队已完成</span>`
+        );
+      }
+      const v08StripHtml =
+        v08Badges.length > 0 ? `<div class="offline-v08-strip">${v08Badges.join('')}</div>` : '';
       const previewItems = report.itemsKept.slice(0, 6);
       const extraItems = report.itemsKept.length - previewItems.length;
 
@@ -3161,6 +3431,7 @@ export class AppView {
                 <strong class="mono">+${formatNum(report.herbsGained)}</strong>
               </div>
             </div>
+            ${v08StripHtml}
             <div class="offline-loot-box">
               <div class="offline-loot-head">
                 <span>法宝收获</span>
@@ -3251,6 +3522,29 @@ export class AppView {
       return;
     }
 
+    if (this.caveModalOpen) {
+      const initTab = this.caveInitialTab;
+      this.caveInitialTab = undefined;
+      this.caveModal.render(
+        this.modalHostEl,
+        this.engine,
+        () => {
+          this.caveModalOpen = false;
+          this.renderModals();
+        },
+        initTab
+      );
+      return;
+    }
+
+    if (this.encounterModalOpen) {
+      this.encounterModal.render(this.modalHostEl, this.engine, () => {
+        this.encounterModalOpen = false;
+        this.renderModals();
+      });
+      return;
+    }
+
     if (this.floorJumpModalOpen) {
       this.floorJumpModal.render(
         this.modalHostEl,
@@ -3291,7 +3585,7 @@ export class AppView {
           <div class="modal-card" data-save-modal>
             <div class="modal-head-row">
               <h2 class="serif">设置</h2>
-              <span class="version-tag mono">V0.7.0 · by Romantic-White</span>
+              <span class="version-tag mono">V0.8.0 · by Romantic-White</span>
             </div>
 
             <div class="setting-row">
@@ -3553,12 +3847,13 @@ export class AppView {
     }, delayMs);
   };
 
-  private handleDocumentMouseDown = (ev: MouseEvent): void => {
+  private handleDocumentPointerDown = (ev: PointerEvent): void => {
     if (!this.salvagePopoverOpen && !this.wishPopoverOpen) return;
     const el = ev.target as HTMLElement | null;
     if (!el) return;
     if (
       el.closest('.salvage-popover') ||
+      el.closest('.game-tooltip') ||
       el.closest('[data-act="toggle-salvage-popover"]') ||
       el.closest('[data-act="toggle-wish-popover"]')
     ) {
@@ -3568,15 +3863,60 @@ export class AppView {
   };
 
   private lastWinWidth = typeof window !== 'undefined' ? window.innerWidth : 1280;
+  private lastWinHeight = typeof window !== 'undefined' ? window.innerHeight : 720;
+  private lastLayoutMode: 'portrait' | 'landscape' | 'tablet' | 'desktop' =
+    typeof window !== 'undefined' ? this.getViewportLayoutMode() : 'desktop';
+  private orientationSyncTimerId: number | null = null;
 
   private handleWindowResize = (): void => {
     const nextW = window.innerWidth;
-    if (Math.abs(nextW - this.lastWinWidth) < 2) return;
+    const nextH = window.innerHeight;
+    const nextMode = this.getViewportLayoutMode();
+    const modeChanged = nextMode !== this.lastLayoutMode;
+    if (
+      !modeChanged &&
+      Math.abs(nextW - this.lastWinWidth) < 2 &&
+      Math.abs(nextH - this.lastWinHeight) < 2
+    ) {
+      return;
+    }
     this.lastWinWidth = nextW;
+    this.lastWinHeight = nextH;
+    this.lastLayoutMode = nextMode;
+
     this.updateBattleCanvasPause();
     if (this.salvagePopoverOpen || this.wishPopoverOpen) {
       this.closeAllPopovers();
     }
+    if (modeChanged) {
+      this.bagFitLastAvailH = 0;
+      this.lastPanelSig = '';
+      if (!this.isAnyModalOpen() && !this.disguised) {
+        const showBothPanes = !this.isPortraitPhone();
+        if (showBothPanes || this.mobilePane !== 'battle') {
+          this.renderSidePanel();
+          this.lastPanelSig = this.computePanelSignature();
+        }
+        if (showBothPanes || this.mobilePane === 'battle') {
+          this.renderSkillBar();
+          this.renderLogs(true);
+        }
+      }
+    }
+    if (this.activeTab === 'bag') {
+      this.scheduleBagFitCheck();
+    }
+  };
+
+  private handleOrientationChange = (): void => {
+    this.handleWindowResize();
+    if (this.orientationSyncTimerId !== null) {
+      window.clearTimeout(this.orientationSyncTimerId);
+    }
+    this.orientationSyncTimerId = window.setTimeout(() => {
+      this.orientationSyncTimerId = null;
+      this.handleWindowResize();
+    }, 140);
   };
 
   private closeAllPopovers(): void {
@@ -3607,27 +3947,33 @@ export class AppView {
    */
   private placeFloatingPopover(popoverEl: HTMLElement | null, triggerRect: DOMRect | null): void {
     if (!popoverEl || !triggerRect) return;
-    // 手机竖屏（<= 640px）走 CSS 底部抽屉，不覆盖内联定位
-    if (window.innerWidth <= 640) {
+    // 手机竖屏（<= 640px 且高 > 540px）走 CSS 底部抽屉，不覆盖内联定位
+    if (this.isPortraitPhone()) {
       popoverEl.style.top = '';
       popoverEl.style.right = '';
       popoverEl.style.maxHeight = '';
       return;
     }
 
-    const margin = 12;
+    const vv = window.visualViewport;
+    const vw = vv ? vv.width : window.innerWidth;
+    const vh = vv ? vv.height : window.innerHeight;
+    const vLeft = vv ? vv.offsetLeft : 0;
+    const vTop = vv ? vv.offsetTop : 0;
+    const margin = this.isLandscapeHandheld() ? 8 : 12;
     const gap = 6;
-    const vw = window.innerWidth;
-    const vh = window.innerHeight;
-    const maxViewportH = Math.max(180, vh - margin * 2);
+    const minPopH = Math.min(180, Math.max(120, vh - margin * 2));
+    const maxViewportH = Math.max(minPopH, vh - margin * 2);
 
     // 先重置约束以测量自然宽高
     popoverEl.style.maxHeight = `${maxViewportH}px`;
     const popW = popoverEl.offsetWidth || 340;
     const naturalH = Math.min(maxViewportH, popoverEl.scrollHeight || popoverEl.offsetHeight || 420);
 
-    const spaceBelow = vh - triggerRect.bottom - gap - margin;
-    const spaceAbove = triggerRect.top - gap - margin;
+    const viewTop = vTop + margin;
+    const viewBottom = vTop + vh - margin;
+    const spaceBelow = viewBottom - triggerRect.bottom - gap;
+    const spaceAbove = triggerRect.top - gap - viewTop;
 
     let top: number;
     let availH: number;
@@ -3642,18 +3988,21 @@ export class AppView {
       availH = spaceAbove;
     } else if (spaceAbove > spaceBelow + 60) {
       // 两侧都放不下完整高度，且上方空间明显更大：贴顶向下铺满至按钮上方
-      top = margin;
-      availH = Math.max(200, spaceAbove);
+      top = viewTop;
+      availH = Math.max(minPopH, spaceAbove);
     } else {
-      // 居中/贴底拉升：把弹窗上移让整个视口高度都可用，确保底部按钮永远在屏内
-      top = Math.max(margin, vh - margin - naturalH);
-      availH = Math.max(200, vh - top - margin);
+      // 居中/贴底拉升：把弹窗上移让整个可视视口高度都可用，确保底部按钮永远在屏内
+      top = Math.max(viewTop, viewBottom - naturalH);
+      availH = Math.max(minPopH, viewBottom - top);
     }
 
-    const clampedTop = Math.round(Math.max(margin, Math.min(vh - margin - 180, top)));
-    const finalMaxH = Math.round(Math.max(180, Math.min(availH, vh - clampedTop - margin)));
-    const rawRight = vw - triggerRect.right;
-    const clampedRight = Math.round(Math.max(margin, Math.min(vw - popW - margin, rawRight)));
+    const clampedTop = Math.round(Math.max(viewTop, Math.min(viewBottom - minPopH, top)));
+    const finalMaxH = Math.round(Math.max(minPopH, Math.min(availH, viewBottom - clampedTop)));
+    const layoutW = window.innerWidth;
+    const minRight = Math.max(margin, layoutW - (vLeft + vw) + margin);
+    const maxRight = Math.max(minRight, layoutW - vLeft - popW - margin);
+    const rawRight = layoutW - triggerRect.right;
+    const clampedRight = Math.round(Math.max(minRight, Math.min(maxRight, rawRight)));
 
     popoverEl.style.top = `${clampedTop}px`;
     popoverEl.style.right = `${clampedRight}px`;
@@ -3937,8 +4286,13 @@ export class AppView {
 
   destroy(): void {
     document.body.classList.remove('modal-open');
-    document.removeEventListener('mousedown', this.handleDocumentMouseDown);
+    document.removeEventListener('pointerdown', this.handleDocumentPointerDown);
     window.removeEventListener('resize', this.handleWindowResize);
+    window.removeEventListener('orientationchange', this.handleOrientationChange);
+    if (this.orientationSyncTimerId !== null) {
+      window.clearTimeout(this.orientationSyncTimerId);
+      this.orientationSyncTimerId = null;
+    }
     window.removeEventListener('pointerup', this.handleSidePointerRelease);
     window.removeEventListener('pointercancel', this.handleSidePointerRelease);
     window.removeEventListener('blur', this.handleSidePointerRelease);

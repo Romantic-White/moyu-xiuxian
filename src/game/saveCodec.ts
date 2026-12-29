@@ -15,12 +15,18 @@ import { evaluateItemScore } from './stats';
 import { TALENT_TREE } from './talents';
 import type {
   ActiveSkillId,
+  ActiveVowState,
+  ArtifactInscriptionId,
+  CaveAbodeSave,
   DaoHeartId,
   ElementRootId,
   EquipSlot,
   EquipmentItem,
+  ExpeditionSlotState,
   GearSetId,
+  HeavenlyVowId,
   LoadoutPreset,
+  NatalArtifactSave,
   NumberFormatMode,
   PetId,
   PlayerSkinId,
@@ -28,8 +34,20 @@ import type {
   SaveData,
   StatKey,
   StatModifier,
+  TacticalElixirId,
+  TempBuffState,
   TrialRunMode,
 } from './types';
+import {
+  CAVE_ARRAY_ORDER,
+  createDefaultCaveAbode,
+  createDefaultNatalArtifact,
+  EXPEDITION_ZONE_ORDER,
+  HEAVENLY_VOW_ORDER,
+  INSCRIPTION_ORDER,
+  NATAL_ARTIFACT_ORDER,
+  TACTICAL_ELIXIR_ORDER,
+} from './worldSystems';
 
 const B64URL = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
 const B64URL_REV: Record<string, number> = {};
@@ -542,6 +560,77 @@ export function encodeCompactSaveV6(save: SaveData): string {
     ? save.redeemedCodes.filter((c) => typeof c === 'string' && c.length > 0)
     : [];
 
+  // V0.8 世界体系紧凑尾槽（arr[15]），旧版 MOYU6 不含此槽时由 decodeCompactSaveV6 与 sanitizeSave 无缝兼容
+  const art = save.natalArtifact ?? createDefaultNatalArtifact();
+  const cave = save.cave ?? createDefaultCaveAbode();
+  const artTuple = [
+    Math.max(0, NATAL_ARTIFACT_ORDER.indexOf(art.id)),
+    art.level ?? 0,
+    (art.inscriptions ?? [])
+      .map((id) => INSCRIPTION_ORDER.indexOf(id))
+      .filter((i) => i >= 0),
+    (art.unlockedInscriptions ?? [])
+      .map((id) => INSCRIPTION_ORDER.indexOf(id))
+      .filter((i) => i >= 0),
+  ];
+  const autoElixirMask = TACTICAL_ELIXIR_ORDER.reduce(
+    (mask, id, i) => mask | (cave.autoElixirs?.[id] ? 1 << i : 0),
+    0
+  );
+  const caveTuple = [
+    cave.veinLevel ?? 0,
+    Math.max(0, CAVE_ARRAY_ORDER.indexOf(cave.arrayFocus ?? 'qi')),
+    trimTrailingZeros(TACTICAL_ELIXIR_ORDER.map((id) => cave.elixirs?.[id] ?? 0)),
+    autoElixirMask,
+    (cave.expeditions ?? []).map((ex) => [
+      Math.max(0, EXPEDITION_ZONE_ORDER.indexOf(ex.zoneId)),
+      Math.max(0, PET_ORDER.indexOf(ex.petId)),
+      Math.floor((ex.startedAt || Date.now()) / 1000),
+      Math.floor(ex.durationSec || 180),
+    ]),
+  ];
+  const activeVowTuple = save.activeVow
+    ? [
+        Math.max(0, HEAVENLY_VOW_ORDER.indexOf(save.activeVow.id)),
+        save.activeVow.targetFloor,
+        Math.floor((save.activeVow.startedAt || Date.now()) / 1000),
+      ]
+    : 0;
+  const completedVowsMask = HEAVENLY_VOW_ORDER.reduce(
+    (mask, id, i) => mask | ((save.completedVows ?? []).includes(id) ? 1 << i : 0),
+    0
+  );
+  const tempBuffTuples = (save.tempBuffs ?? [])
+    .filter((b) => b && b.remainingSec > 1)
+    .map((b) => [
+      b.id,
+      b.label,
+      b.color,
+      Math.round(b.remainingSec),
+      compactNum(b.dmgPct ?? 0),
+      compactNum(b.atkSpeedPct ?? 0),
+      compactNum(b.critBonus ?? 0),
+      compactNum(b.dmgReduceBonus ?? 0),
+      compactNum(b.qiMultAdd ?? 0),
+      compactNum(b.herbMultAdd ?? 0),
+      compactNum(b.dropLuckAdd ?? 0),
+      compactNum(b.stoneMultAdd ?? 0),
+      compactNum(b.tribulationRateBonus ?? 0),
+    ]);
+  const worldTuple = [
+    decToSaveValue(save.artifactEssence ?? 0),
+    artTuple,
+    save.encounterSlips ?? 1,
+    Math.round(save.encounterTimerSec ?? 0),
+    save.activeEncounterId ?? '',
+    save.encounterHistory ?? [],
+    save.totalEncounters ?? 0,
+    caveTuple,
+    activeVowTuple,
+    completedVowsMask,
+    tempBuffTuples,
+  ];
+
   const payload: unknown[] = [
     6,
     core,
@@ -557,10 +646,9 @@ export function encodeCompactSaveV6(save: SaveData): string {
     equipped,
     bag,
     skinAchTuple,
+    redeemedCodes,
+    worldTuple,
   ];
-  if (redeemedCodes.length > 0) {
-    payload.push(redeemedCodes);
-  }
   const rawJson = JSON.stringify(payload);
   return `MOYU6:${lzCompressBase64Url(rawJson)}`;
 }
@@ -683,6 +771,131 @@ export function decodeCompactSaveV6(codeBody: string): Record<string, unknown> |
       }
     }
 
+    // V0.8 尾槽解码（不存在于旧版 MOYU6 时保持 undefined，由 sanitizeSave 走兼容默认值）
+    let worldFields: Record<string, unknown> = {};
+    if (arr.length >= 16 && Array.isArray(arr[15])) {
+      const wt = arr[15] as unknown[];
+      const artifactEssence = decFromSaveValue(wt[0], 0);
+      const rawArt = Array.isArray(wt[1]) ? (wt[1] as unknown[]) : [];
+      const artIdx = Number(rawArt[0]);
+      const natalArtifact: NatalArtifactSave = {
+        id:
+          Number.isInteger(artIdx) && artIdx >= 0 && artIdx < NATAL_ARTIFACT_ORDER.length
+            ? NATAL_ARTIFACT_ORDER[artIdx]
+            : 'bamboo_swords',
+        level: Math.max(0, Math.floor(Number(rawArt[1]) || 0)),
+        inscriptions: Array.isArray(rawArt[2])
+          ? (rawArt[2] as number[])
+              .map((i) => INSCRIPTION_ORDER[i])
+              .filter((id): id is ArtifactInscriptionId => Boolean(id))
+          : [],
+        unlockedInscriptions: Array.isArray(rawArt[3])
+          ? (rawArt[3] as number[])
+              .map((i) => INSCRIPTION_ORDER[i])
+              .filter((id): id is ArtifactInscriptionId => Boolean(id))
+          : [],
+      };
+      const encounterSlips = Math.max(0, Math.floor(Number(wt[2]) || 0));
+      const encounterTimerSec = Math.max(0, Number(wt[3]) || 0);
+      const activeEncounterId =
+        typeof wt[4] === 'string' && wt[4].trim() ? wt[4].trim() : null;
+      const encounterHistory = Array.isArray(wt[5])
+        ? (wt[5] as unknown[]).filter((s): s is string => typeof s === 'string' && s.length > 0)
+        : [];
+      const totalEncounters = Math.max(0, Math.floor(Number(wt[6]) || 0));
+
+      const rawCave = Array.isArray(wt[7]) ? (wt[7] as unknown[]) : [];
+      const focusIdx = Number(rawCave[1]);
+      const elixirArr = Array.isArray(rawCave[2]) ? (rawCave[2] as number[]) : [];
+      const autoMask = Number(rawCave[3]) || 0;
+      const elixirs = {} as Record<TacticalElixirId, number>;
+      const autoElixirs = {} as Record<TacticalElixirId, boolean>;
+      TACTICAL_ELIXIR_ORDER.forEach((id, i) => {
+        elixirs[id] = Math.max(0, Math.floor(Number(elixirArr[i]) || 0));
+        autoElixirs[id] = Boolean(autoMask & (1 << i));
+      });
+      const expeditions: ExpeditionSlotState[] = [];
+      if (Array.isArray(rawCave[4])) {
+        for (const rawEx of rawCave[4] as unknown[]) {
+          if (!Array.isArray(rawEx) || rawEx.length < 4) continue;
+          const zoneId = EXPEDITION_ZONE_ORDER[Number(rawEx[0])];
+          const petId = PET_ORDER[Number(rawEx[1])];
+          if (!zoneId || !petId) continue;
+          expeditions.push({
+            zoneId,
+            petId,
+            startedAt: (Number(rawEx[2]) || Math.floor(Date.now() / 1000)) * 1000,
+            durationSec: Math.max(10, Math.floor(Number(rawEx[3]) || 180)),
+          });
+        }
+      }
+      const cave: CaveAbodeSave = {
+        veinLevel: Math.max(0, Math.floor(Number(rawCave[0]) || 0)),
+        arrayFocus:
+          Number.isInteger(focusIdx) && focusIdx >= 0 && focusIdx < CAVE_ARRAY_ORDER.length
+            ? CAVE_ARRAY_ORDER[focusIdx]
+            : 'qi',
+        elixirs,
+        autoElixirs,
+        expeditions,
+      };
+
+      let activeVow: ActiveVowState | null = null;
+      if (Array.isArray(wt[8]) && wt[8].length >= 3) {
+        const vowId = HEAVENLY_VOW_ORDER[Number(wt[8][0])];
+        if (vowId) {
+          activeVow = {
+            id: vowId,
+            targetFloor: Math.max(1, Math.floor(Number(wt[8][1]) || 60)),
+            startedAt: (Number(wt[8][2]) || Math.floor(Date.now() / 1000)) * 1000,
+          };
+        }
+      }
+
+      const vowMask = Number(wt[9]) || 0;
+      const completedVows: HeavenlyVowId[] = [];
+      HEAVENLY_VOW_ORDER.forEach((id, i) => {
+        if (vowMask & (1 << i)) completedVows.push(id);
+      });
+
+      const tempBuffs: TempBuffState[] = [];
+      if (Array.isArray(wt[10])) {
+        for (const rawB of wt[10] as unknown[]) {
+          if (!Array.isArray(rawB) || rawB.length < 4) continue;
+          const b: TempBuffState = {
+            id: String(rawB[0] ?? ''),
+            label: String(rawB[1] ?? ''),
+            color: String(rawB[2] ?? '#68f0cf'),
+            remainingSec: Math.max(0, Number(rawB[3]) || 0),
+          };
+          if (Number(rawB[4]) > 0) b.dmgPct = Number(rawB[4]);
+          if (Number(rawB[5]) > 0) b.atkSpeedPct = Number(rawB[5]);
+          if (Number(rawB[6]) > 0) b.critBonus = Number(rawB[6]);
+          if (Number(rawB[7]) > 0) b.dmgReduceBonus = Number(rawB[7]);
+          if (Number(rawB[8]) > 0) b.qiMultAdd = Number(rawB[8]);
+          if (Number(rawB[9]) > 0) b.herbMultAdd = Number(rawB[9]);
+          if (Number(rawB[10]) > 0) b.dropLuckAdd = Number(rawB[10]);
+          if (Number(rawB[11]) > 0) b.stoneMultAdd = Number(rawB[11]);
+          if (Number(rawB[12]) > 0) b.tribulationRateBonus = Number(rawB[12]);
+          if (b.id && b.label && b.remainingSec > 0) tempBuffs.push(b);
+        }
+      }
+
+      worldFields = {
+        artifactEssence,
+        natalArtifact,
+        encounterSlips,
+        encounterTimerSec,
+        activeEncounterId,
+        encounterHistory,
+        totalEncounters,
+        cave,
+        activeVow,
+        completedVows,
+        tempBuffs,
+      };
+    }
+
     const lastSavedSec = Number(core[30]) || Math.floor(Date.now() / 1000);
     const createdSec = Number(core[31]) || lastSavedSec;
     const daoHeartIdx = core.length > 37 ? Number(core[37]) : 0;
@@ -770,6 +983,7 @@ export function decodeCompactSaveV6(codeBody: string): Record<string, unknown> |
       loadoutPreset,
       stealthSeconds,
       stealthActions,
+      ...worldFields,
     };
   } catch {
     return null;

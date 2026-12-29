@@ -64,6 +64,22 @@ export class TalentTreeModal {
   private rafId: number | null = null;
   private needsRedraw = false;
   private resizeObs: ResizeObserver | null = null;
+  private stageEl: HTMLElement | null = null;
+  private orientationRafId: number | null = null;
+  private readonly handleOrientationChange = (): void => {
+    if (!this.stageEl) return;
+    const stage = this.stageEl;
+    this.resizeCanvas(stage);
+    if (this.orientationRafId !== null) {
+      window.cancelAnimationFrame(this.orientationRafId);
+    }
+    this.orientationRafId = window.requestAnimationFrame(() => {
+      this.orientationRafId = null;
+      if (this.stageEl === stage) {
+        this.resizeCanvas(stage);
+      }
+    });
+  };
   private width = 960;
   private height = 600;
   private dpr = 1;
@@ -144,20 +160,18 @@ export class TalentTreeModal {
     this.searchInputEl = host.querySelector<HTMLInputElement>('[data-t-search]');
     this.searchCountEl = host.querySelector<HTMLElement>('[data-t-match-count]');
     this.searchNextBtnEl = host.querySelector<HTMLButtonElement>('[data-tt-search-next]');
-    // 手机小屏默认收起左侧属性总览，避免遮挡星图主体（点「展开」随时可看）
-    this.statsCollapsed = window.innerWidth <= 960;
-    this.statsPanelEl?.classList.toggle('collapsed', this.statsCollapsed);
-    if (this.statsToggleBtnEl) {
-      this.statsToggleBtnEl.textContent = this.statsCollapsed ? '展开' : '收起';
-    }
+    // 手机小屏与矮横屏默认收起左侧属性总览，避免遮挡星图主体（点「展开」随时可看）
+    this.setStatsCollapsed(window.innerWidth <= 960 || window.innerHeight <= 540);
     this.lastMetaSig = '';
 
     const stage = host.querySelector<HTMLElement>('[data-t-stage]');
     if (stage) {
+      this.stageEl = stage;
       this.resizeCanvas(stage);
       this.fitOverview();
       this.resizeObs = new ResizeObserver(() => this.resizeCanvas(stage));
       this.resizeObs.observe(stage);
+      window.addEventListener('orientationchange', this.handleOrientationChange);
     }
 
     this.syncHeaderMeta();
@@ -185,11 +199,7 @@ export class TalentTreeModal {
     });
     this.statsToggleBtnEl?.addEventListener('click', () => {
       this.engine?.sound.playUiClick();
-      this.statsCollapsed = !this.statsCollapsed;
-      this.statsPanelEl?.classList.toggle('collapsed', this.statsCollapsed);
-      if (this.statsToggleBtnEl) {
-        this.statsToggleBtnEl.textContent = this.statsCollapsed ? '展开' : '收起';
-      }
+      this.setStatsCollapsed(!this.statsCollapsed);
     });
     this.statsPanelEl?.addEventListener('mousedown', (ev) => ev.stopPropagation());
     this.statsPanelEl?.addEventListener('wheel', (ev) => ev.stopPropagation());
@@ -587,15 +597,32 @@ export class TalentTreeModal {
     }
   }
 
+  private setStatsCollapsed(collapsed: boolean): void {
+    this.statsCollapsed = collapsed;
+    this.statsPanelEl?.classList.toggle('collapsed', collapsed);
+    if (this.statsToggleBtnEl) {
+      this.statsToggleBtnEl.textContent = collapsed ? '展开' : '收起';
+    }
+  }
+
   private resizeCanvas(stage: HTMLElement): void {
     if (!this.canvas || !this.ctx) return;
     this.canvas.style.width = '100%';
     this.canvas.style.height = '100%';
     const rect = stage.getBoundingClientRect();
+    if (rect.width < 10 || rect.height < 10) return;
     this.width = Math.max(240, Math.floor(rect.width));
-    this.height = Math.max(240, Math.floor(rect.height));
-    const isMobile = window.innerWidth <= 960;
-    this.dpr = Math.min(window.devicePixelRatio || 1, isMobile ? 1.5 : 2);
+    this.height = Math.max(160, Math.floor(rect.height));
+    const isCompactViewport =
+      window.innerWidth <= 960 ||
+      window.innerHeight <= 540 ||
+      this.width <= 960 ||
+      this.height <= 540;
+    if (isCompactViewport && !this.statsCollapsed) {
+      this.setStatsCollapsed(true);
+    }
+    const maxDpr = isCompactViewport ? 1.5 : this.width > 1100 ? 1.75 : 2;
+    this.dpr = Math.min(window.devicePixelRatio || 1, maxDpr);
     this.canvas.width = Math.floor(this.width * this.dpr);
     this.canvas.height = Math.floor(this.height * this.dpr);
     this.ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
@@ -603,11 +630,11 @@ export class TalentTreeModal {
   }
 
   private getVisibleCenterOffsetX(): number {
-    return !this.statsCollapsed && this.width > 960 ? 135 : 0;
+    return !this.statsCollapsed && this.width > 960 && this.height > 540 ? 135 : 0;
   }
 
   private fitOverview(): void {
-    const panelOpen = !this.statsCollapsed && this.width > 960;
+    const panelOpen = !this.statsCollapsed && this.width > 960 && this.height > 540;
     const effectiveW = panelOpen ? Math.max(240, this.width - 270) : this.width;
     const minSide = Math.min(effectiveW, this.height);
     this.zoom = Math.max(0.08, Math.min(0.85, (minSide - 56) / 6960));
@@ -1661,12 +1688,18 @@ export class TalentTreeModal {
       window.cancelAnimationFrame(this.rafId);
       this.rafId = null;
     }
+    if (this.orientationRafId !== null) {
+      window.cancelAnimationFrame(this.orientationRafId);
+      this.orientationRafId = null;
+    }
     this.needsRedraw = false;
     this.pendingConfirmNodeId = null;
     this.searchMatchIndex = -1;
     window.removeEventListener('mouseup', this.handleWindowMouseUp);
+    window.removeEventListener('orientationchange', this.handleOrientationChange);
     this.resizeObs?.disconnect();
     this.resizeObs = null;
+    this.stageEl = null;
     this.canvas = null;
     this.ctx = null;
     this.tooltipEl = null;
