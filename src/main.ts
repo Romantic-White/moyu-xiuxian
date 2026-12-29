@@ -13,7 +13,7 @@ initGameTooltip();
 
 const engine = new GameEngine();
 
-const bossKeyView = new BossKeyView(() => {
+const bossKeyView = new BossKeyView(engine, () => {
   setBossKey(false);
 });
 

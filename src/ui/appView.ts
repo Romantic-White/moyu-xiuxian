@@ -1,4 +1,27 @@
 import { getSkinCollectionBonus } from '../game/achievements';
+import {
+  BOSS_TRAIT_META,
+  DAO_HEART_ORDER,
+  DAO_HEARTS,
+  doesElementCounter,
+  GEAR_SET_MECHANIC_TEXT,
+  getActivePetBonds,
+  getActiveSkillCombos,
+  getCounterRootFor,
+  getRealmEcology,
+  getSkillAwakening,
+  isValidDaoHeart,
+  isValidLoadoutPreset,
+  LOADOUT_PRESET_ORDER,
+  LOADOUT_PRESETS,
+  PET_BOND_ORDER,
+  PET_BONDS,
+  PET_ROLE_META,
+  SKILL_COMBO_ORDER,
+  SKILL_COMBOS,
+  SKILL_SCHOOL_MAP,
+  SKILL_SCHOOL_META,
+} from '../game/builds';
 import { getAliveEnemies, getPrimaryEnemy, isAscensionFastClimbFloor } from '../game/combat';
 import {
   ACTIVE_SKILL_ORDER,
@@ -61,10 +84,12 @@ import { getAvailableTalentPoints } from '../game/talents';
 import type {
   ActiveSkillId,
   AutoSalvageConfig,
+  DaoHeartId,
   ElementRootId,
   EquipSlot,
   EquipmentItem,
   GearSetId,
+  LoadoutPreset,
   NumberFormatMode,
   PetId,
   PillId,
@@ -128,6 +153,8 @@ export class AppView {
   private lastPlayerHpPct = -1;
   private lastEnemyHpPct = -1;
   private lastPrimaryEnemyId: number | null = null;
+  private lastRealmEcoSig = '';
+  private lastBossTraitsSig = '';
   private lastPopoverBagSig = '';
   private lastSubScrollKey = '';
   private bagFitLastAvailH = 0;
@@ -169,6 +196,7 @@ export class AppView {
   private mobileRefineDotEl!: HTMLElement;
 
   private realmTitleEl!: HTMLElement;
+  private realmEcoPillEl!: HTMLElement;
   private floorTextEl!: HTMLElement;
   private waveBadgeEl!: HTMLButtonElement;
   private floorPrevBtn!: HTMLButtonElement;
@@ -190,9 +218,11 @@ export class AppView {
 
   private enemyNameEl!: HTMLElement;
   private enemySubEl!: HTMLElement;
+  private bossTraitsRowEl!: HTMLElement;
   private enemyHpTextEl!: HTMLElement;
   private enemyHpGhostEl!: HTMLElement;
   private enemyHpFillEl!: HTMLElement;
+  private enemyShieldFillEl!: HTMLElement;
   private dpsTextEl!: HTMLElement;
 
   private skillBarEl!: HTMLElement;
@@ -293,6 +323,7 @@ export class AppView {
               <div class="stage-topbar">
                 <div class="realm-loc">
                   <span class="realm-name serif" data-ref="realm-title"></span>
+                  <span class="realm-eco-pill hidden" data-ref="realm-eco-pill"></span>
                   <div class="floor-stepper">
                     <button class="step-btn" type="button" data-action="floor-prev">◀</button>
                     <button class="floor-num floor-jump-btn mono" type="button" data-ref="floor-text" data-action="open-floor-jump" title="点击快速跳层或直达28大秘境"></button>
@@ -345,9 +376,11 @@ export class AppView {
                     <span class="enemy-name serif" data-ref="enemy-name"></span>
                     <span class="enemy-sub mono" data-ref="enemy-sub"></span>
                   </div>
+                  <div class="boss-traits-row hidden" data-ref="boss-traits-row"></div>
                   <div class="bar-track enemy-track">
                     <div class="bar-ghost" data-ref="enemy-hp-ghost"></div>
                     <div class="bar-fill enemy-fill" data-ref="enemy-hp-fill"></div>
+                    <div class="bar-fill enemy-shield-fill" data-ref="enemy-shield-fill"></div>
                   </div>
                   <div class="bar-row enemy-meta">
                     <span class="bar-val mono" data-ref="enemy-hp-text"></span>
@@ -428,6 +461,7 @@ export class AppView {
     this.mobileRefineDotEl = q('[data-ref="mobile-refine-dot"]');
 
     this.realmTitleEl = q('[data-ref="realm-title"]');
+    this.realmEcoPillEl = q('[data-ref="realm-eco-pill"]');
     this.floorTextEl = q('[data-ref="floor-text"]');
     this.waveBadgeEl = q<HTMLButtonElement>('[data-ref="wave-badge"]');
     this.floorPrevBtn = q('[data-action="floor-prev"]');
@@ -449,9 +483,11 @@ export class AppView {
 
     this.enemyNameEl = q('[data-ref="enemy-name"]');
     this.enemySubEl = q('[data-ref="enemy-sub"]');
+    this.bossTraitsRowEl = q('[data-ref="boss-traits-row"]');
     this.enemyHpTextEl = q('[data-ref="enemy-hp-text"]');
     this.enemyHpGhostEl = q('[data-ref="enemy-hp-ghost"]');
     this.enemyHpFillEl = q('[data-ref="enemy-hp-fill"]');
+    this.enemyShieldFillEl = q('[data-ref="enemy-shield-fill"]');
     this.dpsTextEl = q('[data-ref="dps-text"]');
 
     this.skillBarEl = q('[data-ref="skill-bar"]');
@@ -836,6 +872,11 @@ export class AppView {
         } else if (act === 'equip-best') {
           this.playUiSfx('upgrade');
           this.engine.equipBestAll();
+        } else if (act === 'set-loadout-preset') {
+          if (isValidLoadoutPreset(id) && (this.engine.save.loadoutPreset ?? 'balanced') !== id) {
+            this.playUiSfx('click');
+            this.engine.setLoadoutPreset(id);
+          }
         } else if (act === 'salvage-weaker') {
           this.playUiSfx('salvage');
           this.engine.salvageWeakerAll();
@@ -904,6 +945,17 @@ export class AppView {
         } else if (act === 'toggle-skill-equip') {
           this.playUiSfx('click');
           this.engine.toggleEquipSkill(id as ActiveSkillId);
+        } else if (act === 'move-skill-prev') {
+          this.playUiSfx('click');
+          this.engine.moveEquippedSkill(id as ActiveSkillId, -1);
+        } else if (act === 'move-skill-next') {
+          this.playUiSfx('click');
+          this.engine.moveEquippedSkill(id as ActiveSkillId, 1);
+        } else if (act === 'set-dao-heart') {
+          if (isValidDaoHeart(id) && (this.engine.save.daoHeart ?? 'none') !== id) {
+            this.playUiSfx('upgrade');
+            this.engine.setDaoHeart(id);
+          }
         } else if (act === 'enhance-slot') {
           this.playUiSfx('upgrade');
           this.engine.enhanceSlot(id as keyof GameEngine['save']['slotEnhance'], this.bulkMode);
@@ -1170,8 +1222,41 @@ export class AppView {
         : ch.autoRepeat
           ? '停止重刷'
           : '退出试炼';
+      if (this.lastRealmEcoSig !== 'trial') {
+        this.lastRealmEcoSig = 'trial';
+        this.realmEcoPillEl.classList.add('hidden');
+        this.realmEcoPillEl.textContent = '';
+        setElementTooltip(this.realmEcoPillEl, '');
+      }
     } else {
       const theme = getSecretRealmTheme(save.floor);
+      const eco = getRealmEcology(save.floor);
+      const elemMeta = ELEMENT_ROOTS[eco.element];
+      const mainRoot = stats.mainRoot ?? save.mainRoot ?? 'metal';
+      const isEcoCounter = doesElementCounter(mainRoot, eco.element);
+      const nextEcoSig = `${eco.realmSlot}:${mainRoot}:${isEcoCounter ? 1 : 0}`;
+      if (nextEcoSig !== this.lastRealmEcoSig) {
+        this.lastRealmEcoSig = nextEcoSig;
+        const setTags = eco.featuredSets.map((sid) => GEAR_SETS[sid].tag).join('/');
+        const setNames = eco.featuredSets.map((sid) => GEAR_SETS[sid].name).join(' / ');
+        const counterRoot = ELEMENT_ROOTS[getCounterRootFor(eco.element)];
+        const favoredSchoolTxt = eco.favoredSchool
+          ? `\n秘境加持派系：${SKILL_SCHOOL_META[eco.favoredSchool].name} (+12%)`
+          : '';
+        const counterLine = isEcoCounter
+          ? `✓ 主脉「${ELEMENT_ROOTS[mainRoot].name}」克制本秘境（破灵障 +28% 伤害）`
+          : `克制推荐：切换「${counterRoot.name}」为主脉可克制本秘境灵障`;
+        this.realmEcoPillEl.textContent = `${elemMeta.glyph}灵 · ${setTags}UP`;
+        this.realmEcoPillEl.style.setProperty('--eco-col', elemMeta.color);
+        this.realmEcoPillEl.style.color = elemMeta.color;
+        this.realmEcoPillEl.style.borderColor = `${elemMeta.color}66`;
+        this.realmEcoPillEl.classList.toggle('countered', isEcoCounter);
+        this.realmEcoPillEl.classList.remove('hidden');
+        setElementTooltip(
+          this.realmEcoPillEl,
+          `${eco.realmName} · ${elemMeta.glyph}灵秘境\n${eco.bonusLabel}\n定向套装 UP：${setNames}${favoredSchoolTxt}\n${counterLine}`
+        );
+      }
       const isTransition = (runtime.floorTransitionTimer ?? 0) > 0;
       const transMode = runtime.floorTransitionMode;
       const leapDelta = runtime.lastLeapDelta ?? 0;
@@ -1317,13 +1402,73 @@ export class AppView {
         : `${tag}${primary.name} Lv.${primary.level}`;
       this.enemyNameEl.style.color = primary.isMutant ? '#74fff0' : primary.isBoss ? rMeta.color : '';
       this.enemyNameEl.classList.toggle('is-boss', primary.isBoss);
-      const debuffText =
-        primary.freezeTimer > 0 ? '冰封' : primary.debuffVulnTimer > 0 ? '易伤+30%' : '';
-      const countText = alive.length > 1 ? `余 ${alive.length} 只` : '';
-      this.enemySubEl.textContent =
-        debuffText && countText ? `${debuffText} · ${countText}` : debuffText || countText;
-      this.enemyHpTextEl.textContent = `${formatNum(primary.hp)} / ${formatNum(primary.maxHp)}`;
+      const statusTags: string[] = [];
+      if (primary.freezeTimer > 0) statusTags.push('冰封');
+      else if ((primary.shieldBrokenTimer ?? 0) > 0) statusTags.push('破盾易伤');
+      else if (primary.debuffVulnTimer > 0) statusTags.push('易伤');
+      if ((primary.mistActiveTimer ?? 0) > 0) statusTags.push('妖雾');
+      else if (primary.frenzyActive) statusTags.push('狂暴');
+      if (alive.length > 1) statusTags.push(`余 ${alive.length} 只`);
+      this.enemySubEl.textContent = statusTags.join(' · ');
+
+      const hasEnemyShield = Boolean(
+        primary.shield && primary.maxShield && primary.shield.gt(0) && primary.maxShield.gt(0)
+      );
+      const eShieldPct = hasEnemyShield
+        ? Math.max(0, Math.min(100, decRatio(primary.shield!, primary.maxShield!, 1) * 100))
+        : 0;
+      this.enemyShieldFillEl.style.width = `${eShieldPct}%`;
+      this.enemyHpTextEl.textContent = hasEnemyShield
+        ? `${formatNum(primary.hp)} / ${formatNum(primary.maxHp)} (盾 ${formatNum(primary.shield!)})`
+        : `${formatNum(primary.hp)} / ${formatNum(primary.maxHp)}`;
       this.enemyHpFillEl.style.width = `${eHpPct}%`;
+
+      const traits = primary.traits ?? [];
+      const traitsSig =
+        traits.length === 0
+          ? 'none'
+          : `${primary.id}:${traits.join(',')}:${primary.element ?? ''}:${stats.mainRoot}:${primary.frenzyActive ? 1 : 0}:${(primary.mistActiveTimer ?? 0) > 0 ? 1 : 0}:${(primary.shieldBrokenTimer ?? 0) > 0 ? 1 : 0}:${hasEnemyShield ? 1 : 0}`;
+      if (traitsSig !== this.lastBossTraitsSig) {
+        this.lastBossTraitsSig = traitsSig;
+        if (traits.length === 0) {
+          this.bossTraitsRowEl.classList.add('hidden');
+          this.bossTraitsRowEl.innerHTML = '';
+        } else {
+          const pillsHtml = traits
+            .map((tid) => {
+              const meta = BOSS_TRAIT_META[tid];
+              if (!meta) return '';
+              if (tid === 'elem_ward' && primary.element) {
+                const elemMeta = ELEMENT_ROOTS[primary.element];
+                const counterId = getCounterRootFor(primary.element);
+                const counterMeta = ELEMENT_ROOTS[counterId];
+                const countered = doesElementCounter(stats.mainRoot, primary.element);
+                const label = `${elemMeta.glyph}灵体(${counterMeta.glyph}克)`;
+                const col = countered ? '#68f0cf' : elemMeta.color;
+                const tip = this.escapeHtml(
+                  `${meta.name} · ${elemMeta.glyph}灵护体\n${meta.desc}\n${
+                    countered
+                      ? `✓ 已克制：当前主脉「${ELEMENT_ROOTS[stats.mainRoot].name}」触发 +28% 增伤`
+                      : `${meta.counterTip}（推荐切换「${counterMeta.name}」为主脉）`
+                  }`
+                );
+                return `<span class="boss-trait-pill ${countered ? 'countered' : ''}" style="--trait-col:${col};color:${col};border-color:${col}66" data-tip="${tip}">${label}</span>`;
+              }
+              const isActive =
+                (tid === 'frenzy' && Boolean(primary.frenzyActive)) ||
+                (tid === 'mist_evade' && (primary.mistActiveTimer ?? 0) > 0) ||
+                (tid === 'aegis_shield' && hasEnemyShield);
+              const isBroken = tid === 'aegis_shield' && (primary.shieldBrokenTimer ?? 0) > 0;
+              const label = isBroken ? '破盾' : meta.short;
+              const col = isBroken ? '#68f0cf' : meta.color;
+              const tip = this.escapeHtml(`${meta.name}\n${meta.desc}\n${meta.counterTip}`);
+              return `<span class="boss-trait-pill ${isBroken ? 'countered' : ''} ${isActive ? 'active' : ''}" style="--trait-col:${col};color:${col};border-color:${col}66" data-tip="${tip}">${label}</span>`;
+            })
+            .join('');
+          this.bossTraitsRowEl.innerHTML = pillsHtml;
+          this.bossTraitsRowEl.classList.remove('hidden');
+        }
+      }
       const enemyChanged = this.lastPrimaryEnemyId !== primary.id;
       const snapEnemyGhost = enemyChanged || this.lastEnemyHpPct < 0 || eHpPct > this.lastEnemyHpPct;
       this.updateGhostBar(this.enemyHpGhostEl, eHpPct, snapEnemyGhost);
@@ -1336,6 +1481,12 @@ export class AppView {
       this.enemySubEl.textContent = `${(ch.respawnTimer ?? 0).toFixed(1)}s 后${ch.autoNext ? '开战' : '刷新'}`;
       this.enemyHpTextEl.textContent = ch.autoNext ? '自动连推过渡' : 'Boss复活等待';
       this.enemyHpFillEl.style.width = '0%';
+      this.enemyShieldFillEl.style.width = '0%';
+      if (this.lastBossTraitsSig !== 'none') {
+        this.lastBossTraitsSig = 'none';
+        this.bossTraitsRowEl.classList.add('hidden');
+        this.bossTraitsRowEl.innerHTML = '';
+      }
       this.updateGhostBar(this.enemyHpGhostEl, 0, this.lastEnemyHpPct <= 0);
       this.lastPrimaryEnemyId = null;
       this.lastEnemyHpPct = 0;
@@ -1367,6 +1518,12 @@ export class AppView {
             ? '下波妖兽来袭'
             : '御剑前行中';
       this.enemyHpFillEl.style.width = '0%';
+      this.enemyShieldFillEl.style.width = '0%';
+      if (this.lastBossTraitsSig !== 'none') {
+        this.lastBossTraitsSig = 'none';
+        this.bossTraitsRowEl.classList.add('hidden');
+        this.bossTraitsRowEl.innerHTML = '';
+      }
       this.updateGhostBar(this.enemyHpGhostEl, 0, this.lastEnemyHpPct <= 0);
       this.lastPrimaryEnemyId = null;
       this.lastEnemyHpPct = 0;
@@ -1623,7 +1780,7 @@ export class AppView {
       const bagSig = save.bag.map((it) => `${it.id}:${it.locked ? 1 : 0}`).join(',');
       const sal = save.autoSalvage;
       const salSig = `${sal.enabled ? 1 : 0}:${sal.maxRarity}:${sal.salvageLowerPower ? 1 : 0}:${sal.keepSets ? 1 : 0}:${sal.keepHigherPower ? 1 : 0}:${sal.salvageReplacedOnEquip !== false ? 1 : 0}`;
-      return `bag#${fmt}#${this.bagPage}#${this.bagPageSize}#${this.inspectedEquipSlot ?? '-'}#${this.setsExpanded ? 1 : 0}#${save.playerLevel}#${save.bagCapacity}#${canExpand}#${save.forgeWishSet ?? 'none'}#${salSig}#${canForge}:${canForge10}#${eqSig}#${bagSig}`;
+      return `bag#${fmt}#${this.bagPage}#${this.bagPageSize}#${this.inspectedEquipSlot ?? '-'}#${this.setsExpanded ? 1 : 0}#${save.playerLevel}#${save.bagCapacity}#${canExpand}#${save.forgeWishSet ?? 'none'}#${save.loadoutPreset ?? 'balanced'}#${salSig}#${canForge}:${canForge10}#${eqSig}#${bagSig}`;
     }
     if (this.activeTab === 'skills') {
       let listSig = '';
@@ -1659,7 +1816,7 @@ export class AppView {
         }).join(',');
         avgCnt = this.engine.previewAverageActivePets() * 10000 + this.engine.previewAverageAllPets();
       }
-      return `skills#${this.skillSubTab}#${fmt}#${this.bulkMode}#${save.playerLevel}#${save.towerCleared}#${save.swordCleared}#${save.huntCleared}#${avgCnt}#${this.engine.stats.maxEquippedSkills}#${this.engine.stats.maxActivePets}#${save.equippedSkills.join(',')}#${save.activePets.join(',')}#${listSig}`;
+      return `skills#${this.skillSubTab}#${fmt}#${this.bulkMode}#${save.playerLevel}#${save.towerCleared}#${save.swordCleared}#${save.huntCleared}#${avgCnt}#${this.engine.stats.maxEquippedSkills}#${this.engine.stats.maxActivePets}#${save.daoHeart ?? 'none'}#${save.equippedSkills.join(',')}#${save.activePets.join(',')}#${listSig}`;
     }
     if (this.activeTab === 'cultivate') {
       let listSig = '';
@@ -1738,7 +1895,8 @@ export class AppView {
       this.inspectedEquipSlot = null;
     }
 
-    const loadoutSig = `${save.playerLevel}#${stats.combatPower}#${stats.setBonusScale.toFixed(3)}#${SLOT_ORDER.map((s) => save.slotEnhance[s] ?? 0).join(',')}#${SLOT_ORDER.map((s) => save.equipped[s]?.id ?? '').join(',')}#${save.bag.length}#${save.bag[0]?.id ?? ''}#${save.bag[save.bag.length - 1]?.id ?? ''}`;
+    const curPreset: LoadoutPreset = isValidLoadoutPreset(save.loadoutPreset) ? save.loadoutPreset : 'balanced';
+    const loadoutSig = `${save.playerLevel}#${curPreset}#${stats.combatPower}#${stats.setBonusScale.toFixed(3)}#${SLOT_ORDER.map((s) => save.slotEnhance[s] ?? 0).join(',')}#${SLOT_ORDER.map((s) => save.equipped[s]?.id ?? '').join(',')}#${save.bag.length}#${save.bag[0]?.id ?? ''}#${save.bag[save.bag.length - 1]?.id ?? ''}`;
     if (loadoutSig !== this.cachedLoadoutSig) {
       this.cachedLoadoutSig = loadoutSig;
       const bestSolved = findBestLoadout(save);
@@ -1765,7 +1923,7 @@ export class AppView {
             <span class="slot-tag">${meta.name}${enh > 0 ? `+${enh}` : ''}${setTag ? ` ${setTag}` : ''}</span>
             ${
               item
-                ? `<span class="slot-head-actions"><span class="slot-lv mono">Lv.${item.itemLevel}</span><button class="mini-link slot-unequip-btn" type="button" data-act="unequip" data-id="${slot}" title="${bagFull ? '行囊已满，请先炼化或扩充' : '卸下装备'}" ${bagFull ? 'disabled' : ''}>×</button></span>`
+                ? `<span class="slot-head-actions"><span class="slot-lv mono">L${item.itemLevel}</span><button class="mini-link slot-unequip-btn" type="button" data-act="unequip" data-id="${slot}" title="${bagFull ? '行囊已满，请先炼化或扩充' : '卸下装备'}" ${bagFull ? 'disabled' : ''}>×</button></span>`
                 : `<span class="slot-empty">空</span>`
             }
           </div>
@@ -1803,13 +1961,18 @@ export class AppView {
             const summaryPills = stats.activeSets
               .map((s) => {
                 const col = GEAR_SETS[s.id].color;
+                const mech = GEAR_SET_MECHANIC_TEXT[s.id];
                 const activeTier = s.tier6Active ? '6件' : s.tier4Active ? '4件' : s.tier2Active ? '2件' : '';
-                const tipText = [
-                  `${s.name}（${s.count}/6）`,
-                  `${s.tier2Active ? '✓' : '○'} 2件：${s.bonus2Text}`,
-                  `${s.tier4Active ? '✓' : '○'} 4件：${s.bonus4Text}`,
-                  `${s.tier6Active ? '✓' : '○'} 6件：${s.bonus6Text}`,
-                ].join('\n');
+                const tipText = this.escapeHtml(
+                  [
+                    `${s.name}（${s.count}/6）· ${mech.theme}`,
+                    `${s.tier2Active ? '✓' : '○'} 2件：${s.bonus2Text}`,
+                    `${s.tier4Active ? '✓' : '○'} 4件：${s.bonus4Text}`,
+                    `   ✦ 机制：${mech.tier4Mech}`,
+                    `${s.tier6Active ? '✓' : '○'} 6件：${s.bonus6Text}`,
+                    `   ✦ 机制：${mech.tier6Mech}`,
+                  ].join('\n')
+                );
                 return `<span class="bag-set-chip ${activeTier ? 'active' : ''}" style="--set-col:${col}" data-tip="${tipText}"><strong>${GEAR_SETS[s.id].tag}</strong><span class="mono">${s.count}/6</span>${activeTier ? `<em>${activeTier}</em>` : ''}</span>`;
               })
               .join('');
@@ -1824,12 +1987,13 @@ export class AppView {
                   ${stats.activeSets
                     .map((s) => {
                       const col = GEAR_SETS[s.id].color;
+                      const mech = GEAR_SET_MECHANIC_TEXT[s.id];
                       return `
                         <div class="bag-set-line">
-                          <strong style="color:${col}">${s.name} ${s.count}/6</strong>
+                          <strong style="color:${col}">${s.name} ${s.count}/6 · ${mech.theme}</strong>
                           <span class="${s.tier2Active ? 'set-on' : 'set-off'}">${s.tier2Active ? '✓' : '○'}2件 ${s.bonus2Text}</span>
-                          <span class="${s.tier4Active ? 'set-on' : 'set-off'}">${s.tier4Active ? '✓' : '○'}4件 ${s.bonus4Text}</span>
-                          <span class="${s.tier6Active ? 'set-on' : 'set-off'}">${s.tier6Active ? '✓' : '○'}6件 ${s.bonus6Text}</span>
+                          <span class="${s.tier4Active ? 'set-on' : 'set-off'}">${s.tier4Active ? '✓' : '○'}4件 ${s.bonus4Text} · ${mech.tier4Mech}</span>
+                          <span class="${s.tier6Active ? 'set-on' : 'set-off'}">${s.tier6Active ? '✓' : '○'}6件 ${s.bonus6Text} · ${mech.tier6Mech}</span>
                         </div>
                       `;
                     })
@@ -1895,6 +2059,20 @@ export class AppView {
           ? `炼化其余未锁定装备（已锁定及 ${salvageAllPreview.protectedUpgradeCount} 件「一键换装」更强装备自动保留）`
           : '炼化行囊内全部未锁定装备（已锁定装备保留）';
 
+    const loadoutPresetHtml = `
+      <div class="loadout-preset-bar" role="group" aria-label="一键换装策略">
+        <span class="loadout-preset-label">换装策略</span>
+        <div class="loadout-preset-pills">
+          ${LOADOUT_PRESET_ORDER.map((pid) => {
+            const p = LOADOUT_PRESETS[pid];
+            const active = curPreset === pid;
+            const tip = this.escapeHtml(`一键换装策略 · ${p.name}\n${p.desc}`);
+            return `<button class="loadout-preset-pill ${active ? 'active' : ''}" type="button" data-act="set-loadout-preset" data-id="${p.id}" data-tip="${tip}">${p.short}</button>`;
+          }).join('')}
+        </div>
+      </div>
+    `;
+
     this.sideBodyEl.innerHTML = `
       <div class="equip-grid">${equippedHtml}</div>
       ${equipDetailHtml}
@@ -1919,6 +2097,8 @@ export class AppView {
           <span class="wish-caret">${this.wishPopoverOpen ? '▴' : '▾'}</span>
         </button>
       </div>
+
+      ${loadoutPresetHtml}
 
       <div class="bag-batch-bar">
         <button class="bag-batch-btn" type="button" data-act="lock-all" ${unlockedCount === 0 ? 'disabled' : ''} title="锁定行囊内全部未锁定装备">
@@ -1967,6 +2147,7 @@ export class AppView {
     const r = RARITIES[item.rarity];
     const iconSrc = this.getEquipmentIconUrl(item, baseUrl);
     const setMeta = item.setId ? GEAR_SETS[item.setId] : null;
+    const setMech = item.setId ? GEAR_SET_MECHANIC_TEXT[item.setId] : null;
     const setBadge = setMeta
       ? `<span class="set-mini" style="color:${setMeta.color};border-color:${setMeta.color}66">${setMeta.name}</span>`
       : '';
@@ -1997,10 +2178,10 @@ export class AppView {
           ${affixesHtml}
         </div>
         ${
-          setMeta
-            ? `<div class="equip-detail-setline">
-                 <strong style="color:${setMeta.color}">${setMeta.name}</strong>
-                 <span>2件 ${setMeta.bonus2Text} · 4件 ${setMeta.bonus4Text} · 6件 ${setMeta.bonus6Text}</span>
+          setMeta && setMech
+            ? `<div class="equip-detail-setline" data-tip="${this.escapeHtml(`${setMeta.name} · ${setMech.theme}\n4件机制：${setMech.tier4Mech}\n6件机制：${setMech.tier6Mech}`)}">
+                 <strong style="color:${setMeta.color}">${setMeta.name} · ${setMech.theme}</strong>
+                 <span>2件 ${setMeta.bonus2Text} · 4件 ${setMeta.bonus4Text}（${setMech.tier4Mech}） · 6件 ${setMeta.bonus6Text}（${setMech.tier6Mech}）</span>
                </div>`
             : ''
         }
@@ -2236,6 +2417,7 @@ export class AppView {
     );
     const canPay = unlocked && !maxed && plan.canAfford;
     const isEquipped = def.kind === 'active' && save.equippedSkills.includes(id as ActiveSkillId);
+    const eqIdx = isEquipped ? save.equippedSkills.indexOf(id as ActiveSkillId) : -1;
     const isSlotsFull = eqCount >= maxSlots;
     const canToggleEquip =
       def.kind === 'active' &&
@@ -2254,13 +2436,48 @@ export class AppView {
           ? `领悟·${formatNum(plan.cost)}`
           : `升${plan.count > 1 ? plan.count : ''}·${formatNum(plan.cost)}`;
 
+    let schoolTagHtml = '';
+    let awakenBadgeHtml = '';
+    if (def.kind === 'active') {
+      const activeId = id as ActiveSkillId;
+      const school = SKILL_SCHOOL_META[SKILL_SCHOOL_MAP[activeId]];
+      schoolTagHtml = `<span class="skill-school-tag" style="--school-col:${school.color};color:${school.color};border-color:${school.color}55" data-tip="${this.escapeHtml(`派系：${school.name}\n调整出战顺序可与相邻派系触发法阵连携`)}">${school.short}</span>`;
+      const awaken = getSkillAwakening(activeId, lv);
+      if (awaken.tier > 0 || awaken.nextLv !== null) {
+        const roman = ['', 'Ⅰ', 'Ⅱ', 'Ⅲ'][awaken.tier];
+        const awakenText = awaken.tier > 0 ? `真意${roman}` : `${awaken.nextLv}级觉醒`;
+        const awakenTip = this.escapeHtml(
+          awaken.tier > 0
+            ? `${awaken.label}（Lv.${lv}）\n${awaken.summary}${awaken.nextLv ? `\n下一重觉醒：Lv.${awaken.nextLv}` : '\n已达三重圆满真意'}`
+            : `未觉醒（当前 Lv.${lv}）\n${awaken.summary}`
+        );
+        awakenBadgeHtml = `<span class="skill-awaken-badge ${awaken.tier > 0 ? `awakened tier-${awaken.tier}` : 'unawakened'}" data-tip="${awakenTip}">${awakenText}</span>`;
+      }
+    }
+
+    const orderBtnsHtml =
+      isEquipped && eqCount > 1
+        ? `<span class="skill-order-group">
+             <button class="mini-btn skill-order-btn" type="button" data-act="move-skill-prev" data-id="${id}" ${eqIdx <= 0 ? 'disabled' : ''} data-tip="前移神通槽位（当前第 ${eqIdx + 1}/${eqCount} 槽）">◀</button>
+             <span class="skill-slot-num mono" data-tip="当前出战槽位序号（相邻槽位可触发法阵连携）">#${eqIdx + 1}</span>
+             <button class="mini-btn skill-order-btn" type="button" data-act="move-skill-next" data-id="${id}" ${eqIdx >= eqCount - 1 ? 'disabled' : ''} data-tip="后移神通槽位（当前第 ${eqIdx + 1}/${eqCount} 槽）">▶</button>
+           </span>`
+        : '';
+
     return `
       <article class="skill-card ${!unlocked ? 'locked' : ''} ${isEquipped ? 'equipped' : ''} ${!unlocked && isTrialSkill ? 'tower-skill' : ''}">
         <div class="skill-card-head">
           <div class="skill-head-left">
             <strong class="serif">${def.name}</strong>
-            <span class="skill-tag">${def.tag}</span>
-            <span class="skill-lv mono">${lv > 0 ? `Lv.${lv}` : ''}</span>
+            ${schoolTagHtml}
+            ${awakenBadgeHtml}
+          </div>
+          <span class="skill-lv mono">${lv > 0 ? `Lv.${lv}` : def.tag}</span>
+        </div>
+        <p class="skill-desc">${def.description(def.kind === 'active' ? softActionScale(Math.max(1, lv)) : Math.max(1, lv))}</p>
+        <div class="skill-card-foot">
+          <div class="skill-foot-left">
+            ${orderBtnsHtml || `<span class="skill-tag">${def.tag}</span>`}
           </div>
           <div class="skill-head-btns">
             ${
@@ -2273,7 +2490,6 @@ export class AppView {
             }>${upgLabel}</button>
           </div>
         </div>
-        <p class="skill-desc">${def.description(def.kind === 'active' ? softActionScale(Math.max(1, lv)) : Math.max(1, lv))}</p>
       </article>
     `;
   }
@@ -2302,9 +2518,55 @@ export class AppView {
       </div>
     `;
 
+    const curDaoHeart: DaoHeartId = isValidDaoHeart(save.daoHeart) ? save.daoHeart : 'none';
+
     if (this.skillSubTab === 'active') {
       const avgSteps = this.engine.previewAverageEquippedSkills();
       const nextSlotHint = maxSlots < 8 ? ' · 星图可扩至8槽' : ' · 已满槽';
+      const curDh = DAO_HEARTS[curDaoHeart];
+      const daoHeartHtml = `
+        <div class="dao-heart-bar" style="--dh-active-col:${curDh.color}">
+          <div class="dao-heart-head">
+            <span class="dao-heart-label">道心抉择</span>
+            <span class="dao-heart-summary" style="color:${curDh.color}">${curDh.tag} · ${curDh.pros}</span>
+          </div>
+          <div class="dao-heart-chips" role="group" aria-label="本命道心抉择">
+            ${DAO_HEART_ORDER.map((dhId) => {
+              const dh = DAO_HEARTS[dhId];
+              const active = curDaoHeart === dhId;
+              const tip = this.escapeHtml(
+                `${dh.name}（${dh.tag}）\n${dh.summary}\n✦ 增益：${dh.pros}\n✧ 代价：${dh.cons}`
+              );
+              return `<button class="dao-heart-chip ${active ? 'active' : ''}" type="button" data-act="set-dao-heart" data-id="${dh.id}" style="--dh-col:${dh.color}${active ? `;border-color:${dh.color};color:${dh.color};background:${dh.color}1e` : ''}" data-tip="${tip}">${dh.name}</button>`;
+            }).join('')}
+          </div>
+        </div>
+      `;
+
+      const activeCombos = getActiveSkillCombos(save.equippedSkills);
+      const activeComboIds = new Set(activeCombos.map((c) => c.id));
+      const orderedCombos = [
+        ...SKILL_COMBO_ORDER.filter((cid) => activeComboIds.has(cid)),
+        ...SKILL_COMBO_ORDER.filter((cid) => !activeComboIds.has(cid)),
+      ];
+      const comboStripHtml = `
+        <div class="combo-strip">
+          <span class="combo-strip-label">法阵连携 <small class="mono">${activeCombos.length}/${SKILL_COMBO_ORDER.length}</small></span>
+          <div class="combo-pills">
+            ${orderedCombos
+              .map((cid) => {
+                const c = SKILL_COMBOS[cid];
+                const isOn = activeComboIds.has(cid);
+                const tip = this.escapeHtml(
+                  `${isOn ? '✦ 已激活 · ' : '○ 未激活 · '}${c.name}（${c.tag}）\n触发条件：${c.requirement}\n连携效果：${c.desc}`
+                );
+                return `<span class="combo-pill ${isOn ? 'active' : 'inactive'}" style="--combo-col:${c.color}${isOn ? `;border-color:${c.color}88;color:${c.color};background:${c.color}1e` : ''}" data-tip="${tip}">${isOn ? `✦ ${c.name}` : `${c.name}`}</span>`;
+              })
+              .join('')}
+          </div>
+        </div>
+      `;
+
       const cardsHtml = ACTIVE_SKILL_ORDER.map((id) =>
         this.renderSkillCard(id, eqCount, maxSlots)
       ).join('');
@@ -2319,6 +2581,8 @@ export class AppView {
           </div>
           ${this.renderBulkBarHtml()}
         </div>
+        ${daoHeartHtml}
+        ${comboStripHtml}
         <div class="subpanel-scroll">
           <div class="skill-grid">${cardsHtml}</div>
         </div>
@@ -2354,8 +2618,57 @@ export class AppView {
     const base = import.meta.env.BASE_URL || './';
     const avgPets = this.engine.previewAverageActivePets();
     const avgAllPets = this.engine.previewAverageAllPets();
+    const activeBonds = getActivePetBonds(save.activePets);
+    const activeBondSet = new Set(activeBonds.map((b) => b.id));
+    const uniqueActivePets = new Set(save.activePets);
+    const doubleBonds = curDaoHeart === 'beast_lord';
+    const sealedByLoneSword = curDaoHeart === 'lone_sword';
+    const visibleBondIds = PET_BOND_ORDER.filter(
+      (bid) => !(bid === 'four_beasts_2' && activeBondSet.has('four_beasts_4'))
+    );
+    const orderedBondIds = [
+      ...visibleBondIds.filter((bid) => activeBondSet.has(bid)),
+      ...visibleBondIds.filter((bid) => !activeBondSet.has(bid)),
+    ];
+    const petBondStripHtml = `
+      <div class="pet-bond-strip">
+        <span class="pet-bond-label">神兽羁绊${
+          doubleBonds
+            ? '<em class="bond-x2">万兽×2</em>'
+            : sealedByLoneSword
+              ? '<em class="bond-sealed">孤剑封印</em>'
+              : ''
+        }</span>
+        <div class="pet-bond-pills">
+          ${orderedBondIds
+            .map((bid) => {
+              const b = PET_BONDS[bid];
+              const isOn = activeBondSet.has(bid);
+              const matched =
+                bid === 'primordial_swarm'
+                  ? uniqueActivePets.has('chaos_beast')
+                    ? uniqueActivePets.size
+                    : 0
+                  : b.members.filter((m) => uniqueActivePets.has(m)).length;
+              const near = !isOn && matched >= Math.max(1, b.minCount - 1);
+              const tip = this.escapeHtml(
+                `${isOn ? '✦ 已激活 · ' : '○ 未激活 · '}${b.name}${isOn && doubleBonds ? '（万兽代战效果翻倍）' : ''}\n激活条件：${b.requirement}\n羁绊效果：${b.desc}`
+              );
+              const text = isOn
+                ? `✦ ${b.name}`
+                : matched > 0
+                  ? `${b.name} ${Math.min(matched, b.minCount)}/${b.minCount}`
+                  : b.name;
+              return `<span class="pet-bond-pill ${isOn ? 'active' : near ? 'near' : 'inactive'}" style="--bond-col:${b.color}${isOn ? `;border-color:${b.color}88;color:${b.color};background:${b.color}1e` : ''}" data-tip="${tip}">${text}</span>`;
+            })
+            .join('')}
+        </div>
+      </div>
+    `;
+
     const petsHtml = PET_ORDER.map((id) => {
       const meta = PETS[id];
+      const roleMeta = PET_ROLE_META[id];
       const lv = save.pets[id] ?? 0;
       const unlocked = isPetUnlocked(save, id);
       const active = save.activePets.includes(id);
@@ -2379,8 +2692,9 @@ export class AppView {
             </div>
             <div class="pet-card-main">
               <div class="pet-head">
-                <div>
+                <div class="pet-title-line">
                   <strong style="color:${unlocked ? meta.color : 'var(--ink-muted)'}">${meta.name}</strong>
+                  <span class="pet-role-pill" style="--role-col:${roleMeta.color};color:${roleMeta.color};border-color:${roleMeta.color}55" data-tip="${this.escapeHtml(`${roleMeta.role}\n${roleMeta.shortDesc}`)}">${roleMeta.role}</span>
                   <span class="pet-lv mono">${lv > 0 ? `${lv}阶` : ''}</span>
                 </div>
                 ${
@@ -2390,10 +2704,11 @@ export class AppView {
                 }
               </div>
               <div class="pet-desc">${meta.passiveText(Math.max(1, lv))}</div>
+              <div class="pet-role-desc">${roleMeta.shortDesc}</div>
             </div>
           </div>
           <div class="pet-foot">
-            <span class="pet-skill">${meta.skillLabel}·${meta.aoeTargets}体</span>
+            <span class="pet-skill">${meta.skillLabel}·${meta.aoeTargets}体 · <span class="mono">${meta.attackInterval.toFixed(1)}s 独立出手</span></span>
             <button class="mini-act-btn ${canPay ? 'gold' : ''}" type="button" data-act="pet-upgrade" data-id="${id}" ${
               !canPay ? 'disabled' : ''
             }>${petLabel}</button>
@@ -2418,6 +2733,7 @@ export class AppView {
         </div>
         ${this.renderBulkBarHtml()}
       </div>
+      ${petBondStripHtml}
       <div class="subpanel-scroll">
         <div class="pet-grid">${petsHtml}</div>
       </div>
@@ -2975,7 +3291,7 @@ export class AppView {
           <div class="modal-card" data-save-modal>
             <div class="modal-head-row">
               <h2 class="serif">设置</h2>
-              <span class="version-tag mono">V0.6.0 · by Romantic-White</span>
+              <span class="version-tag mono">V0.7.0 · by Romantic-White</span>
             </div>
 
             <div class="setting-row">
@@ -3412,12 +3728,16 @@ export class AppView {
 
     const setsHtml = GEAR_SET_ORDER.map((setId) => {
       const meta = GEAR_SETS[setId];
+      const mech = GEAR_SET_MECHANIC_TEXT[setId];
       const active = currentWish === setId;
       const worn = equippedCounts.get(setId) ?? 0;
       const wornTag = worn > 0 ? `<span class="wish-worn-tag mono">已穿 ${worn}/6</span>` : '';
+      const wishTip = this.escapeHtml(
+        `${meta.name} · ${mech.theme}\n2件：${meta.bonus2Text}\n4件：${meta.bonus4Text}\n   ✦ ${mech.tier4Mech}\n6件：${meta.bonus6Text}\n   ✦ ${mech.tier6Mech}`
+      );
       return `
         <button class="wish-option ${active ? 'active' : ''}" type="button" data-pop-act="pick-wish-set" data-val="${setId}"
-                style="--set-col:${meta.color}" title="2件：${meta.bonus2Text}&#10;4件：${meta.bonus4Text}&#10;6件：${meta.bonus6Text}">
+                style="--set-col:${meta.color}" data-tip="${wishTip}">
           <span class="wish-opt-icon">
             <img src="${base}icons/equip/set_${setId}.png" alt="${meta.name}" />
           </span>
@@ -3426,7 +3746,7 @@ export class AppView {
               <strong style="color:${meta.color}">${meta.name}</strong>
               ${wornTag}
             </span>
-            <span class="wish-opt-desc">2件 ${meta.bonus2Text}</span>
+            <span class="wish-opt-desc">${mech.theme} · ${mech.tier4Mech}</span>
             <span class="wish-opt-desc">6件 ${meta.bonus6Text}</span>
           </span>
           <span class="wish-opt-check">${active ? '✓' : ''}</span>

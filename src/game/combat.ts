@@ -1,6 +1,15 @@
 import { formatNum } from '../ui/format';
 import { getBestiaryStar } from './bestiary';
 import {
+  doesElementCounter,
+  getActiveSkillCombos,
+  getRealmEcology,
+  getRealmEcologyBySlot,
+  getSkillAwakening,
+  rollBossTraits,
+  SKILL_SCHOOL_MAP,
+} from './builds';
+import {
   AUTO_BREAKTHROUGH_UNLOCK_LEVEL,
   calcArmorMitigation,
   CLASSIC_REALM_LEVEL_CAP,
@@ -63,7 +72,9 @@ import type {
   ComputedStats,
   EnemyState,
   EquipmentItem,
+  GearSetId,
   OfflineReport,
+  PetId,
   RarityId,
   RuntimeState,
   SaveData,
@@ -97,24 +108,121 @@ function bumpWaveGeneration(runtime: RuntimeState): void {
   runtime.waveGeneration = (runtime.waveGeneration ?? 0) + 1;
 }
 
-/** 统一回血函数：回血不超过 maxHp，溢出血量自动按 overhealShieldRatio 化为护盾（永不倒扣已有护盾） */
+function getSetTier(stats: ComputedStats, setId: GearSetId): 0 | 2 | 4 | 6 {
+  const found = stats.activeSets.find((s) => s.id === setId);
+  if (!found) return 0;
+  if (found.tier6Active) return 6;
+  if (found.tier4Active) return 4;
+  if (found.tier2Active) return 2;
+  return 0;
+}
+
+function addBloodFury(runtime: RuntimeState, stacks = 1, duration = 8.0): void {
+  if (stacks <= 0) return;
+  runtime.bloodFuryStacks = Math.min(15, (runtime.bloodFuryStacks ?? 0) + stacks);
+  runtime.bloodFuryTimer = Math.max(runtime.bloodFuryTimer ?? 0, duration);
+}
+
+/** 挂灼烧或续期灼烧（续期时保留小数相位，避免高攻速下每击重置整秒边界导致 1s DoT 高频连跳） */
+function applyEnemyBurn(enemy: EnemyState, duration: number, power: Decimal): void {
+  const cur = enemy.burnTimer ?? 0;
+  if (cur > 0) {
+    const frac = cur - Math.floor(cur);
+    const refreshed = Math.max(1, Math.floor(duration)) - 1 + (frac > 1e-4 ? frac : 0.99);
+    enemy.burnTimer = Math.max(cur, refreshed);
+  } else {
+    enemy.burnTimer = Math.max(0.5, duration - 0.01);
+  }
+  enemy.burnPower = enemy.burnPower && enemy.burnPower.gt(power) ? enemy.burnPower : power;
+}
+
+function getActivePetList(save: SaveData, stats?: ComputedStats): PetId[] {
+  if (stats?.daoHeart === 'lone_sword') return [];
+  if (save.activePets && save.activePets.length > 0) {
+    return save.activePets.filter((id) => (save.pets[id] ?? 0) > 0);
+  }
+  if (save.activePet && (save.pets[save.activePet] ?? 0) > 0) {
+    return [save.activePet];
+  }
+  return [];
+}
+
+function getEffectiveCrit(
+  save: SaveData,
+  runtime: RuntimeState,
+  stats: ComputedStats,
+  target?: EnemyState | null,
+  extraCrit = 0
+): { critChance: number; critMult: number } {
+  let critChance = stats.critChance + extraCrit;
+  let critMult = stats.critMult;
+  if ((runtime.qilinBlessTimer ?? 0) > 0) {
+    critChance += 0.15;
+    critMult += 0.35;
+  }
+  if (target && target.freezeTimer > 0 && save.equippedSkills.includes('frost_bind')) {
+    const fBonus = getSkillAwakening('frost_bind', save.skills.frost_bind ?? 0).flags.frostCritBonus ?? 0;
+    critChance += fBonus;
+  }
+  return { critChance: Math.min(0.98, Math.max(0, critChance)), critMult };
+}
+
+function applyBossEcologyAndTraits(
+  enemy: EnemyState,
+  floor: number,
+  realmSlot: number,
+  isMajorTribulation: boolean,
+  isTrialBoss: boolean
+): void {
+  const eco = getRealmEcologyBySlot(realmSlot);
+  const traits = rollBossTraits(floor, eco.realmSlot, isMajorTribulation, isTrialBoss);
+  enemy.traits = traits;
+  enemy.element = eco.element;
+  if (traits.includes('aegis_shield')) {
+    enemy.maxShield = decMax(1, decRound(decMul(enemy.maxHp, 0.28)));
+    enemy.shield = enemy.maxShield;
+    enemy.shieldRegenTimer = 12;
+    enemy.shieldBrokenTimer = 0;
+  }
+  if (traits.includes('mist_evade')) {
+    enemy.mistTimer = 6;
+    enemy.mistActiveTimer = 0;
+  }
+  if (traits.includes('heart_demon')) {
+    enemy.mirrorSkillTimer = 5.5;
+    enemy.qiReward = decMax(1, decRound(decMul(enemy.qiReward, 2)));
+    enemy.stoneReward = decMax(1, decRound(decMul(enemy.stoneReward, 2)));
+  }
+}
+
+/** 统一回血函数：回血不超过 maxHp，溢出血量自动按 overhealShieldRatio 化为护盾（血魔道心转为血煞，永不倒扣已有护盾） */
 function applyPlayerHeal(runtime: RuntimeState, stats: ComputedStats, rawAmount: DecimalSource): Decimal {
   const heal = decRound(safeDec(rawAmount, 0));
   if (heal.lte(0)) return ZERO;
   const nextRaw = decAdd(runtime.playerHp, heal);
   const overflow = decSub(nextRaw, stats.maxHp);
   runtime.playerHp = decMin(stats.maxHp, nextRaw);
-  if (overflow.gt(0) && stats.overhealShieldRatio > 0) {
-    applyPlayerShield(runtime, stats, decRound(decMul(overflow, stats.overhealShieldRatio)));
+  if (overflow.gt(0)) {
+    if (stats.daoHeart === 'blood_demon') {
+      addBloodFury(runtime, 1, 8.0);
+    } else if (stats.overhealShieldRatio > 0) {
+      applyPlayerShield(runtime, stats, decRound(decMul(overflow, stats.overhealShieldRatio)));
+    }
   }
   return heal;
 }
 
-/** 统一叠盾函数：统一护盾上限 1.5×maxHp，且严格满足 decMax(原护盾, 新护盾)，绝不因放技能反手削掉高额护盾 */
+/** 统一叠盾函数：普通上限 1.5×maxHp、玄甲不动上限 1.8×maxHp、血魔吞天直接将护盾转化为血煞叠层且保持护盾为 0 */
 function applyPlayerShield(runtime: RuntimeState, stats: ComputedStats, rawAmount: DecimalSource): Decimal {
   const add = decRound(safeDec(rawAmount, 0));
   if (add.lte(0)) return ZERO;
-  const cap = decRound(decMul(stats.maxHp, 1.5));
+  if (stats.daoHeart === 'blood_demon') {
+    runtime.playerShield = ZERO;
+    addBloodFury(runtime, 1, 8.0);
+    return ZERO;
+  }
+  const capMult = stats.daoHeart === 'iron_aegis' ? 1.8 : 1.5;
+  const cap = decRound(decMul(stats.maxHp, capMult));
   const next = decMax(runtime.playerShield, decMin(cap, decAdd(runtime.playerShield, add)));
   const gained = decSub(next, runtime.playerShield);
   runtime.playerShield = next;
@@ -135,9 +243,11 @@ function createSingleEnemy(
   isBoss: boolean,
   slotIndex: number,
   isEscort = false,
-  overrideTheme?: ReturnType<typeof getSecretRealmTheme>
+  overrideTheme?: ReturnType<typeof getSecretRealmTheme>,
+  skipBossTraits = false
 ): EnemyState {
   const theme = overrideTheme ?? getSecretRealmTheme(floor);
+  const eco = getRealmEcology(floor);
   const hpRamp = getEarlyHpRamp(floor);
   const defRamp = getEarlyDefRamp(floor);
   const hpGap = getEnemyHpGapMult(floor);
@@ -150,7 +260,7 @@ function createSingleEnemy(
     const tpl = theme.bosses[(floor - 1) % theme.bosses.length];
     const rMeta = MONSTER_RARITIES[tpl.rarity];
     const maxHp = decMax(1, decRound(decMul(statBase, 19000 * hpRamp * hpGap * rMeta.hpMult)));
-    return {
+    const bossEnemy: EnemyState = {
       id: enemyUid++,
       slotIndex,
       bestiaryId: tpl.id,
@@ -175,7 +285,13 @@ function createSingleEnemy(
       paletteSat: tpl.sat,
       debuffVulnTimer: 0,
       freezeTimer: 0,
+      element: eco.element,
     };
+    if (!skipBossTraits) {
+      const isMajorTrib = floor >= 99 && (floor % 100 === 99 || floor % 100 === 0);
+      applyBossEcologyAndTraits(bossEnemy, floor, eco.realmSlot, isMajorTrib, false);
+    }
+    return bossEnemy;
   }
 
   const tpl = theme.mobs[Math.floor(Math.random() * theme.mobs.length)];
@@ -266,6 +382,7 @@ export function spawnTowerWave(stage: number): EnemyState[] {
     debuffVulnTimer: 0,
     freezeTimer: 0,
   };
+  applyBossEcologyAndTraits(boss, floor, sov ? sov.realmIndex : cfg.realmIndex, false, true);
 
   return [
     boss,
@@ -281,11 +398,12 @@ export function spawnHerbTrialWave(stage: number, wave: number): EnemyState[] {
   const floor = cfg.powerScaleFloor;
   const pack: EnemyState[] = [];
   if (wave >= cfg.waves) {
-    const boss = createSingleEnemy(floor, true, 0, false, theme);
+    const boss = createSingleEnemy(floor, true, 0, false, theme, true);
     boss.challengeMode = 'herb';
     boss.challengeStage = cfg.stage;
     boss.maxHp = decMax(1, decRound(decMul(boss.maxHp, 0.78)));
     boss.hp = boss.maxHp;
+    applyBossEcologyAndTraits(boss, floor, cfg.realmIndex, false, true);
     pack.push(boss);
     for (let i = 1; i <= 3; i += 1) {
       const m = createSingleEnemy(floor, false, i, true, theme);
@@ -319,36 +437,42 @@ export function spawnSwordTrialWave(stage: number): EnemyState[] {
   const powerMult = enemyPowerMult(floor);
   const statBase = decMul(powerMult, scale);
   const maxHp = decMax(1, decRound(decMul(statBase, 21000 * hpRamp * hpGap)));
-  return [
-    {
-      id: enemyUid++,
-      slotIndex: 0,
-      bestiaryId: sov ? sov.id : `sword_trial_${cfg.stage}`,
-      name: sov ? sov.name : cfg.name,
-      title: cfg.title,
-      isBoss: true,
-      monsterRarity: sov ? 'sovereign' : 'ancient',
-      challengeMode: 'sword',
-      challengeStage: cfg.stage,
-      level: floor + 3,
-      maxHp,
-      hp: maxHp,
-      atk: decMax(2, decRound(decMul(statBase, 28 * hpRamp))),
-      def: decRound(decMul(statBase, 130 * defRamp)),
-      atkInterval: 2.6,
-      atkTimer: 2.0,
-      qiReward: getTrialQiReward('sword', cfg.stage),
-      stoneReward: getTrialStoneReward('sword', cfg.stage),
-      herbReward: decMax(4, decRound(decMul(getFieldMobHerb(floor), 5))),
-      color: sov ? sov.color : cfg.color,
-      shape: sov ? sov.shape : 'swordspirit',
-      spriteId: sov ? sov.spriteId : cfg.spriteId,
-      paletteHue: sov ? sov.hue : cfg.hue,
-      paletteSat: sov ? sov.sat : cfg.sat,
-      debuffVulnTimer: 0,
-      freezeTimer: 0,
-    },
-  ];
+  const boss: EnemyState = {
+    id: enemyUid++,
+    slotIndex: 0,
+    bestiaryId: sov ? sov.id : `sword_trial_${cfg.stage}`,
+    name: sov ? sov.name : cfg.name,
+    title: cfg.title,
+    isBoss: true,
+    monsterRarity: sov ? 'sovereign' : 'ancient',
+    challengeMode: 'sword',
+    challengeStage: cfg.stage,
+    level: floor + 3,
+    maxHp,
+    hp: maxHp,
+    atk: decMax(2, decRound(decMul(statBase, 28 * hpRamp))),
+    def: decRound(decMul(statBase, 130 * defRamp)),
+    atkInterval: 2.6,
+    atkTimer: 2.0,
+    qiReward: getTrialQiReward('sword', cfg.stage),
+    stoneReward: getTrialStoneReward('sword', cfg.stage),
+    herbReward: decMax(4, decRound(decMul(getFieldMobHerb(floor), 5))),
+    color: sov ? sov.color : cfg.color,
+    shape: sov ? sov.shape : 'swordspirit',
+    spriteId: sov ? sov.spriteId : cfg.spriteId,
+    paletteHue: sov ? sov.hue : cfg.hue,
+    paletteSat: sov ? sov.sat : cfg.sat,
+    debuffVulnTimer: 0,
+    freezeTimer: 0,
+  };
+  applyBossEcologyAndTraits(
+    boss,
+    floor,
+    sov ? sov.realmIndex : getRealmEcology(floor).realmSlot,
+    false,
+    true
+  );
+  return [boss];
 }
 
 /** 洪荒猎场 · 双王绝境：双古神同屏夹击（1~6 阶收录洪荒双王，7+ 无尽猎场轮换 6 尊无尽天尊） */
@@ -369,15 +493,17 @@ export function spawnHuntTrialWave(stage: number): EnemyState[] {
   const twinQi = decMax(1, decRound(decMul(getTrialQiReward('hunt', cfg.stage), 0.5)));
   const twinStones = decMax(1, decRound(decMul(getTrialStoneReward('hunt', cfg.stage), 0.5)));
   const twinHerbs = decMax(4, decRound(decMul(getFieldMobHerb(floor), 6)));
+  const baseRealmSlot = getRealmEcology(floor).realmSlot;
   const makeTwin = (
     tpl: HuntTrialTwin,
     bestiaryId: string,
     rarity: 'ancient' | 'sovereign',
     slotIndex: number,
-    suffix: string
+    suffix: string,
+    realmSlot: number
   ): EnemyState => {
     const maxHp = decMax(1, decRound(decMul(statBase, 11500 * hpRamp * hpGap)));
-    return {
+    const twin: EnemyState = {
       id: enemyUid++,
       slotIndex,
       bestiaryId,
@@ -405,14 +531,16 @@ export function spawnHuntTrialWave(stage: number): EnemyState[] {
       debuffVulnTimer: 0,
       freezeTimer: 0,
     };
+    applyBossEcologyAndTraits(twin, floor, realmSlot, false, true);
+    return twin;
   };
   const bossAId = sovA ? sovA.id : `hunt_${cfg.stage}a`;
   const bossBId = sovB ? sovB.id : `hunt_${cfg.stage}b`;
   const bossARarity = sovA ? 'sovereign' : 'ancient';
   const bossBRarity = sovB ? 'sovereign' : 'ancient';
   return [
-    makeTwin(cfg.bossA, bossAId, bossARarity, 0, '左王'),
-    makeTwin(cfg.bossB, bossBId, bossBRarity, 2, '右王'),
+    makeTwin(cfg.bossA, bossAId, bossARarity, 0, '左王', sovA ? sovA.realmIndex : baseRealmSlot),
+    makeTwin(cfg.bossB, bossBId, bossBRarity, 2, '右王', sovB ? sovB.realmIndex : (baseRealmSlot + 3) % 28),
   ];
 }
 
@@ -609,12 +737,21 @@ function handleSingleEnemyKill(
   cb: TickCallbacks
 ): void {
   const qiDecay = runtime.activeChallenge ? 1.0 : getFloorQiDecay(save.playerLevel, save.floor);
-  const qiGain = decMax(1, decRound(decMul(enemy.qiReward, stats.qiGainMult * qiDecay)));
-  const stoneGain = decMax(1, decRound(decMul(enemy.stoneReward, stats.stoneGainMult)));
+  const eco = getRealmEcology(getActiveCombatFloor(save, runtime));
+  const stealthMult = runtime.stealthActive ? 1.15 : 1.0;
+  const qiGain = decMax(
+    1,
+    decRound(decMul(enemy.qiReward, stats.qiGainMult * qiDecay * (1 + eco.qiBonusPct) * stealthMult))
+  );
+  const stoneGain = decMax(
+    1,
+    decRound(decMul(enemy.stoneReward, stats.stoneGainMult * (1 + eco.stoneBonusPct)))
+  );
+  const herbMult = (1 + stats.dropLuck * 0.12) * (1 + eco.herbBonusPct) * stealthMult;
   const herbGain = enemy.isBoss
-    ? decMax(2, decRound(decMul(enemy.herbReward, 1 + stats.dropLuck * 0.12)))
+    ? decMax(2, decRound(decMul(enemy.herbReward, herbMult)))
     : Math.random() < 0.28
-      ? decMax(1, decRound(decMul(enemy.herbReward, 1 + stats.dropLuck * 0.12)))
+      ? decMax(1, decRound(decMul(enemy.herbReward, herbMult)))
       : ZERO;
 
   save.qi = decAdd(save.qi, qiGain);
@@ -1460,7 +1597,8 @@ function triggerEarthMetalCounter(
   );
 }
 
-function executeActivePetsAttack(
+function executeSinglePetAttack(
+  pid: PetId,
   save: SaveData,
   runtime: RuntimeState,
   stats: ComputedStats,
@@ -1468,16 +1606,13 @@ function executeActivePetsAttack(
   dmgScale = 1,
   tagPrefix?: string
 ): boolean {
-  const activePetList =
-    save.activePets && save.activePets.length > 0
-      ? save.activePets.filter((id) => (save.pets[id] ?? 0) > 0)
-      : save.activePet && (save.pets[save.activePet] ?? 0) > 0
-        ? [save.activePet]
-        : [];
-  if (activePetList.length === 0) return false;
-  if (getAliveEnemies(runtime.enemies).length === 0) return false;
+  if (stats.daoHeart === 'lone_sword') return false;
+  const petLv = save.pets[pid] ?? 0;
+  if (petLv <= 0) return false;
+  const aliveNow = getAliveEnemies(runtime.enemies);
+  if (aliveNow.length === 0) return false;
 
-  // 五行相生·水生木：消耗灵泉加持，大幅强化本次全灵兽攻击
+  // 五行相生·水生木：消耗灵泉加持，大幅强化本次灵兽攻击
   let springBoost = 1;
   let effectivePrefix = tagPrefix;
   if (stats.mainRoot === 'water' && runtime.waterSpringBuff) {
@@ -1487,61 +1622,146 @@ function executeActivePetsAttack(
     effectivePrefix = effectivePrefix ? `${effectivePrefix}·灵泉` : '灵泉';
   }
 
+  const petMeta = PETS[pid];
   const playerArmorK = getArmorKMult(getActiveCombatFloor(save, runtime));
-  for (const pid of activePetList) {
-    const aliveNow = getAliveEnemies(runtime.enemies);
-    if (aliveNow.length === 0) break;
-    const petMeta = PETS[pid];
-    const petLv = save.pets[pid];
-    const chosen = aliveNow.slice(0, petMeta.aoeTargets);
-    if (pid === 'turtle') {
-      const heal = decRound(decMul(stats.maxHp, 0.05 * dmgScale));
-      applyPlayerHeal(runtime, stats, heal);
-    }
-    const startGen = runtime.waveGeneration ?? 0;
-    chosen.forEach((t, idx) => {
-      if ((runtime.waveGeneration ?? 0) !== startGen || t.hp.lte(0)) return;
-      const vuln = t.debuffVulnTimer > 0 ? 0.3 : 0;
-      const petMult = decMul(
-        decMul(petMeta.attackMult(softActionScale(petLv)), stats.petPowerMult),
-        dmgScale * springBoost
-      );
-      const petRaw = decMul(stats.atk, petMult);
-      const petHit = calculateDamage(
-        petRaw,
-        t.def,
-        save.playerLevel,
-        stats.critChance * 0.85,
-        stats.critMult,
-        vuln,
-        stats.penetration,
-        playerArmorK
-      );
-      // 五行相生·木生火：灵兽击中为敌人挂 6s「灼魂木印」
-      if (stats.mainRoot === 'wood' && t.hp.gt(0)) {
-        t.woodMarkTimer = 6.0;
+  const hasIceFireBond =
+    stats.activePetBondIds.includes('ice_fire_phoenix') &&
+    (pid === 'phoenix' || pid === 'ice_phoenix');
+  const bondAmp = hasIceFireBond ? 1.55 : 1.0;
+
+  let sureHit = pid === 'crane' || pid === 'roc' || hasIceFireBond;
+  let shieldBreakMult = hasIceFireBond ? 2.0 : 1.0;
+  if (pid === 'dragon') shieldBreakMult = Math.max(shieldBreakMult, 1.8);
+  if (pid === 'white_tiger') shieldBreakMult = Math.max(shieldBreakMult, 2.5);
+
+  // 十大灵兽各自专属战术特效（出招即生效）
+  if (pid === 'turtle') {
+    const heal = decRound(decMul(stats.maxHp, 0.06 * dmgScale));
+    const shield = decRound(decMul(stats.maxHp, 0.1 * dmgScale));
+    applyPlayerHeal(runtime, stats, heal);
+    applyPlayerShield(runtime, stats, shield);
+  } else if (pid === 'crane') {
+    // 缩减当前处于冷却中、剩余冷却最短的主动神通 0.4s
+    let lowestKey: ActiveSkillId | null = null;
+    let lowestCd = Infinity;
+    for (const skId of save.equippedSkills) {
+      const cd = runtime.skillCooldowns[skId] ?? 0;
+      if (cd > 0 && cd < lowestCd) {
+        lowestCd = cd;
+        lowestKey = skId;
       }
-      const label =
-        idx === 0
-          ? `${effectivePrefix ? `${effectivePrefix}·` : ''}${petMeta.skillLabel} ${formatNum(petHit.damage)}`
-          : formatNum(petHit.damage);
-      hitEnemy(t, save, runtime, stats, petHit.damage, petHit.isCrit, 'pet_attack', label, petMeta.color, cb, {
-        allowProcs: dmgScale >= 1,
-        isPetHit: true,
-        procScale: 0.35,
-      });
-    });
+    }
+    if (lowestKey) {
+      runtime.skillCooldowns[lowestKey] = Math.max(
+        0,
+        Number((runtime.skillCooldowns[lowestKey] - 0.4).toFixed(2))
+      );
+    }
+  } else if (pid === 'qilin') {
+    runtime.qilinBlessTimer = Math.max(runtime.qilinBlessTimer ?? 0, 3.2);
+  } else if (pid === 'roc') {
+    const deployed = getActivePetList(save, stats);
+    if (runtime.petAtkTimers) {
+      for (const other of deployed) {
+        if (other !== pid && runtime.petAtkTimers[other] !== undefined) {
+          runtime.petAtkTimers[other] = Math.max(0, (runtime.petAtkTimers[other] ?? 0) - 0.35);
+        }
+      }
+    }
   }
+
+  const chosen = pid === 'chaos_beast' ? aliveNow : aliveNow.slice(0, petMeta.aoeTargets);
+  const startGen = runtime.waveGeneration ?? 0;
+  chosen.forEach((t, idx) => {
+    if ((runtime.waveGeneration ?? 0) !== startGen || t.hp.lte(0)) return;
+    if (pid === 'fox') {
+      t.debuffVulnTimer = Math.max(t.debuffVulnTimer, 4.0);
+    } else if (pid === 'dragon') {
+      t.shockTimer = Math.max(t.shockTimer ?? 0, 4.0);
+    } else if (pid === 'chaos_beast' && (t.shield ?? ZERO).gt(0)) {
+      t.shield = decRound(decMul(t.shield!, 0.8));
+    }
+
+    const vuln = t.debuffVulnTimer > 0 ? 0.3 : 0;
+    const tigerExecBoost =
+      pid === 'white_tiger' && decRatio(t.hp, decMax(1, t.maxHp)) < 0.5 ? 1.2 : 1.0;
+    const petMult = decMul(
+      decMul(petMeta.attackMult(softActionScale(petLv)), stats.petPowerMult),
+      dmgScale * springBoost * bondAmp * tigerExecBoost
+    );
+    const petRaw = decMul(stats.atk, petMult);
+    const crit = getEffectiveCrit(save, runtime, stats, t);
+    const petHit = calculateDamage(
+      petRaw,
+      t.def,
+      save.playerLevel,
+      crit.critChance * 0.85,
+      crit.critMult,
+      vuln,
+      stats.penetration,
+      playerArmorK
+    );
+
+    if (pid === 'phoenix' && t.hp.gt(0)) {
+      applyEnemyBurn(t, 4.0, decMax(1, decRound(decMul(petHit.damage, 0.35))));
+    } else if (pid === 'ice_phoenix' && t.hp.gt(0) && Math.random() < 0.35) {
+      t.freezeTimer = Math.max(t.freezeTimer, 1.2);
+      t.atkTimer += 1.2;
+    }
+
+    // 五行相生·木生火：灵兽击中为敌人挂 6s「灼魂木印」
+    if (stats.mainRoot === 'wood' && t.hp.gt(0)) {
+      t.woodMarkTimer = 6.0;
+    }
+
+    const label =
+      idx === 0
+        ? `${effectivePrefix ? `${effectivePrefix}·` : ''}${petMeta.skillLabel} ${formatNum(petHit.damage)}`
+        : formatNum(petHit.damage);
+    hitEnemy(t, save, runtime, stats, petHit.damage, petHit.isCrit, 'pet_attack', label, petMeta.color, cb, {
+      allowProcs: dmgScale >= 1,
+      isPetHit: true,
+      procScale: 0.35,
+      sureHit,
+      shieldBreakMult,
+    });
+  });
 
   // 御兽星域【兽灵减冷】：常规灵兽出手缩减全部正在冷却的主动神通时间
   if (dmgScale >= 1 && stats.petCdHaste > 0) {
     for (const key of Object.keys(runtime.skillCooldowns) as SkillId[]) {
       if (runtime.skillCooldowns[key] > 0) {
-        runtime.skillCooldowns[key] = Math.max(0, Number((runtime.skillCooldowns[key] - stats.petCdHaste).toFixed(2)));
+        runtime.skillCooldowns[key] = Math.max(
+          0,
+          Number((runtime.skillCooldowns[key] - stats.petCdHaste).toFixed(2))
+        );
       }
     }
   }
   return true;
+}
+
+function executeActivePetsAttack(
+  save: SaveData,
+  runtime: RuntimeState,
+  stats: ComputedStats,
+  cb: TickCallbacks,
+  dmgScale = 1,
+  tagPrefix?: string
+): boolean {
+  const activePetList = getActivePetList(save, stats);
+  if (activePetList.length === 0) return false;
+  if (getAliveEnemies(runtime.enemies).length === 0) return false;
+  const startGen = runtime.waveGeneration ?? 0;
+  let fired = false;
+  for (const pid of activePetList) {
+    if ((runtime.waveGeneration ?? 0) !== startGen) break;
+    if (getAliveEnemies(runtime.enemies).length === 0) break;
+    if (executeSinglePetAttack(pid, save, runtime, stats, cb, dmgScale, tagPrefix)) {
+      fired = true;
+    }
+  }
+  return fired;
 }
 
 function hitEnemy(
@@ -1555,11 +1775,40 @@ function hitEnemy(
   label: string | undefined,
   color: string | undefined,
   cb: TickCallbacks,
-  options?: { allowProcs?: boolean; isSwordHit?: boolean; isPetHit?: boolean; procScale?: number }
+  options?: {
+    allowProcs?: boolean;
+    isSwordHit?: boolean;
+    isPetHit?: boolean;
+    procScale?: number;
+    sureHit?: boolean;
+    shieldBreakMult?: number;
+    isDot?: boolean;
+    isReflect?: boolean;
+    cleanReflect?: boolean;
+    extraExecPct?: number;
+  }
 ): void {
   if (target.hp.lte(0)) return;
   const startGen = runtime.waveGeneration ?? 0;
   const procScale = options?.procScale ?? 1;
+
+  // 妖雾遁形（mist_evade）：25% 闪避常规攻击与非必中神通，必中技能/灵鹤/星穹雷劫/连击完全无视
+  if (
+    !options?.sureHit &&
+    !options?.isDot &&
+    !options?.isReflect &&
+    (target.mistActiveTimer ?? 0) > 0 &&
+    Math.random() < 0.25
+  ) {
+    cb.onVisual({
+      type: 'damage_pop',
+      targetSlot: target.slotIndex,
+      label: '妖雾闪避',
+      color: '#7ef2d4',
+    });
+    return;
+  }
+
   let finalDamage = decMax(1, safeDec(damage, 1));
   let displayLabel = label;
   let displayColor = color;
@@ -1574,21 +1823,52 @@ function hitEnemy(
       finalDamage = decRound(decMul(finalDamage, 1 + shieldAmp));
     }
   }
+  // 血魔吞天 / 幽冥套【血煞】：每层终伤 +6%（最高 15 层）
+  if ((runtime.bloodFuryStacks ?? 0) > 0 && (runtime.bloodFuryTimer ?? 0) > 0) {
+    finalDamage = decRound(decMul(finalDamage, 1 + (runtime.bloodFuryStacks ?? 0) * 0.06));
+  }
   // 剑道星域【首领特攻】：对妖王/历练首领专属增伤
   if (target.isBoss && stats.bossDmgBonus > 0) {
     finalDamage = decRound(decMul(finalDamage, 1 + stats.bossDmgBonus));
   }
-  // 剑道星域【剑意叠层】：每层增伤，普攻/连击/剑影叠满 10 层触发「剑意爆发」
-  if (stats.swordIntentPerStack > 0) {
-    let stacks = runtime.swordIntentStacks ?? 0;
+  // 妖王词缀【五行灵障】：克制目标秘境五行时纯正向 +45% 增伤
+  if (
+    target.traits?.includes('elem_ward') &&
+    target.element &&
+    doesElementCounter(stats.mainRoot, target.element)
+  ) {
+    finalDamage = decRound(decMul(finalDamage, 1.45));
+  }
+  // 玄冰套装 4/6 件：命中冰封目标触发 +65% / +130% 碎冰爆发
+  if (target.freezeTimer > 0 && !options?.isDot) {
+    const xbTier = getSetTier(stats, 'xuanbing');
+    if (xbTier >= 4) {
+      finalDamage = decRound(decMul(finalDamage, xbTier >= 6 ? 2.3 : 1.65));
+    }
+  }
+  // 妖王词缀【玄罡护盾】破盾瘫痪期间承受 +80% 伤害
+  if ((target.shieldBrokenTimer ?? 0) > 0) {
+    finalDamage = decRound(decMul(finalDamage, 1.8));
+  }
+
+  // 剑道星域 / 孤剑无兽【剑意叠层】：常规上限 10 层，孤剑无兽上限翻倍至 20 层
+  const intentCap = stats.daoHeart === 'lone_sword' ? 20 : 10;
+  const effectiveIntentPerStack =
+    stats.swordIntentPerStack > 0
+      ? stats.swordIntentPerStack
+      : stats.daoHeart === 'lone_sword'
+        ? 0.03
+        : 0;
+  if (effectiveIntentPerStack > 0) {
+    let stacks = Math.min(intentCap, runtime.swordIntentStacks ?? 0);
     if (stacks > 0) {
-      finalDamage = decRound(decMul(finalDamage, 1 + stacks * stats.swordIntentPerStack));
+      finalDamage = decRound(decMul(finalDamage, 1 + stacks * effectiveIntentPerStack));
     }
     if (options?.isSwordHit) {
       stacks += 1;
-      if (stacks >= 10) {
+      if (stacks >= intentCap) {
         runtime.swordIntentStacks = 0;
-        finalDamage = decRound(decMul(finalDamage, 1.9));
+        finalDamage = decRound(decMul(finalDamage, stats.daoHeart === 'lone_sword' ? 2.25 : 1.9));
         displayLabel = `剑意爆发 ${formatNum(finalDamage)}`;
         displayColor = '#58f7d2';
       } else {
@@ -1598,7 +1878,7 @@ function hitEnemy(
   }
 
   // 斩神百分比真伤（按主攻击/子段触发系数 procScale 缩放，避免高频子段无限白嫖满额上限）
-  if (stats.pctHpDmg > 0) {
+  if (stats.pctHpDmg > 0 && !options?.isDot && !options?.isReflect) {
     const bossFactor = target.isBoss ? 0.28 : 0.75;
     const pctCap = decRound(decMul(stats.atk, (target.isBoss ? 2.5 : 3.5) * procScale));
     const pctBonus = decMin(
@@ -1610,16 +1890,37 @@ function hitEnemy(
     }
   }
 
+  // 妖王词缀【玄罡护盾】：存盾时减伤 45%（高破盾倍率可穿盾），并按 shieldBreakMult 削盾
+  if ((target.shield ?? ZERO).gt(0)) {
+    const breakMult = Math.max(1, options?.shieldBreakMult ?? 1);
+    const shieldDmg = decMax(1, decRound(decMul(finalDamage, breakMult)));
+    target.shield = decMax(ZERO, decSub(target.shield!, shieldDmg));
+    const pierceFactor = breakMult >= 2.2 ? 0.9 : breakMult >= 1.5 ? 0.75 : 0.55;
+    finalDamage = decMax(1, decRound(decMul(finalDamage, pierceFactor)));
+    if (target.shield.lte(0)) {
+      target.shield = ZERO;
+      target.shieldBrokenTimer = 4.0;
+      target.shieldRegenTimer = 12;
+      cb.onVisual({
+        type: 'shield_break',
+        targetSlot: target.slotIndex,
+        label: '破盾瘫痪！',
+        color: '#7ceeff',
+      });
+    }
+  }
+
   target.hp = decSub(target.hp, finalDamage);
   runtime.dpsWindowDamage = decAdd(runtime.dpsWindowDamage, finalDamage);
 
-  // 剑道星域【妖王斩杀】：每只妖王血量首次跌破斩杀线时触发一次强力斩杀爆发（防高频子段连爆）
+  // 剑道星域 + 真意觉醒【妖王斩杀】：每只妖王血量首次跌破斩杀线时触发一次强力斩杀爆发
+  const effectiveExecPct = stats.bossExecutePct + (options?.extraExecPct ?? 0);
   if (
     target.isBoss &&
     !target.executedOnce &&
     target.hp.gt(0) &&
-    stats.bossExecutePct > 0 &&
-    decRatio(target.hp, decMax(1, target.maxHp)) <= stats.bossExecutePct
+    effectiveExecPct > 0 &&
+    decRatio(target.hp, decMax(1, target.maxHp)) <= effectiveExecPct
   ) {
     target.executedOnce = true;
     const execDmg = decMin(decRound(decMul(stats.atk, 10)), target.hp);
@@ -1637,9 +1938,36 @@ function hitEnemy(
     }
   }
 
-  if (stats.lifesteal > 0) {
+  if (stats.lifesteal > 0 && !options?.isDot && !options?.isReflect) {
     const heal = decMax(1, decRound(decMul(finalDamage, stats.lifesteal)));
     applyPlayerHeal(runtime, stats, heal);
+  }
+
+  // 妖王词缀【荆棘反震】：非 DoT/反伤命中受控反伤（护盾优先吸收，太虚吐纳净煞护盾可完全免疫）
+  if (
+    !options?.isDot &&
+    !options?.isReflect &&
+    !options?.cleanReflect &&
+    target.traits?.includes('thorns') &&
+    runtime.playerHp.gt(0)
+  ) {
+    const lotusClean =
+      runtime.playerShield.gt(0) &&
+      Boolean(getSkillAwakening('lotus_guard', save.skills.lotus_guard ?? 0).flags.cleanReflect);
+    if (!lotusClean) {
+      let thornRem = decMax(
+        1,
+        decRound(decMin(decMul(finalDamage, 0.03), decMul(stats.maxHp, 0.035)))
+      );
+      if (runtime.playerShield.gt(0)) {
+        const abs = decMin(runtime.playerShield, thornRem);
+        runtime.playerShield = decSub(runtime.playerShield, abs);
+        thornRem = decSub(thornRem, abs);
+      }
+      if (thornRem.gt(0)) {
+        runtime.playerHp = decMax(ONE, decSub(runtime.playerHp, thornRem));
+      }
+    }
   }
 
   cb.onVisual({
@@ -1672,7 +2000,7 @@ function hitEnemy(
     target.hp.gt(0) &&
     options?.isSwordHit &&
     stats.mainRoot === 'wood' &&
-    (save.activePets?.length ?? 0) === 0 &&
+    getActivePetList(save, stats).length === 0 &&
     Math.random() < 0.25
   ) {
     target.woodMarkTimer = 6.0;
@@ -1687,6 +2015,97 @@ function hitEnemy(
     return;
   }
 
+  // 感电目标受暴击触发追加微型天雷
+  if (
+    isCrit &&
+    options?.allowProcs !== false &&
+    !options?.isDot &&
+    (target.shockTimer ?? 0) > 0 &&
+    target.hp.gt(0)
+  ) {
+    const shockDmg = decMax(1, decRound(decMul(stats.atk, 0.55)));
+    hitEnemy(
+      target,
+      save,
+      runtime,
+      stats,
+      shockDmg,
+      false,
+      'damage_pop',
+      `感电追雷 ${formatNum(shockDmg)}`,
+      '#78b8ff',
+      cb,
+      { allowProcs: false, procScale: 0.25, sureHit: true, shieldBreakMult: 1.5 }
+    );
+  }
+
+  if ((runtime.waveGeneration ?? 0) !== startGen) {
+    return;
+  }
+
+  // 九霄套装 4/6 件：会心连锁追击天雷（+45% / +90%，2× 破盾）
+  if (isCrit && options?.allowProcs !== false && !options?.isDot) {
+    const jxTier = getSetTier(stats, 'jiuxiao');
+    if (jxTier >= 4) {
+      const chainTargets = getAliveEnemies(runtime.enemies).slice(0, 2);
+      if (chainTargets.length > 0) {
+        const chainDmg = decMax(1, decRound(decMul(finalDamage, jxTier >= 6 ? 0.9 : 0.45)));
+        cb.onVisual({ type: 'skill_thunder', targetSlots: chainTargets.map((e) => e.slotIndex) });
+        chainTargets.forEach((e, idx) => {
+          if ((runtime.waveGeneration ?? 0) !== startGen || e.hp.lte(0)) return;
+          hitEnemy(
+            e,
+            save,
+            runtime,
+            stats,
+            chainDmg,
+            false,
+            'damage_pop',
+            idx === 0 ? `九霄雷链 ${formatNum(chainDmg)}` : formatNum(chainDmg),
+            '#8fd0ff',
+            cb,
+            { allowProcs: false, procScale: 0.25, sureHit: true, shieldBreakMult: 2.0 }
+          );
+        });
+      }
+    }
+  }
+
+  if ((runtime.waveGeneration ?? 0) !== startGen) {
+    return;
+  }
+
+  // 赤炎套装 4/6 件：挂灼烧并引爆已有灼烧 / 灼魂木印造成范围爆燃
+  if (options?.allowProcs !== false && !options?.isDot && target.hp.gt(0)) {
+    const cyTier = getSetTier(stats, 'chiyan');
+    if (cyTier >= 4) {
+      const burnTick = decMax(1, decRound(decMul(stats.atk, cyTier >= 6 ? 0.9 : 0.55)));
+      if ((target.burnTimer ?? 0) > 0 || (target.woodMarkTimer ?? 0) > 0) {
+        const burstDmg = decMax(1, decRound(decMul(finalDamage, cyTier >= 6 ? 0.65 : 0.35)));
+        applyEnemyBurn(target, 4.0, burnTick);
+        hitEnemy(
+          target,
+          save,
+          runtime,
+          stats,
+          burstDmg,
+          false,
+          'damage_pop',
+          `赤炎爆燃 ${formatNum(burstDmg)}`,
+          '#ff8a5c',
+          cb,
+          { allowProcs: false, procScale: 0.25, sureHit: true }
+        );
+      } else {
+        applyEnemyBurn(target, 4.0, burnTick);
+      }
+    }
+  }
+
+  if ((runtime.waveGeneration ?? 0) !== startGen) {
+    return;
+  }
+
   // 五行相生·木生火【燃木焚天】：人物命中带「灼魂印」目标立即引爆范围火伤
   if (options?.allowProcs !== false && !options?.isPetHit && stats.mainRoot === 'wood' && hadWoodMark) {
     target.woodMarkTimer = 0;
@@ -1697,12 +2116,13 @@ function hitEnemy(
       cb.onVisual({ type: 'skill_flame', targetSlots: fireTargets.map((e) => e.slotIndex) });
       fireTargets.forEach((e, idx) => {
         if ((runtime.waveGeneration ?? 0) !== startGen || e.hp.lte(0)) return;
+        const crit = getEffectiveCrit(save, runtime, stats, e);
         const fHit = calculateDamage(
           decMul(stats.atk, burstMult),
           e.def,
           save.playerLevel,
-          stats.critChance,
-          stats.critMult,
+          crit.critChance,
+          crit.critMult,
           e.debuffVulnTimer > 0 ? 0.3 : 0,
           Math.min(0.92, stats.penetration + 0.15),
           playerArmorK
@@ -1742,12 +2162,13 @@ function hitEnemy(
       cb.onVisual({ type: 'skill_thunder', targetSlots: arcTargets.map((e) => e.slotIndex) });
       arcTargets.forEach((e, idx) => {
         if ((runtime.waveGeneration ?? 0) !== startGen || e.hp.lte(0)) return;
+        const crit = getEffectiveCrit(save, runtime, stats, e);
         const arcHit = calculateDamage(
           decMul(stats.atk, arcMult),
           e.def,
           save.playerLevel,
-          stats.critChance * 0.5,
-          stats.critMult,
+          crit.critChance * 0.5,
+          crit.critMult,
           e.debuffVulnTimer > 0 ? 0.3 : 0,
           Math.min(0.92, stats.penetration + 0.2),
           playerArmorK
@@ -1763,7 +2184,7 @@ function hitEnemy(
           idx === 0 ? `引雷 ${formatNum(arcHit.damage)}` : formatNum(arcHit.damage),
           '#c598ff',
           cb,
-          { allowProcs: false, procScale: 0.35 }
+          { allowProcs: false, procScale: 0.35, shieldBreakMult: 1.5 }
         );
       });
     }
@@ -1834,8 +2255,12 @@ export function tryCastSkill(
     return true;
   }
 
-  // 御兽星域【人兽合击】：释放主动神通概率触发出战灵兽协同追加扑击
-  if (stats.skillPetFollowupChance > 0 && Math.random() < stats.skillPetFollowupChance) {
+  // 御兽星域【人兽合击】：释放主动神通概率触发出战灵兽协同追加扑击（孤剑无兽封印灵兽）
+  if (
+    stats.daoHeart !== 'lone_sword' &&
+    stats.skillPetFollowupChance > 0 &&
+    Math.random() < stats.skillPetFollowupChance
+  ) {
     executeActivePetsAttack(save, runtime, stats, cb, 0.72, '协战');
   }
 
@@ -1859,270 +2284,416 @@ function executeSkillCastCore(
   const alive = getAliveEnemies(runtime.enemies);
   if (alive.length === 0) return false;
 
-  const baseCd = def.cooldown * (1 - stats.cdReduce);
+  const awaken = getSkillAwakening(skillId, rawLevel);
+  const af = awaken.flags;
+  const school = SKILL_SCHOOL_MAP[skillId];
+  const activeCombos = new Set(getActiveSkillCombos(save.equippedSkills).map((c) => c.id));
+  const prevSchool = runtime.lastCastSchool;
+  const intentCap = stats.daoHeart === 'lone_sword' ? 20 : 10;
+
+  const rawBaseCd = Math.max(1.2, def.cooldown - (af.cdCut ?? 0));
+  const baseCd = rawBaseCd * (1 - stats.cdReduce);
   const refunded = stats.skillCdRefundChance > 0 && Math.random() < stats.skillCdRefundChance;
   runtime.skillCooldowns[skillId] = Number((refunded ? baseCd * 0.55 : baseCd).toFixed(2));
   const castGen = runtime.waveGeneration ?? 0;
-  const playerArmorK = getArmorKMult(getActiveCombatFloor(save, runtime));
+  const combatFloor = getActiveCombatFloor(save, runtime);
+  const playerArmorK = getArmorKMult(combatFloor);
+
+  // 幽冥套装 4/6 件：施放主动神通安全献祭 4% 当前气血（永不致死），叠血煞增伤 +35%/+65% 持续 5s
+  const ymTier = getSetTier(stats, 'youming');
+  if (ymTier >= 4 && runtime.playerHp.gt(2)) {
+    const sac = decRound(decMul(runtime.playerHp, 0.04));
+    runtime.playerHp = decMax(ONE, decSub(runtime.playerHp, sac));
+    addBloodFury(runtime, ymTier >= 6 ? 11 : 6, 5.0);
+  }
+
+  // 秘境五行生态偏爱派系 +12% 伤害
+  const eco = getRealmEcology(combatFloor);
+  let castAmp = eco.favoredSchool && eco.favoredSchool === school ? 1.12 : 1.0;
+  let comboShieldBreak = af.shieldBreakMult ?? 1.0;
+  let comboTriggered = false;
+  let guardTrueBonus: Decimal = ZERO;
+
+  // 6 大神通连携（前置增益型：护道反潮 / 碎冰天雷 / 焚血爆燃）
+  if (school === 'guard' && activeCombos.has('guard_empower')) {
+    runtime.guardEmpowerPending = true;
+  } else if (school !== 'guard' && runtime.guardEmpowerPending) {
+    runtime.guardEmpowerPending = false;
+    castAmp *= 1.8;
+    guardTrueBonus = decRound(decMul(runtime.playerShield, 0.25));
+    comboTriggered = true;
+    cb.onVisual({
+      type: 'combo_proc',
+      targetSlots: alive.map((e) => e.slotIndex),
+      label: '护道反潮！',
+      color: '#c49eff',
+    });
+  }
+
+  if (
+    school === 'thunder' &&
+    activeCombos.has('frost_thunder') &&
+    (prevSchool === 'frost' || alive.some((e) => e.freezeTimer > 0))
+  ) {
+    castAmp *= 2.4;
+    comboShieldBreak = Math.max(comboShieldBreak, 2.2);
+    comboTriggered = true;
+    cb.onVisual({
+      type: 'combo_proc',
+      targetSlots: alive.map((e) => e.slotIndex),
+      label: '碎冰天雷！',
+      color: '#7ceeff',
+    });
+  }
+
+  if (
+    school === 'blood' &&
+    activeCombos.has('flame_blood') &&
+    (prevSchool === 'flame' || alive.some((e) => (e.burnTimer ?? 0) > 0))
+  ) {
+    castAmp *= 2.25;
+    applyPlayerHeal(runtime, stats, decRound(decMul(stats.maxHp, 0.15)));
+    comboTriggered = true;
+    cb.onVisual({
+      type: 'combo_proc',
+      targetSlots: [alive[0].slotIndex],
+      label: '焚血爆燃！',
+      color: '#ff7452',
+    });
+  }
+
+  if (af.extraIntent && af.extraIntent > 0) {
+    runtime.swordIntentStacks = Math.min(intentCap, (runtime.swordIntentStacks ?? 0) + af.extraIntent);
+  }
+
+  const baseHitOpts = {
+    sureHit: Boolean(af.sureHit),
+    shieldBreakMult: comboShieldBreak,
+    extraExecPct: af.extraExecPct,
+    cleanReflect: Boolean(af.cleanReflect),
+  };
+
+  let casted = false;
+  let anyCrit = false;
 
   if (skillId === 'sword_slash') {
-    const mult = decMul(1.65 + level * 0.18, stats.skillPowerMult);
+    const mult = decMul(decMul(1.65 + level * 0.18, stats.skillPowerMult), castAmp);
     const targets = alive.slice(0, 3);
     cb.onVisual({ type: 'skill_sword', targetSlots: targets.map((e) => e.slotIndex) });
     targets.forEach((enemy, idx) => {
       if ((runtime.waveGeneration ?? 0) !== castGen || enemy.hp.lte(0)) return;
       const ratio = idx === 0 ? 1.0 : 0.55;
       const vuln = enemy.debuffVulnTimer > 0 ? 0.3 : 0;
+      const crit = getEffectiveCrit(save, runtime, stats, enemy, 0.12);
       const hit = calculateDamage(
         decMul(stats.atk, decMul(mult, ratio)),
         enemy.def,
         save.playerLevel,
-        Math.min(0.95, stats.critChance + 0.12),
-        stats.critMult,
+        crit.critChance,
+        crit.critMult,
         vuln,
         stats.penetration,
         playerArmorK
       );
+      if (hit.isCrit) anyCrit = true;
+      const dmg = idx === 0 && guardTrueBonus.gt(0) ? decAdd(hit.damage, guardTrueBonus) : hit.damage;
       hitEnemy(
         enemy,
         save,
         runtime,
         stats,
-        hit.damage,
+        dmg,
         hit.isCrit,
         'damage_pop',
-        idx === 0 ? `青莲剑诀 ${formatNum(hit.damage)}` : formatNum(hit.damage),
+        idx === 0 ? `青莲剑诀 ${formatNum(dmg)}` : formatNum(dmg),
         '#6df2cb',
-        cb
+        cb,
+        baseHitOpts
       );
     });
-    return true;
-  }
-
-  if (skillId === 'sky_thunder') {
-    const mult = decMul(1.8 + level * 0.22, stats.skillPowerMult);
+    casted = true;
+  } else if (skillId === 'sky_thunder') {
+    const mult = decMul(decMul(1.8 + level * 0.22, stats.skillPowerMult), castAmp);
     const targets = alive.slice(0, 3);
     cb.onVisual({ type: 'skill_thunder', targetSlots: targets.map((e) => e.slotIndex) });
     targets.forEach((enemy, idx) => {
       if ((runtime.waveGeneration ?? 0) !== castGen || enemy.hp.lte(0)) return;
       enemy.debuffVulnTimer = 5.0;
+      if (af.applyShock) {
+        enemy.shockTimer = Math.max(enemy.shockTimer ?? 0, 5.0);
+      }
+      const crit = getEffectiveCrit(save, runtime, stats, enemy);
       const hit = calculateDamage(
         decMul(stats.atk, mult),
         enemy.def,
         save.playerLevel,
-        stats.critChance,
-        stats.critMult,
+        crit.critChance,
+        crit.critMult,
         0.3,
         Math.min(0.92, stats.penetration + 0.25),
         playerArmorK
       );
+      if (hit.isCrit) anyCrit = true;
+      const dmg = idx === 0 && guardTrueBonus.gt(0) ? decAdd(hit.damage, guardTrueBonus) : hit.damage;
       hitEnemy(
         enemy,
         save,
         runtime,
         stats,
-        hit.damage,
+        dmg,
         hit.isCrit,
         'damage_pop',
-        idx === 0 ? `九霄引雷 ${formatNum(hit.damage)}` : `雷链 ${formatNum(hit.damage)}`,
+        idx === 0 ? `九霄引雷 ${formatNum(dmg)}` : `雷链 ${formatNum(dmg)}`,
         '#8fd0ff',
-        cb
+        cb,
+        baseHitOpts
       );
     });
-    return true;
-  }
-
-  if (skillId === 'lotus_guard') {
+    casted = true;
+  } else if (skillId === 'lotus_guard') {
     const healAmt = decRound(decMul(stats.maxHp, 0.15 + level * 0.014));
     const shieldAmt = decRound(decMul(stats.maxHp, 0.18 + level * 0.016));
     applyPlayerHeal(runtime, stats, healAmt);
     applyPlayerShield(runtime, stats, shieldAmt);
     cb.onVisual({ type: 'skill_lotus', value: healAmt, label: `回血+${formatNum(healAmt)}` });
-    return true;
-  }
-
-  if (skillId === 'flame_ring') {
-    const mult = decMul(1.45 + level * 0.18, stats.skillPowerMult);
+    casted = true;
+  } else if (skillId === 'flame_ring') {
+    const mult = decMul(decMul(1.45 + level * 0.18, stats.skillPowerMult), castAmp);
     cb.onVisual({ type: 'skill_flame', targetSlots: alive.map((e) => e.slotIndex) });
     alive.forEach((enemy, idx) => {
       if ((runtime.waveGeneration ?? 0) !== castGen || enemy.hp.lte(0)) return;
+      if (af.applyBurn) {
+        applyEnemyBurn(enemy, 5.0, decMax(1, decRound(decMul(stats.atk, 0.75))));
+      }
       const vuln = enemy.debuffVulnTimer > 0 ? 0.3 : 0;
+      const crit = getEffectiveCrit(save, runtime, stats, enemy);
       const hit = calculateDamage(
         decMul(stats.atk, mult),
         enemy.def,
         save.playerLevel,
-        stats.critChance,
-        stats.critMult,
+        crit.critChance,
+        crit.critMult,
         vuln,
         stats.penetration,
         playerArmorK
       );
+      if (hit.isCrit) anyCrit = true;
+      const dmg = idx === 0 && guardTrueBonus.gt(0) ? decAdd(hit.damage, guardTrueBonus) : hit.damage;
       hitEnemy(
         enemy,
         save,
         runtime,
         stats,
-        hit.damage,
+        dmg,
         hit.isCrit,
         'damage_pop',
-        idx === 0 ? `红莲业火 ${formatNum(hit.damage)}` : formatNum(hit.damage),
+        idx === 0 ? `红莲业火 ${formatNum(dmg)}` : formatNum(dmg),
         '#ff8552',
-        cb
+        cb,
+        baseHitOpts
       );
     });
-    return true;
-  }
-
-  if (skillId === 'myriad_swords') {
-    const mult = decMul(2.35 + level * 0.28, stats.skillPowerMult);
+    casted = true;
+  } else if (skillId === 'myriad_swords') {
+    const mult = decMul(decMul(2.35 + level * 0.28, stats.skillPowerMult), castAmp);
     cb.onVisual({ type: 'skill_myriad', targetSlots: alive.map((e) => e.slotIndex) });
     alive.forEach((enemy, idx) => {
       if ((runtime.waveGeneration ?? 0) !== castGen || enemy.hp.lte(0)) return;
       const vuln = enemy.debuffVulnTimer > 0 ? 0.3 : 0;
+      const crit = getEffectiveCrit(save, runtime, stats, enemy, 0.1);
       const hit = calculateDamage(
         decMul(stats.atk, mult),
         enemy.def,
         save.playerLevel,
-        Math.min(0.95, stats.critChance + 0.1),
-        stats.critMult,
+        crit.critChance,
+        crit.critMult,
         vuln,
         Math.min(0.92, stats.penetration + 0.15),
         playerArmorK
       );
+      if (hit.isCrit) anyCrit = true;
+      const dmg = idx === 0 && guardTrueBonus.gt(0) ? decAdd(hit.damage, guardTrueBonus) : hit.damage;
       hitEnemy(
         enemy,
         save,
         runtime,
         stats,
-        hit.damage,
+        dmg,
         hit.isCrit,
         'damage_pop',
-        idx === 0 ? `万剑归宗 ${formatNum(hit.damage)}` : formatNum(hit.damage),
+        idx === 0 ? `万剑归宗 ${formatNum(dmg)}` : formatNum(dmg),
         '#ffd26b',
-        cb
+        cb,
+        baseHitOpts
       );
     });
-    return true;
-  }
-
-  if (skillId === 'blood_blade') {
+    if (
+      af.myriadReset &&
+      (runtime.myriadEchoCd ?? 0) <= 0 &&
+      (anyCrit || (runtime.swordIntentStacks ?? 0) >= Math.floor(intentCap * 0.7))
+    ) {
+      runtime.skillCooldowns[skillId] = Number((runtime.skillCooldowns[skillId] * 0.5).toFixed(2));
+      runtime.myriadEchoCd = 6.0;
+    }
+    casted = true;
+  } else if (skillId === 'blood_blade') {
     const target = alive[0];
-    const mult = decMul(3.1 + level * 0.36, stats.skillPowerMult);
+    const mult = decMul(decMul(3.1 + level * 0.36, stats.skillPowerMult), castAmp);
     const vuln = target.debuffVulnTimer > 0 ? 0.3 : 0;
+    const crit = getEffectiveCrit(save, runtime, stats, target, 0.08);
     const hit = calculateDamage(
       decMul(stats.atk, mult),
       target.def,
       save.playerLevel,
-      Math.min(0.95, stats.critChance + 0.08),
-      stats.critMult,
+      crit.critChance,
+      crit.critMult,
       vuln,
       stats.penetration,
       playerArmorK
     );
-    const vampHeal = decMax(1, decRound(decMul(hit.damage, 0.45)));
+    const dmg = guardTrueBonus.gt(0) ? decAdd(hit.damage, guardTrueBonus) : hit.damage;
+    const vampHeal = decMax(1, decRound(decMul(dmg, 0.45)));
     applyPlayerHeal(runtime, stats, vampHeal);
     cb.onVisual({
       type: 'skill_blood',
       targetSlot: target.slotIndex,
       value: vampHeal,
-      label: `嗜血 ${formatNum(hit.damage)}`,
+      label: `嗜血 ${formatNum(dmg)}`,
     });
-    hitEnemy(target, save, runtime, stats, hit.damage, hit.isCrit, 'damage_pop', undefined, '#ff7a8a', cb);
-    return true;
-  }
-
-  if (skillId === 'frost_bind') {
-    const mult = decMul(1.7 + level * 0.22, stats.skillPowerMult);
+    hitEnemy(target, save, runtime, stats, dmg, hit.isCrit, 'damage_pop', undefined, '#ff7a8a', cb, baseHitOpts);
+    casted = true;
+  } else if (skillId === 'frost_bind') {
+    const mult = decMul(decMul(1.7 + level * 0.22, stats.skillPowerMult), castAmp);
+    const freezeDur = 1.8 + (af.freezeExt ?? 0);
     cb.onVisual({ type: 'skill_frost', targetSlots: alive.map((e) => e.slotIndex) });
     alive.forEach((enemy, idx) => {
       if ((runtime.waveGeneration ?? 0) !== castGen || enemy.hp.lte(0)) return;
-      enemy.freezeTimer = 1.8;
-      enemy.atkTimer += 1.8;
+      enemy.freezeTimer = Math.max(enemy.freezeTimer, freezeDur);
+      enemy.atkTimer += freezeDur;
       const vuln = enemy.debuffVulnTimer > 0 ? 0.3 : 0;
+      const crit = getEffectiveCrit(save, runtime, stats, enemy);
       const hit = calculateDamage(
         decMul(stats.atk, mult),
         enemy.def,
         save.playerLevel,
-        stats.critChance,
-        stats.critMult,
+        crit.critChance,
+        crit.critMult,
         vuln,
         stats.penetration,
         playerArmorK
       );
+      const dmg = idx === 0 && guardTrueBonus.gt(0) ? decAdd(hit.damage, guardTrueBonus) : hit.damage;
       hitEnemy(
         enemy,
         save,
         runtime,
         stats,
-        hit.damage,
+        dmg,
         hit.isCrit,
         'damage_pop',
-        idx === 0 ? `玄冰镇狱 ${formatNum(hit.damage)}` : `冰封 ${formatNum(hit.damage)}`,
+        idx === 0 ? `玄冰镇狱 ${formatNum(dmg)}` : `冰封 ${formatNum(dmg)}`,
         '#78dcff',
-        cb
+        cb,
+        baseHitOpts
       );
     });
-    return true;
-  }
-
-  if (skillId === 'star_fall') {
-    const mult = decMul(3.2 + level * 0.38, stats.skillPowerMult);
+    casted = true;
+  } else if (skillId === 'star_fall') {
+    const mult = decMul(decMul(3.2 + level * 0.38, stats.skillPowerMult), castAmp);
     cb.onVisual({ type: 'skill_star', targetSlots: alive.map((e) => e.slotIndex) });
     alive.forEach((enemy, idx) => {
       if ((runtime.waveGeneration ?? 0) !== castGen || enemy.hp.lte(0)) return;
       const vuln = enemy.debuffVulnTimer > 0 ? 0.3 : 0;
+      const crit = getEffectiveCrit(save, runtime, stats, enemy, 0.1);
       const hit = calculateDamage(
         decMul(stats.atk, mult),
         enemy.def,
         save.playerLevel,
-        Math.min(0.95, stats.critChance + 0.1),
-        stats.critMult,
+        crit.critChance,
+        crit.critMult,
         vuln,
         Math.min(0.92, stats.penetration + 0.5),
         playerArmorK
       );
+      const dmg = idx === 0 && guardTrueBonus.gt(0) ? decAdd(hit.damage, guardTrueBonus) : hit.damage;
       hitEnemy(
         enemy,
         save,
         runtime,
         stats,
-        hit.damage,
+        dmg,
         hit.isCrit,
         'damage_pop',
-        idx === 0 ? `太虚星陨 ${formatNum(hit.damage)}` : formatNum(hit.damage),
+        idx === 0 ? `太虚星陨 ${formatNum(dmg)}` : formatNum(dmg),
         '#d1adff',
-        cb
+        cb,
+        baseHitOpts
       );
     });
-    return true;
-  }
-
-  if (skillId === 'void_cleave') {
+    // 太虚星陨 Lv.300+ 双星坠落追加 55% 必中星陨
+    if (af.doubleMeteor && (runtime.waveGeneration ?? 0) === castGen) {
+      const rem = getAliveEnemies(runtime.enemies);
+      if (rem.length > 0) {
+        cb.onVisual({ type: 'skill_star', targetSlots: rem.map((e) => e.slotIndex) });
+        rem.forEach((enemy, idx) => {
+          if ((runtime.waveGeneration ?? 0) !== castGen || enemy.hp.lte(0)) return;
+          const crit = getEffectiveCrit(save, runtime, stats, enemy, 0.1);
+          const hit2 = calculateDamage(
+            decMul(stats.atk, decMul(mult, 0.55)),
+            enemy.def,
+            save.playerLevel,
+            crit.critChance,
+            crit.critMult,
+            enemy.debuffVulnTimer > 0 ? 0.3 : 0,
+            Math.min(0.92, stats.penetration + 0.5),
+            playerArmorK
+          );
+          hitEnemy(
+            enemy,
+            save,
+            runtime,
+            stats,
+            hit2.damage,
+            hit2.isCrit,
+            'damage_pop',
+            idx === 0 ? `双星陨落 ${formatNum(hit2.damage)}` : formatNum(hit2.damage),
+            '#ffe072',
+            cb,
+            { ...baseHitOpts, sureHit: true, allowProcs: false, procScale: 0.35 }
+          );
+        });
+      }
+    }
+    casted = true;
+  } else if (skillId === 'void_cleave') {
     const target = alive[0];
-    const mult = decMul(5.8 + level * 0.48, stats.skillPowerMult);
+    const mult = decMul(decMul(5.8 + level * 0.48, stats.skillPowerMult), castAmp);
     const vuln = target.debuffVulnTimer > 0 ? 0.3 : 0;
+    const crit = getEffectiveCrit(save, runtime, stats, target, 0.18);
     const hit = calculateDamage(
       decMul(stats.atk, mult),
       target.def,
       save.playerLevel,
-      Math.min(0.98, stats.critChance + 0.18),
-      stats.critMult,
+      crit.critChance,
+      crit.critMult,
       vuln,
       Math.min(0.92, stats.penetration + 0.35),
       playerArmorK
     );
+    const dmg = guardTrueBonus.gt(0) ? decAdd(hit.damage, guardTrueBonus) : hit.damage;
     cb.onVisual({ type: 'skill_sword', targetSlots: [target.slotIndex] });
     cb.onVisual({
       type: 'skill_blood',
       targetSlot: target.slotIndex,
-      label: `裂空斩仙 ${formatNum(hit.damage)}`,
+      label: `裂空斩仙 ${formatNum(dmg)}`,
     });
-    hitEnemy(target, save, runtime, stats, hit.damage, hit.isCrit, 'damage_pop', undefined, '#74fff0', cb);
-    return true;
-  }
-
-  if (skillId === 'nether_flames') {
-    const mult = decMul(4.0 + level * 0.38, stats.skillPowerMult);
+    hitEnemy(target, save, runtime, stats, dmg, hit.isCrit, 'damage_pop', undefined, '#74fff0', cb, {
+      ...baseHitOpts,
+      sureHit: true,
+    });
+    casted = true;
+  } else if (skillId === 'nether_flames') {
+    const mult = decMul(decMul(4.0 + level * 0.38, stats.skillPowerMult), castAmp);
     const slots = alive.map((e) => e.slotIndex);
     cb.onVisual({ type: 'skill_flame', targetSlots: slots });
     cb.onVisual({ type: 'skill_thunder', targetSlots: slots.slice(0, 3) });
@@ -2130,37 +2701,39 @@ function executeSkillCastCore(
     alive.forEach((enemy, idx) => {
       if ((runtime.waveGeneration ?? 0) !== castGen || enemy.hp.lte(0)) return;
       enemy.debuffVulnTimer = Math.max(enemy.debuffVulnTimer, 6.0);
+      applyEnemyBurn(enemy, 5.0, decMax(1, decRound(decMul(stats.atk, 0.85))));
+      const crit = getEffectiveCrit(save, runtime, stats, enemy);
       const hit = calculateDamage(
         decMul(stats.atk, mult),
         enemy.def,
         save.playerLevel,
-        stats.critChance,
-        stats.critMult,
+        crit.critChance,
+        crit.critMult,
         0.3,
         stats.penetration,
         playerArmorK
       );
-      totalDmg = decAdd(totalDmg, hit.damage);
+      const dmg = idx === 0 && guardTrueBonus.gt(0) ? decAdd(hit.damage, guardTrueBonus) : hit.damage;
+      totalDmg = decAdd(totalDmg, dmg);
       hitEnemy(
         enemy,
         save,
         runtime,
         stats,
-        hit.damage,
+        dmg,
         hit.isCrit,
         'damage_pop',
-        idx === 0 ? `九幽冥火 ${formatNum(hit.damage)}` : formatNum(hit.damage),
+        idx === 0 ? `九幽冥火 ${formatNum(dmg)}` : formatNum(dmg),
         '#ff6e8a',
-        cb
+        cb,
+        baseHitOpts
       );
     });
     if (totalDmg.gt(0)) {
       applyPlayerHeal(runtime, stats, decRound(decMul(totalDmg, 0.2)));
     }
-    return true;
-  }
-
-  if (skillId === 'dao_aegis') {
+    casted = true;
+  } else if (skillId === 'dao_aegis') {
     const healAmt = decRound(decMul(stats.maxHp, 0.25));
     const shieldAmt = decRound(decMul(stats.maxHp, 0.32));
     applyPlayerHeal(runtime, stats, healAmt);
@@ -2168,16 +2741,17 @@ function executeSkillCastCore(
     const slots = alive.map((e) => e.slotIndex);
     cb.onVisual({ type: 'skill_lotus', value: healAmt, label: `护道+${formatNum(healAmt)}` });
     cb.onVisual({ type: 'skill_myriad', targetSlots: slots });
-    const mult = decMul(3.6 + level * 0.34, stats.skillPowerMult);
+    const mult = decMul(decMul(3.6 + level * 0.34, stats.skillPowerMult), castAmp);
     alive.forEach((enemy, idx) => {
       if ((runtime.waveGeneration ?? 0) !== castGen || enemy.hp.lte(0)) return;
       const vuln = enemy.debuffVulnTimer > 0 ? 0.3 : 0;
+      const crit = getEffectiveCrit(save, runtime, stats, enemy);
       const hit = calculateDamage(
         decMul(stats.atk, mult),
         enemy.def,
         save.playerLevel,
-        stats.critChance,
-        stats.critMult,
+        crit.critChance,
+        crit.critMult,
         vuln,
         stats.penetration,
         playerArmorK
@@ -2192,14 +2766,13 @@ function executeSkillCastCore(
         'damage_pop',
         idx === 0 ? `护道剑阵 ${formatNum(hit.damage)}` : formatNum(hit.damage),
         '#68f0cf',
-        cb
+        cb,
+        { ...baseHitOpts, cleanReflect: true }
       );
     });
-    return true;
-  }
-
-  if (skillId === 'heaven_tribulation') {
-    const mult = decMul(5.5 + level * 0.46, stats.skillPowerMult);
+    casted = true;
+  } else if (skillId === 'heaven_tribulation') {
+    const mult = decMul(decMul(5.5 + level * 0.46, stats.skillPowerMult), castAmp);
     const slots = alive.map((e) => e.slotIndex);
     cb.onVisual({ type: 'skill_thunder', targetSlots: slots });
     cb.onVisual({ type: 'skill_frost', targetSlots: slots });
@@ -2207,105 +2780,358 @@ function executeSkillCastCore(
       if ((runtime.waveGeneration ?? 0) !== castGen || enemy.hp.lte(0)) return;
       enemy.freezeTimer = Math.max(enemy.freezeTimer, 1.2);
       enemy.atkTimer += 1.2;
+      enemy.shockTimer = Math.max(enemy.shockTimer ?? 0, 5.0);
       const vuln = enemy.debuffVulnTimer > 0 ? 0.3 : 0;
+      const crit = getEffectiveCrit(save, runtime, stats, enemy, 0.1);
       const hit = calculateDamage(
         decMul(stats.atk, mult),
         enemy.def,
         save.playerLevel,
-        Math.min(0.95, stats.critChance + 0.1),
-        stats.critMult,
+        crit.critChance,
+        crit.critMult,
         vuln,
         Math.min(0.92, stats.penetration + 0.6),
         playerArmorK
       );
+      const dmg = idx === 0 && guardTrueBonus.gt(0) ? decAdd(hit.damage, guardTrueBonus) : hit.damage;
       hitEnemy(
         enemy,
         save,
         runtime,
         stats,
-        hit.damage,
+        dmg,
         hit.isCrit,
         'damage_pop',
-        idx === 0 ? `紫霄神雷 ${formatNum(hit.damage)}` : formatNum(hit.damage),
+        idx === 0 ? `紫霄神雷 ${formatNum(dmg)}` : formatNum(dmg),
         '#c49eff',
-        cb
+        cb,
+        { ...baseHitOpts, shieldBreakMult: Math.max(comboShieldBreak, 1.8) }
       );
     });
-    return true;
-  }
-
-  if (skillId === 'beast_roar') {
+    casted = true;
+  } else if (skillId === 'beast_roar') {
     const mult = decMul(
-      decMul(4.8 + level * 0.44, stats.skillPowerMult),
-      decMin(4.5, stats.petPowerMult)
+      decMul(decMul(4.8 + level * 0.44, stats.skillPowerMult), decMin(4.5, stats.petPowerMult)),
+      castAmp
     );
     const slots = alive.map((e) => e.slotIndex);
-    runtime.petAtkTimer = 0; // 立即重置灵兽攻冷，触发连携爆发
+    runtime.petAtkTimer = 0; // 立即重置全部灵兽独立攻冷，触发连携爆发
+    if (runtime.petAtkTimers) {
+      for (const pid of Object.keys(runtime.petAtkTimers) as PetId[]) {
+        runtime.petAtkTimers[pid] = 0;
+      }
+    }
     cb.onVisual({ type: 'skill_myriad', targetSlots: slots });
     alive.forEach((enemy, idx) => {
       if ((runtime.waveGeneration ?? 0) !== castGen || enemy.hp.lte(0)) return;
       const vuln = enemy.debuffVulnTimer > 0 ? 0.3 : 0;
+      const crit = getEffectiveCrit(save, runtime, stats, enemy);
       const hit = calculateDamage(
         decMul(stats.atk, mult),
         enemy.def,
         save.playerLevel,
-        stats.critChance,
-        stats.critMult,
+        crit.critChance,
+        crit.critMult,
         vuln,
         stats.penetration,
         playerArmorK
       );
+      const dmg = idx === 0 && guardTrueBonus.gt(0) ? decAdd(hit.damage, guardTrueBonus) : hit.damage;
       hitEnemy(
         enemy,
         save,
         runtime,
         stats,
-        hit.damage,
+        dmg,
         hit.isCrit,
         'pet_attack',
-        idx === 0 ? `万兽天啸 ${formatNum(hit.damage)}` : formatNum(hit.damage),
+        idx === 0 ? `万兽天啸 ${formatNum(dmg)}` : formatNum(dmg),
         '#ffe072',
-        cb
+        cb,
+        baseHitOpts
       );
     });
-    return true;
-  }
-
-  if (skillId === 'primordial_slash') {
-    const mult = decMul(7.8 + level * 0.65, stats.skillPowerMult);
+    casted = true;
+  } else if (skillId === 'primordial_slash') {
+    const mult = decMul(decMul(7.8 + level * 0.65, stats.skillPowerMult), castAmp);
     const slots = alive.map((e) => e.slotIndex);
     cb.onVisual({ type: 'skill_star', targetSlots: slots });
     cb.onVisual({ type: 'skill_myriad', targetSlots: slots });
     alive.forEach((enemy, idx) => {
       if ((runtime.waveGeneration ?? 0) !== castGen || enemy.hp.lte(0)) return;
       const vuln = enemy.debuffVulnTimer > 0 ? 0.3 : 0;
+      const crit = getEffectiveCrit(save, runtime, stats, enemy, 0.25);
       const hit = calculateDamage(
         decMul(stats.atk, mult),
         enemy.def,
         save.playerLevel,
-        Math.min(0.98, stats.critChance + 0.25),
-        stats.critMult,
+        crit.critChance,
+        crit.critMult,
         vuln,
         Math.min(0.92, stats.penetration + 0.75),
         playerArmorK
       );
+      const dmg = idx === 0 && guardTrueBonus.gt(0) ? decAdd(hit.damage, guardTrueBonus) : hit.damage;
       hitEnemy(
         enemy,
         save,
         runtime,
         stats,
-        hit.damage,
+        dmg,
         hit.isCrit,
         'damage_pop',
-        idx === 0 ? `鸿蒙开天 ${formatNum(hit.damage)}` : formatNum(hit.damage),
+        idx === 0 ? `鸿蒙开天 ${formatNum(dmg)}` : formatNum(dmg),
         '#94fff6',
-        cb
+        cb,
+        { ...baseHitOpts, sureHit: true, shieldBreakMult: Math.max(comboShieldBreak, 1.8) }
       );
     });
-    return true;
+    casted = true;
   }
 
-  return false;
+  if (!casted) return false;
+  runtime.lastCastSchool = school;
+
+  // 6 大神通连携（后置触发型：三才剑阵 / 星穹雷劫 / 万兽合鸣）
+  if (school === 'sword' && activeCombos.has('three_swords')) {
+    runtime.swordChainCount = (runtime.swordChainCount ?? 0) + 1;
+    if (runtime.swordChainCount >= 3) {
+      runtime.swordChainCount = 0;
+      runtime.swordIntentStacks = Math.min(intentCap, (runtime.swordIntentStacks ?? 0) + 2);
+      comboTriggered = true;
+      if ((runtime.waveGeneration ?? 0) === castGen) {
+        const rem = getAliveEnemies(runtime.enemies);
+        if (rem.length > 0) {
+          cb.onVisual({
+            type: 'combo_proc',
+            targetSlots: rem.map((e) => e.slotIndex),
+            label: '三才剑阵！',
+            color: '#68f0cf',
+          });
+          const volleyMult = decMul(1.8, stats.skillPowerMult);
+          rem.forEach((enemy, idx) => {
+            if ((runtime.waveGeneration ?? 0) !== castGen || enemy.hp.lte(0)) return;
+            const crit = getEffectiveCrit(save, runtime, stats, enemy, 0.12);
+            const vHit = calculateDamage(
+              decMul(stats.atk, volleyMult),
+              enemy.def,
+              save.playerLevel,
+              crit.critChance,
+              crit.critMult,
+              enemy.debuffVulnTimer > 0 ? 0.3 : 0,
+              Math.min(0.92, stats.penetration + 0.2),
+              playerArmorK
+            );
+            hitEnemy(
+              enemy,
+              save,
+              runtime,
+              stats,
+              vHit.damage,
+              vHit.isCrit,
+              'damage_pop',
+              idx === 0 ? `三才剑阵 ${formatNum(vHit.damage)}` : formatNum(vHit.damage),
+              '#68f0cf',
+              cb,
+              { allowProcs: false, procScale: 0.35, sureHit: true }
+            );
+          });
+        }
+      }
+    }
+  }
+
+  if ((school === 'star' || school === 'thunder') && activeCombos.has('star_thunder')) {
+    comboTriggered = true;
+    if ((runtime.waveGeneration ?? 0) === castGen) {
+      const rem = getAliveEnemies(runtime.enemies);
+      if (rem.length > 0) {
+        cb.onVisual({
+          type: 'combo_proc',
+          targetSlots: rem.map((e) => e.slotIndex),
+          label: '星穹雷劫！',
+          color: '#ffe072',
+        });
+        const boltMult = decMul(1.1, stats.skillPowerMult);
+        rem.forEach((enemy, idx) => {
+          if ((runtime.waveGeneration ?? 0) !== castGen || enemy.hp.lte(0)) return;
+          const crit = getEffectiveCrit(save, runtime, stats, enemy, 0.1);
+          const bHit = calculateDamage(
+            decMul(stats.atk, boltMult),
+            enemy.def,
+            save.playerLevel,
+            crit.critChance,
+            crit.critMult,
+            enemy.debuffVulnTimer > 0 ? 0.3 : 0,
+            Math.min(0.92, stats.penetration + 0.3),
+            playerArmorK
+          );
+          hitEnemy(
+            enemy,
+            save,
+            runtime,
+            stats,
+            bHit.damage,
+            bHit.isCrit,
+            'damage_pop',
+            idx === 0 ? `星穹雷劫 ${formatNum(bHit.damage)}` : formatNum(bHit.damage),
+            '#ffe072',
+            cb,
+            { allowProcs: false, procScale: 0.35, sureHit: true, shieldBreakMult: 1.6 }
+          );
+        });
+      }
+    }
+  }
+
+  if (
+    skillId === 'beast_roar' &&
+    activeCombos.has('beast_echo') &&
+    stats.daoHeart !== 'lone_sword' &&
+    (runtime.waveGeneration ?? 0) === castGen
+  ) {
+    comboTriggered = true;
+    const rem = getAliveEnemies(runtime.enemies);
+    if (rem.length > 0) {
+      cb.onVisual({
+        type: 'combo_proc',
+        targetSlots: rem.map((e) => e.slotIndex),
+        label: '万兽合鸣！',
+        color: '#7ef5a8',
+      });
+      executeActivePetsAttack(save, runtime, stats, cb, 1.0, '合鸣');
+    }
+  }
+
+  // 鸿蒙套装 4/6 件：触发任意神通连携或五行克制时追加 +25% / +55% 鸿蒙共振爆发
+  const hmTier = getSetTier(stats, 'hongmeng');
+  if (hmTier >= 4 && (runtime.waveGeneration ?? 0) === castGen) {
+    const rem = getAliveEnemies(runtime.enemies);
+    const hasElemSyn = rem.some((e) => e.element && doesElementCounter(stats.mainRoot, e.element));
+    if (rem.length > 0 && (comboTriggered || hasElemSyn)) {
+      const hmMult = decMul(hmTier >= 6 ? 0.55 : 0.25, stats.skillPowerMult);
+      rem.slice(0, 3).forEach((enemy, idx) => {
+        if ((runtime.waveGeneration ?? 0) !== castGen || enemy.hp.lte(0)) return;
+        const crit = getEffectiveCrit(save, runtime, stats, enemy);
+        const hHit = calculateDamage(
+          decMul(stats.atk, hmMult),
+          enemy.def,
+          save.playerLevel,
+          crit.critChance,
+          crit.critMult,
+          enemy.debuffVulnTimer > 0 ? 0.3 : 0,
+          Math.min(0.92, stats.penetration + 0.25),
+          playerArmorK
+        );
+        hitEnemy(
+          enemy,
+          save,
+          runtime,
+          stats,
+          hHit.damage,
+          hHit.isCrit,
+          'damage_pop',
+          idx === 0 ? `鸿蒙共振 ${formatNum(hHit.damage)}` : formatNum(hHit.damage),
+          '#a8fff8',
+          cb,
+          { allowProcs: false, procScale: 0.3, sureHit: true }
+        );
+      });
+    }
+  }
+
+  return true;
+}
+
+function triggerIronAegisReflect(
+  shieldSnapshot: Decimal,
+  save: SaveData,
+  runtime: RuntimeState,
+  stats: ComputedStats,
+  cb: TickCallbacks
+): void {
+  if (stats.daoHeart !== 'iron_aegis' || runtime.playerHp.lte(0)) return;
+  const startGen = runtime.waveGeneration ?? 0;
+  const alive = getAliveEnemies(runtime.enemies);
+  if (alive.length === 0) return;
+  const aegisDmg = decMax(
+    1,
+    decRound(decAdd(decMul(stats.maxHp, 0.18), decMul(shieldSnapshot, 0.35)))
+  );
+  alive.forEach((e, idx) => {
+    if ((runtime.waveGeneration ?? 0) !== startGen || e.hp.lte(0)) return;
+    hitEnemy(
+      e,
+      save,
+      runtime,
+      stats,
+      aegisDmg,
+      false,
+      'player_slash',
+      idx === 0 ? `玄甲震荡 ${formatNum(aegisDmg)}` : formatNum(aegisDmg),
+      '#b684e8',
+      cb,
+      { allowProcs: false, isReflect: true, sureHit: true, procScale: 0.25 }
+    );
+  });
+}
+
+function handlePlayerDefeat(
+  save: SaveData,
+  runtime: RuntimeState,
+  stats: ComputedStats,
+  cb: TickCallbacks
+): void {
+  if (runtime.activeChallenge || runtime.activeTowerStage !== null) {
+    const ch = runtime.activeChallenge;
+    const modeLabel = ch
+      ? ch.mode === 'tower'
+        ? `镇妖塔第 ${ch.stage} 重`
+        : ch.mode === 'herb'
+          ? `灵药秘境第 ${ch.stage} 阶`
+          : ch.mode === 'sword'
+            ? `古剑试炼第 ${ch.stage} 碑`
+            : `洪荒猎场第 ${ch.stage} 阶`
+      : `镇妖塔第 ${runtime.activeTowerStage} 重`;
+    runtime.activeTowerStage = null;
+    runtime.activeChallenge = null;
+    save.wave = 1;
+    runtime.recoveringTimer = 1.6;
+    cb.onLog(`不敌${modeLabel}，退回第 ${save.floor} 层调息`, 'system');
+    return;
+  }
+  runtime.recoveringTimer = RECOVER_DURATION;
+  const wasBoss = runtime.enemies.some((e) => e.isBoss);
+  const prevFloor = save.floor;
+  save.autoAdvance = false;
+  runtime.floorTransitionTimer = 0;
+  runtime.floorTransitionMode = undefined;
+  runtime.lastLeapDelta = undefined;
+  if (prevFloor > 1) {
+    const retreat = Math.max(1, computeSmartRetreatDelta(save, stats));
+    save.floor = Math.max(1, prevFloor - retreat);
+    cb.onStatsDirty?.();
+    const canBossRushSafe =
+      Boolean(save.bossRush) &&
+      (save.floor > 1 || estimateFloorReadiness(1, save, stats) >= 1.25);
+    save.wave = canBossRushSafe ? 5 : 1;
+    if (retreat >= 10) {
+      cb.onLog(`战力差距较大，智能回退 ${retreat} 层至第 ${save.floor} 层稳健挂机`, 'system');
+    } else if (wasBoss) {
+      cb.onLog(`不敌妖王，退守第 ${save.floor} 层稳健挂机`, 'system');
+    } else {
+      cb.onLog(`气血耗尽，退守第 ${save.floor} 层稳健挂机`, 'system');
+    }
+  } else {
+    // 已在第 1 层无法再退：强制回第 1 波小怪，杜绝直挑妖王在第 1 层死循环
+    save.wave = 1;
+    cb.onLog(
+      wasBoss && save.bossRush
+        ? `不敌第 1 层妖王，调息后切回小怪波次积攒实力`
+        : `气血耗尽，调息后再战第 1 层`,
+      'system'
+    );
+  }
 }
 
 export function stepCombat(
@@ -2386,11 +3212,115 @@ export function stepCombat(
   if ((runtime.fireShieldCd ?? 0) > 0) {
     runtime.fireShieldCd = Math.max(0, (runtime.fireShieldCd ?? 0) - dt);
   }
+  if ((runtime.bloodFuryTimer ?? 0) > 0) {
+    runtime.bloodFuryTimer = Math.max(0, (runtime.bloodFuryTimer ?? 0) - dt);
+    if (runtime.bloodFuryTimer <= 0) {
+      runtime.bloodFuryStacks = 0;
+    }
+  }
+  if ((runtime.qilinBlessTimer ?? 0) > 0) {
+    runtime.qilinBlessTimer = Math.max(0, (runtime.qilinBlessTimer ?? 0) - dt);
+  }
+  if ((runtime.myriadEchoCd ?? 0) > 0) {
+    runtime.myriadEchoCd = Math.max(0, (runtime.myriadEchoCd ?? 0) - dt);
+  }
 
+  // 太虚套装 4/6 件：战斗中每秒回复 2% / 4% 最大气血
+  const taixuTier = getSetTier(stats, 'taixu');
+  if (taixuTier >= 4 && runtime.playerHp.gt(0)) {
+    const regenPct = taixuTier >= 6 ? 0.04 : 0.02;
+    applyPlayerHeal(runtime, stats, decRound(decMul(stats.maxHp, regenPct * dt)));
+  }
+
+  const preTickGen = runtime.waveGeneration ?? 0;
   for (const e of aliveList) {
+    if ((runtime.waveGeneration ?? 0) !== preTickGen) return;
+    if (e.hp.lte(0)) continue;
     if (e.debuffVulnTimer > 0) e.debuffVulnTimer = Math.max(0, e.debuffVulnTimer - dt);
     if (e.freezeTimer > 0) e.freezeTimer = Math.max(0, e.freezeTimer - dt);
     if ((e.woodMarkTimer ?? 0) > 0) e.woodMarkTimer = Math.max(0, (e.woodMarkTimer ?? 0) - dt);
+    if ((e.shockTimer ?? 0) > 0) e.shockTimer = Math.max(0, (e.shockTimer ?? 0) - dt);
+    if ((e.shieldBrokenTimer ?? 0) > 0) {
+      e.shieldBrokenTimer = Math.max(0, (e.shieldBrokenTimer ?? 0) - dt);
+    }
+
+    // 妖王词缀【玄罡护盾】：破盾瘫痪结束后每 12s 重凝 22% 最大气血护盾
+    if (e.traits?.includes('aegis_shield') && (e.shield ?? ZERO).lte(0) && (e.shieldBrokenTimer ?? 0) <= 0) {
+      e.shieldRegenTimer = (e.shieldRegenTimer ?? 12) - dt;
+      if (e.shieldRegenTimer <= 0) {
+        e.shieldRegenTimer = 12;
+        const regen = decMax(1, decRound(decMul(e.maxHp, 0.22)));
+        e.maxShield = e.maxShield && e.maxShield.gt(0) ? e.maxShield : regen;
+        e.shield = decMin(e.maxShield, regen);
+        cb.onVisual({
+          type: 'boss_trait_proc',
+          targetSlot: e.slotIndex,
+          label: '玄甲重凝',
+          color: '#6bb8f0',
+        });
+      }
+    }
+
+    // 妖王词缀【妖雾遁形】：每 9s 获得 4s 妖雾闪避态
+    if (e.traits?.includes('mist_evade')) {
+      if ((e.mistActiveTimer ?? 0) > 0) {
+        e.mistActiveTimer = Math.max(0, (e.mistActiveTimer ?? 0) - dt);
+      } else {
+        e.mistTimer = (e.mistTimer ?? 9) - dt;
+        if (e.mistTimer <= 0) {
+          e.mistTimer = 9;
+          e.mistActiveTimer = 4;
+          cb.onVisual({
+            type: 'boss_trait_proc',
+            targetSlot: e.slotIndex,
+            label: '妖雾遁形',
+            color: '#7ef2d4',
+          });
+        }
+      }
+    }
+
+    // 妖王词缀【血怒狂暴】：气血 < 40% 触发嗜血狂潮
+    if (
+      e.traits?.includes('frenzy') &&
+      !e.frenzyActive &&
+      decRatio(e.hp, decMax(1, e.maxHp)) < 0.4
+    ) {
+      e.frenzyActive = true;
+      cb.onVisual({
+        type: 'boss_trait_proc',
+        targetSlot: e.slotIndex,
+        label: '嗜血狂潮！',
+        color: '#ff5e78',
+      });
+    }
+
+    // 灼烧 DoT：每秒结算一次灼烧伤害
+    if ((e.burnTimer ?? 0) > 0 && e.hp.gt(0)) {
+      const prevSec = Math.floor(e.burnTimer!);
+      e.burnTimer = Math.max(0, e.burnTimer! - dt);
+      const nextSec = Math.floor(e.burnTimer);
+      if (nextSec < prevSec || e.burnTimer <= 0) {
+        const burnDmg = decMax(
+          1,
+          e.burnPower ? safeDec(e.burnPower, 1) : decRound(decMul(stats.atk, 0.55))
+        );
+        hitEnemy(
+          e,
+          save,
+          runtime,
+          stats,
+          burnDmg,
+          false,
+          'damage_pop',
+          `灼烧 ${formatNum(burnDmg)}`,
+          '#ff8a5c',
+          cb,
+          { allowProcs: false, isDot: true, sureHit: true, procScale: 0.2 }
+        );
+        if ((runtime.waveGeneration ?? 0) !== preTickGen) return;
+      }
+    }
   }
 
   const hasBoss = aliveList.some((e) => e.isBoss);
@@ -2454,10 +3384,18 @@ export function stepCombat(
   const tickGen = runtime.waveGeneration ?? 0;
 
   // 自动释放已装配的主动神通（0.5s 轮转节拍，避免开场同帧齐爆秒怪）
+  const activeCombosNow = new Set(stats.activeSkillComboIds);
   runtime.skillAutoCastTimer = Math.max(0, (runtime.skillAutoCastTimer ?? 0) - dt);
   if (runtime.skillAutoCastTimer <= 0) {
     for (const skId of save.equippedSkills) {
-      if (skId === 'lotus_guard' && decRatio(runtime.playerHp, stats.maxHp) >= 0.75) {
+      if (
+        skId === 'lotus_guard' &&
+        decRatio(runtime.playerHp, stats.maxHp) >= 0.75 &&
+        !(
+          (activeCombosNow.has('guard_empower') || stats.daoHeart === 'iron_aegis') &&
+          runtime.playerShield.lt(decMul(stats.maxHp, 0.5))
+        )
+      ) {
         continue;
       }
       if (tryCastSkill(skId, save, runtime, stats, cb)) {
@@ -2471,19 +3409,26 @@ export function stepCombat(
   const combatFloor = getActiveCombatFloor(save, runtime);
   const playerArmorK = getArmorKMult(combatFloor);
 
-  // 玩家普攻 + 连击
+  // 玩家普攻 + 连击 + 青莲 4/6 件剑影 + 万兽代战减兽冷
   runtime.playerAtkTimer -= dt;
   const primary = getPrimaryEnemy(runtime.enemies);
   if (runtime.playerAtkTimer <= 0 && primary) {
     const atkGen = runtime.waveGeneration ?? 0;
-    runtime.playerAtkTimer = 1 / stats.atkSpeed;
+    const lotusSpeedBonus =
+      runtime.playerShield.gt(0)
+        ? (getSkillAwakening('lotus_guard', save.skills.lotus_guard ?? 0).flags.shieldSpeedBonus ?? 0)
+        : 0;
+    runtime.playerAtkTimer = 1 / (stats.atkSpeed * (1 + lotusSpeedBonus));
     const vuln = primary.debuffVulnTimer > 0 ? 0.3 : 0;
+    const baseAtkRaw =
+      stats.daoHeart === 'beast_lord' ? decMul(stats.atk, 0.45) : stats.atk;
+    const crit = getEffectiveCrit(save, runtime, stats, primary);
     const hit = calculateDamage(
-      stats.atk,
+      baseAtkRaw,
       primary.def,
       save.playerLevel,
-      stats.critChance,
-      stats.critMult,
+      crit.critChance,
+      crit.critMult,
       vuln,
       stats.penetration,
       playerArmorK
@@ -2492,15 +3437,62 @@ export function stepCombat(
       isSwordHit: true,
     });
 
+    // 万兽代战：每次普攻缩减全部出战灵兽独立攻冷 0.25s
+    if (stats.daoHeart === 'beast_lord' && runtime.petAtkTimers) {
+      for (const pid of getActivePetList(save, stats)) {
+        if (runtime.petAtkTimers[pid] !== undefined) {
+          runtime.petAtkTimers[pid] = Math.max(0, (runtime.petAtkTimers[pid] ?? 0) - 0.25);
+        }
+      }
+    }
+
+    // 青莲套装 4/6 件：每第 4 次普攻召唤青莲剑影追加斩击
+    const qlTier = getSetTier(stats, 'qinglian');
+    if (qlTier >= 4) {
+      runtime.qinglianHitCount = (runtime.qinglianHitCount ?? 0) + 1;
+      if (runtime.qinglianHitCount >= 4) {
+        runtime.qinglianHitCount = 0;
+        const qlTarget =
+          (runtime.waveGeneration ?? 0) === atkGen ? getPrimaryEnemy(runtime.enemies) : null;
+        if (qlTarget) {
+          const qCrit = getEffectiveCrit(save, runtime, stats, qlTarget);
+          const qlHit = calculateDamage(
+            decMul(stats.atk, qlTier >= 6 ? 1.35 : 0.95),
+            qlTarget.def,
+            save.playerLevel,
+            qCrit.critChance,
+            qCrit.critMult,
+            qlTarget.debuffVulnTimer > 0 ? 0.3 : 0,
+            stats.penetration,
+            playerArmorK
+          );
+          hitEnemy(
+            qlTarget,
+            save,
+            runtime,
+            stats,
+            qlHit.damage,
+            qlHit.isCrit,
+            'player_combo',
+            `青莲剑影 ${formatNum(qlHit.damage)}`,
+            '#68f0cf',
+            cb,
+            { isSwordHit: true, sureHit: qlTier >= 6, procScale: 0.35 }
+          );
+        }
+      }
+    }
+
     const comboTarget = (runtime.waveGeneration ?? 0) === atkGen ? getPrimaryEnemy(runtime.enemies) : null;
     if (comboTarget && Math.random() < stats.comboChance) {
       const cVuln = comboTarget.debuffVulnTimer > 0 ? 0.3 : 0;
+      const cCrit = getEffectiveCrit(save, runtime, stats, comboTarget);
       const comboHit = calculateDamage(
-        decMul(stats.atk, 0.72),
+        decMul(baseAtkRaw, 0.72),
         comboTarget.def,
         save.playerLevel,
-        stats.critChance,
-        stats.critMult,
+        cCrit.critChance,
+        cCrit.critMult,
         cVuln,
         stats.penetration,
         playerArmorK
@@ -2516,23 +3508,24 @@ export function stepCombat(
         `连击 ${formatNum(comboHit.damage)}`,
         undefined,
         cb,
-        { isSwordHit: true, procScale: 0.35 }
+        { isSwordHit: true, sureHit: true, procScale: 0.35 }
       );
       if ((runtime.waveGeneration ?? 0) === atkGen) {
         triggerMetalWaterFlow(save, runtime, stats, cb);
       }
     }
 
-    // 道果星图基石【剑影分光】：普攻概率额外追击飞剑
+    // 道果星图基石【剑影分光】+ 孤剑无兽追加飞剑
     const extraTarget = (runtime.waveGeneration ?? 0) === atkGen ? getPrimaryEnemy(runtime.enemies) : null;
     if (extraTarget && stats.extraSlashChance > 0 && Math.random() < stats.extraSlashChance) {
       const eVuln = extraTarget.debuffVulnTimer > 0 ? 0.3 : 0;
+      const eCrit = getEffectiveCrit(save, runtime, stats, extraTarget);
       const extraHit = calculateDamage(
-        decMul(stats.atk, 0.85),
+        decMul(baseAtkRaw, 0.85),
         extraTarget.def,
         save.playerLevel,
-        stats.critChance,
-        stats.critMult,
+        eCrit.critChance,
+        eCrit.critMult,
         eVuln,
         stats.penetration,
         playerArmorK
@@ -2548,7 +3541,7 @@ export function stepCombat(
         `剑影 ${formatNum(extraHit.damage)}`,
         '#68f0cf',
         cb,
-        { isSwordHit: true, procScale: 0.35 }
+        { isSwordHit: true, sureHit: true, procScale: 0.35 }
       );
       if ((runtime.waveGeneration ?? 0) === atkGen) {
         triggerMetalWaterFlow(save, runtime, stats, cb);
@@ -2557,29 +3550,142 @@ export function stepCombat(
   }
   if ((runtime.waveGeneration ?? 0) !== tickGen) return;
 
-  // 出战灵兽协战（支持多灵兽同时出战 + 御兽星域兽灵减冷）
-  const activePetList =
-    save.activePets && save.activePets.length > 0
-      ? save.activePets.filter((id) => (save.pets[id] ?? 0) > 0)
-      : save.activePet && (save.pets[save.activePet] ?? 0) > 0
-        ? [save.activePet]
-        : [];
+  // 出战灵兽独立攻冷计时 + 10 兽专属战术效果 + 四象天阵合击（孤剑无兽封印灵兽）
+  const activePetList = getActivePetList(save, stats);
   if (activePetList.length > 0 && getAliveEnemies(runtime.enemies).length > 0) {
-    const leadMeta = PETS[activePetList[0]];
-    runtime.petAtkTimer -= dt;
-    if (runtime.petAtkTimer <= 0) {
-      runtime.petAtkTimer = Math.max(1.1, leadMeta.attackInterval * (1 - stats.petSpeedBoost));
-      executeActivePetsAttack(save, runtime, stats, cb, 1);
+    if (!runtime.petAtkTimers) runtime.petAtkTimers = {};
+    let minPetTimer = Infinity;
+    for (let i = 0; i < activePetList.length; i += 1) {
+      if ((runtime.waveGeneration ?? 0) !== tickGen) return;
+      if (getAliveEnemies(runtime.enemies).length === 0) break;
+      const pid = activePetList[i];
+      const interval = Math.max(0.85, PETS[pid].attackInterval * (1 - stats.petSpeedBoost));
+      if (runtime.petAtkTimers[pid] === undefined) {
+        runtime.petAtkTimers[pid] = Math.min(interval, 0.55 + i * 0.35);
+      }
+      runtime.petAtkTimers[pid] = (runtime.petAtkTimers[pid] ?? interval) - dt;
+      if ((runtime.petAtkTimers[pid] ?? 0) <= 0) {
+        runtime.petAtkTimers[pid] = interval;
+        executeSinglePetAttack(pid, save, runtime, stats, cb, 1);
+      }
+      if ((runtime.petAtkTimers[pid] ?? interval) < minPetTimer) {
+        minPetTimer = runtime.petAtkTimers[pid] ?? interval;
+      }
+    }
+    if (Number.isFinite(minPetTimer)) {
+      runtime.petAtkTimer = Math.max(0, minPetTimer);
+    }
+
+    // 四象天阵（four_beasts_4）：每 6s 降临四象镇天合击轰击全场
+    if (stats.petBondFourBeasts && (runtime.waveGeneration ?? 0) === tickGen) {
+      runtime.fourBeastsTimer = (runtime.fourBeastsTimer ?? 6) - dt;
+      if (runtime.fourBeastsTimer <= 0) {
+        runtime.fourBeastsTimer = 6;
+        const targets = getAliveEnemies(runtime.enemies);
+        if (targets.length > 0) {
+          cb.onVisual({
+            type: 'combo_proc',
+            targetSlots: targets.map((e) => e.slotIndex),
+            label: '四象镇天合击！',
+            color: '#ffe072',
+          });
+          const fbMult = decMul(2.4, decMin(6, stats.petPowerMult));
+          targets.forEach((t, idx) => {
+            if ((runtime.waveGeneration ?? 0) !== tickGen || t.hp.lte(0)) return;
+            const crit = getEffectiveCrit(save, runtime, stats, t, 0.15);
+            const fbHit = calculateDamage(
+              decMul(stats.atk, fbMult),
+              t.def,
+              save.playerLevel,
+              crit.critChance,
+              crit.critMult,
+              t.debuffVulnTimer > 0 ? 0.3 : 0,
+              Math.min(0.92, stats.penetration + 0.25),
+              playerArmorK
+            );
+            hitEnemy(
+              t,
+              save,
+              runtime,
+              stats,
+              fbHit.damage,
+              fbHit.isCrit,
+              'pet_attack',
+              idx === 0 ? `四象天阵 ${formatNum(fbHit.damage)}` : formatNum(fbHit.damage),
+              '#ffe072',
+              cb,
+              { allowProcs: false, isPetHit: true, procScale: 0.45, sureHit: true, shieldBreakMult: 2.2 }
+            );
+          });
+        }
+      }
     }
   }
   if ((runtime.waveGeneration ?? 0) !== tickGen) return;
 
   // 1vN 多怪轮番进攻（玩家护体采用同量纲比值缓和模型，永不在高层归零）
   const playerDefKRef = getPlayerDefReferenceK(combatFloor);
+  const flameLv = save.skills.flame_ring ?? 0;
   for (const enemy of getAliveEnemies(runtime.enemies)) {
     if ((runtime.waveGeneration ?? 0) !== tickGen) return;
     if (enemy.hp.lte(0)) continue;
-    enemy.atkTimer -= dt;
+
+    // 妖王词缀【心魔幻象】：每 6s 释放一次 1.45× 攻击的心魔剑气
+    if (enemy.traits?.includes('heart_demon')) {
+      enemy.mirrorSkillTimer = (enemy.mirrorSkillTimer ?? 6) - dt;
+      if (enemy.mirrorSkillTimer <= 0 && enemy.freezeTimer <= 0) {
+        enemy.mirrorSkillTimer = 6;
+        const mHit = calculateDamage(
+          decMul(enemy.atk, 1.45),
+          stats.def,
+          enemy.level,
+          0.18,
+          1.5,
+          0,
+          0.2,
+          1,
+          true,
+          playerDefKRef
+        );
+        let mRem = decMax(1, decRound(decMul(mHit.damage, 1 - stats.dmgReduce)));
+        let mShieldAbsorbed: Decimal = ZERO;
+        const mPrevShield = runtime.playerShield;
+        if (runtime.playerShield.gt(0)) {
+          mShieldAbsorbed = decMin(runtime.playerShield, mRem);
+          runtime.playerShield = decSub(runtime.playerShield, mShieldAbsorbed);
+          mRem = decSub(mRem, mShieldAbsorbed);
+        }
+        if (mRem.gt(0)) {
+          runtime.playerHp = decSub(runtime.playerHp, mRem);
+        }
+        cb.onVisual({
+          type: 'boss_trait_proc',
+          targetSlot: enemy.slotIndex,
+          value: mRem,
+          label: '心魔剑气',
+          color: '#ff70a6',
+        });
+        if (mShieldAbsorbed.gt(0) && runtime.playerHp.gt(0)) {
+          triggerIronAegisReflect(mPrevShield, save, runtime, stats, cb);
+          if ((runtime.waveGeneration ?? 0) !== tickGen) return;
+        }
+        if (runtime.playerHp.lte(0)) {
+          handlePlayerDefeat(save, runtime, stats, cb);
+          return;
+        }
+      }
+    }
+
+    // 嗜血狂潮加速与增攻（冰封期间压制狂暴，红莲业火 Lv.600+ 灼烧压制 50%）
+    let frenzySpeedMult = 1;
+    let frenzyAtkMult = 1;
+    if (enemy.frenzyActive && enemy.freezeTimer <= 0) {
+      const dampen = (enemy.burnTimer ?? 0) > 0 && flameLv >= 600 ? 0.5 : 1;
+      frenzySpeedMult = 1 + 0.45 * dampen;
+      frenzyAtkMult = 1 + 0.35 * dampen;
+    }
+
+    enemy.atkTimer -= dt * frenzySpeedMult;
     if (enemy.atkTimer <= 0) {
       enemy.atkTimer = enemy.atkInterval;
       if (Math.random() < stats.dodgeChance) {
@@ -2591,7 +3697,7 @@ export function stepCombat(
 
       const isHeavyBossBlow = enemy.isBoss && Math.random() < 0.28;
       const hit = calculateDamage(
-        decMul(enemy.atk, isHeavyBossBlow ? 1.55 : 1),
+        decMul(enemy.atk, (isHeavyBossBlow ? 1.55 : 1) * frenzyAtkMult),
         stats.def,
         enemy.level,
         enemy.isBoss ? 0.15 : 0.06,
@@ -2609,10 +3715,12 @@ export function stepCombat(
         shieldGainAfterHit = decRound(decMul(remaining, stats.setShieldOnHitPct));
         remaining = decMax(1, decSub(remaining, shieldGainAfterHit));
       }
+      const prevShield = runtime.playerShield;
+      let shieldAbsorbed: Decimal = ZERO;
       if (runtime.playerShield.gt(0)) {
-        const absorbed = decMin(runtime.playerShield, remaining);
-        runtime.playerShield = decSub(runtime.playerShield, absorbed);
-        remaining = decSub(remaining, absorbed);
+        shieldAbsorbed = decMin(runtime.playerShield, remaining);
+        runtime.playerShield = decSub(runtime.playerShield, shieldAbsorbed);
+        remaining = decSub(remaining, shieldAbsorbed);
       }
       if (remaining.gt(0)) {
         runtime.playerHp = decSub(runtime.playerHp, remaining);
@@ -2628,8 +3736,15 @@ export function stepCombat(
         label: isHeavyBossBlow ? `重击 -${formatNum(remaining)}` : undefined,
       });
 
+      // 玄甲不动道心：护盾承伤时震荡全场造成 18% 最大气血 + 35% 护盾真伤
+      if (shieldAbsorbed.gt(0) && runtime.playerHp.gt(0)) {
+        triggerIronAegisReflect(prevShield, save, runtime, stats, cb);
+        if ((runtime.waveGeneration ?? 0) !== tickGen) return;
+      }
+
       // 五行相生·土生金【山岳淬锋】：受击回敬必中破甲金锋反斩
       triggerEarthMetalCounter(enemy, save, runtime, stats, cb);
+      if ((runtime.waveGeneration ?? 0) !== tickGen) return;
 
       if (stats.setReflectPct > 0 && runtime.playerHp.gt(0) && enemy.hp.gt(0)) {
         const refDmg = decMin(
@@ -2647,60 +3762,12 @@ export function stepCombat(
         });
         if (enemy.hp.lte(0)) {
           handleSingleEnemyKill(enemy, save, runtime, stats, cb);
+          if ((runtime.waveGeneration ?? 0) !== tickGen) return;
         }
       }
 
       if (runtime.playerHp.lte(0)) {
-        if (runtime.activeChallenge || runtime.activeTowerStage !== null) {
-          const ch = runtime.activeChallenge;
-          const modeLabel = ch
-            ? ch.mode === 'tower'
-              ? `镇妖塔第 ${ch.stage} 重`
-              : ch.mode === 'herb'
-                ? `灵药秘境第 ${ch.stage} 阶`
-                : ch.mode === 'sword'
-                  ? `古剑试炼第 ${ch.stage} 碑`
-                  : `洪荒猎场第 ${ch.stage} 阶`
-            : `镇妖塔第 ${runtime.activeTowerStage} 重`;
-          runtime.activeTowerStage = null;
-          runtime.activeChallenge = null;
-          save.wave = 1;
-          runtime.recoveringTimer = 1.6;
-          cb.onLog(`不敌${modeLabel}，退回第 ${save.floor} 层调息`, 'system');
-          return;
-        }
-        runtime.recoveringTimer = RECOVER_DURATION;
-        const wasBoss = runtime.enemies.some((e) => e.isBoss);
-        const prevFloor = save.floor;
-        save.autoAdvance = false;
-        runtime.floorTransitionTimer = 0;
-        runtime.floorTransitionMode = undefined;
-        runtime.lastLeapDelta = undefined;
-        if (prevFloor > 1) {
-          const retreat = Math.max(1, computeSmartRetreatDelta(save, stats));
-          save.floor = Math.max(1, prevFloor - retreat);
-          cb.onStatsDirty?.();
-          const canBossRushSafe =
-            Boolean(save.bossRush) &&
-            (save.floor > 1 || estimateFloorReadiness(1, save, stats) >= 1.25);
-          save.wave = canBossRushSafe ? 5 : 1;
-          if (retreat >= 10) {
-            cb.onLog(`战力差距较大，智能回退 ${retreat} 层至第 ${save.floor} 层稳健挂机`, 'system');
-          } else if (wasBoss) {
-            cb.onLog(`不敌妖王，退守第 ${save.floor} 层稳健挂机`, 'system');
-          } else {
-            cb.onLog(`气血耗尽，退守第 ${save.floor} 层稳健挂机`, 'system');
-          }
-        } else {
-          // 已在第 1 层无法再退：强制回第 1 波小怪，杜绝直挑妖王在第 1 层死循环
-          save.wave = 1;
-          cb.onLog(
-            wasBoss && save.bossRush
-              ? `不敌第 1 层妖王，调息后切回小怪波次积攒实力`
-              : `气血耗尽，调息后再战第 1 层`,
-            'system'
-          );
-        }
+        handlePlayerDefeat(save, runtime, stats, cb);
         return;
       }
     }

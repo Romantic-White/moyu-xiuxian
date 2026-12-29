@@ -1,5 +1,6 @@
 import { ACHIEVEMENT_ORDER, PLAYER_SKIN_ORDER } from './achievements';
 import { UNIQUE_BESTIARY_ENTRIES } from './bestiary';
+import { DAO_HEART_ORDER, LOADOUT_PRESET_ORDER } from './builds';
 import {
   ACTIVE_SKILL_ORDER,
   ELEMENT_ROOT_ORDER,
@@ -14,10 +15,12 @@ import { evaluateItemScore } from './stats';
 import { TALENT_TREE } from './talents';
 import type {
   ActiveSkillId,
+  DaoHeartId,
   ElementRootId,
   EquipSlot,
   EquipmentItem,
   GearSetId,
+  LoadoutPreset,
   NumberFormatMode,
   PetId,
   PlayerSkinId,
@@ -492,6 +495,10 @@ export function encodeCompactSaveV6(save: SaveData): string {
     save.highestTribulationStage ?? save.tribulationStage ?? 0,
     save.ascensionBracketUsed ?? 0,
     save.ascensionBracketFloor ?? save.ascensionBestFloor ?? 0,
+    Math.max(0, DAO_HEART_ORDER.indexOf(save.daoHeart ?? 'none')),
+    Math.max(0, LOADOUT_PRESET_ORDER.indexOf(save.loadoutPreset ?? 'balanced')),
+    Math.max(0, Math.floor(save.stealthSeconds ?? 0)),
+    Math.max(0, Math.floor(save.stealthActions ?? 0)),
   ];
 
   const slotEnh = trimTrailingZeros(SLOT_ORDER.map((s) => save.slotEnhance[s] ?? 0));
@@ -678,6 +685,18 @@ export function decodeCompactSaveV6(codeBody: string): Record<string, unknown> |
 
     const lastSavedSec = Number(core[30]) || Math.floor(Date.now() / 1000);
     const createdSec = Number(core[31]) || lastSavedSec;
+    const daoHeartIdx = core.length > 37 ? Number(core[37]) : 0;
+    const daoHeart: DaoHeartId =
+      Number.isInteger(daoHeartIdx) && daoHeartIdx >= 0 && daoHeartIdx < DAO_HEART_ORDER.length
+        ? DAO_HEART_ORDER[daoHeartIdx]
+        : 'none';
+    const presetIdx = core.length > 38 ? Number(core[38]) : 0;
+    const loadoutPreset: LoadoutPreset =
+      Number.isInteger(presetIdx) && presetIdx >= 0 && presetIdx < LOADOUT_PRESET_ORDER.length
+        ? LOADOUT_PRESET_ORDER[presetIdx]
+        : 'balanced';
+    const stealthSeconds = core.length > 39 ? Math.max(0, Math.floor(Number(core[39]) || 0)) : 0;
+    const stealthActions = core.length > 40 ? Math.max(0, Math.floor(Number(core[40]) || 0)) : 0;
 
     return {
       version: (flags & 512) ? 6 : 5,
@@ -747,6 +766,10 @@ export function decodeCompactSaveV6(codeBody: string): Record<string, unknown> |
       unlockedSkins,
       achievements,
       redeemedCodes,
+      daoHeart,
+      loadoutPreset,
+      stealthSeconds,
+      stealthActions,
     };
   } catch {
     return null;

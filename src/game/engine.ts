@@ -2,6 +2,12 @@ import { formatDuration, formatMult, formatNum, setNumberFormatMode } from '../u
 import { evaluateAchievementsAndSkins, getPlayerSkin, PLAYER_SKINS } from './achievements';
 import { SoundSynth } from './audio';
 import {
+  DAO_HEARTS,
+  isValidDaoHeart,
+  isValidLoadoutPreset,
+  LOADOUT_PRESETS,
+} from './builds';
+import {
   addItemToBagOrSalvage,
   BOSS_TIME_LIMIT,
   calcAscensionStartFloor,
@@ -109,10 +115,12 @@ import type {
   ChallengeMode,
   CombatLogEntry,
   ComputedStats,
+  DaoHeartId,
   ElementRootId,
   EquipSlot,
   EquipmentItem,
   GearSetId,
+  LoadoutPreset,
   NumberFormatMode,
   PetId,
   PillId,
@@ -166,6 +174,7 @@ export class GameEngine {
   private hiddenMonoAt: number | null = null;
   private intervalId: number | null = null;
   private disguised = false;
+  private stealthSessionSec = 0;
   private stoneAvgCache = new Map<
     string,
     { stateSig: string; val: number; minBudget: Decimal; nextBudget: Decimal | null }
@@ -452,6 +461,12 @@ export class GameEngine {
       }
     } else if (ev.type === 'breakthrough_fail') {
       this.sound.playBreakthroughFail();
+    } else if (ev.type === 'combo_proc') {
+      this.sound.playStar();
+    } else if (ev.type === 'shield_break') {
+      this.sound.playUiForge();
+    } else if (ev.type === 'boss_trait_proc') {
+      this.sound.playBossAppear();
     }
 
     if (this.disguised) return;
@@ -459,9 +474,25 @@ export class GameEngine {
   }
 
   setDisguised(disguised: boolean): void {
+    const wasDisguised = this.disguised;
     this.disguised = disguised;
+    this.runtime.stealthActive = disguised;
     this.sound.setSuppressed(disguised);
-    if (!disguised) {
+    if (disguised) {
+      if (!wasDisguised) {
+        this.stealthSessionSec = 0;
+      }
+    } else {
+      if (this.stealthSessionSec >= 15) {
+        const totalSec = Math.floor(this.stealthSessionSec);
+        const mins = Math.floor(totalSec / 60);
+        const secs = totalSec % 60;
+        this.pushLog(
+          `摸鱼禅定 ${mins}m${secs}s，心静如水，期间修为与灵草收益 +15%！`,
+          'realm'
+        );
+      }
+      this.stealthSessionSec = 0;
       this.emitState();
     }
   }
@@ -578,6 +609,11 @@ export class GameEngine {
       this.recomputeStatsPreserveHp();
       this.achievementCheckTimer = 0;
       this.checkAchievements(false);
+    }
+
+    if (this.disguised) {
+      this.save.stealthSeconds = (this.save.stealthSeconds ?? 0) + dt;
+      this.stealthSessionSec += dt;
     }
 
     this.processAutoLevelUps(true);
@@ -1107,6 +1143,58 @@ export class GameEngine {
       }
       this.save.equippedSkills.push(skillId);
     }
+    this.recomputeStatsPreserveHp();
+    this.scheduleSave();
+    this.emitState();
+  }
+
+  moveEquippedSkill(id: ActiveSkillId, dir: -1 | 1): void {
+    const idx = this.save.equippedSkills.indexOf(id);
+    const target = idx + dir;
+    if (idx < 0 || target < 0 || target >= this.save.equippedSkills.length) return;
+    const next = [...this.save.equippedSkills];
+    const tmp = next[idx];
+    next[idx] = next[target];
+    next[target] = tmp;
+    this.save.equippedSkills = next;
+    this.recomputeStatsPreserveHp();
+    this.scheduleSave();
+    this.emitState();
+  }
+
+  setDaoHeart(id: DaoHeartId): void {
+    if (!isValidDaoHeart(id)) return;
+    if ((this.save.daoHeart ?? 'none') === id) return;
+    this.save.daoHeart = id;
+    if (id === 'blood_demon') {
+      this.runtime.playerShield = ZERO;
+    } else {
+      this.runtime.bloodFuryStacks = 0;
+      this.runtime.bloodFuryTimer = 0;
+    }
+    if (id === 'lone_sword') {
+      this.runtime.petAtkTimers = {};
+    }
+    const intentCap = id === 'lone_sword' ? 20 : 10;
+    this.runtime.swordIntentStacks = Math.min(this.runtime.swordIntentStacks ?? 0, intentCap);
+    this.recomputeStatsPreserveHp();
+    this.pushLog(`本命道心切换 → 【${DAO_HEARTS[id].name}】`, 'realm');
+    this.scheduleSave();
+    this.emitState();
+  }
+
+  setLoadoutPreset(preset: LoadoutPreset): void {
+    if (!isValidLoadoutPreset(preset)) return;
+    if ((this.save.loadoutPreset ?? 'balanced') === preset) return;
+    this.save.loadoutPreset = preset;
+    this.pushLog(`一键换装方案切换 → 【${LOADOUT_PRESETS[preset].name}】`, 'system');
+    this.scheduleSave();
+    this.emitState();
+  }
+
+  recordStealthAction(): void {
+    this.save.stealthActions = (this.save.stealthActions ?? 0) + 1;
+    this.checkAchievements(false);
     this.scheduleSave();
     this.emitState();
   }
@@ -1158,15 +1246,29 @@ export class GameEngine {
     this.runtime.swordIntentStacks = 0;
     this.runtime.waterSpringBuff = false;
     this.runtime.fireShieldCd = 0;
+    this.runtime.petAtkTimers = {};
+    this.runtime.bloodFuryStacks = 0;
+    this.runtime.bloodFuryTimer = 0;
+    this.runtime.qilinBlessTimer = 0;
+    this.runtime.guardEmpowerPending = false;
+    this.runtime.swordChainCount = 0;
+    this.runtime.qinglianHitCount = 0;
+    this.runtime.fourBeastsTimer = 6;
+    this.runtime.myriadEchoCd = 0;
+    this.runtime.lastCastSchool = undefined;
+    this.runtime.stealthActive = this.disguised;
     this.runtime.dpsWindowDamage = ZERO;
     this.runtime.dpsSample = ZERO;
     this.runtime.waveGeneration = (this.runtime.waveGeneration ?? 0) + 1;
   }
 
   equipBestAll(): number {
+    const preset: LoadoutPreset = isValidLoadoutPreset(this.save.loadoutPreset)
+      ? this.save.loadoutPreset
+      : 'balanced';
     const solved = findBestLoadout(this.save);
     const swapped = solved.changedSlots.length;
-    if (swapped === 0 || solved.powerDelta.lte(0)) {
+    if (swapped === 0 || (preset === 'balanced' && solved.powerDelta.lte(0))) {
       return 0;
     }
 
@@ -1225,10 +1327,14 @@ export class GameEngine {
       }
       this.save.bag = kept;
     }
+    const deltaStr = solved.powerDelta.gte(0)
+      ? `+${formatNum(solved.powerDelta)}`
+      : formatNum(solved.powerDelta);
+    const presetTag = preset === 'balanced' ? '' : `·${LOADOUT_PRESETS[preset].short}`;
     this.pushLog(
       autoSalvaged > 0
-        ? `智能换装 ${swapped} 件（战力 +${formatNum(solved.powerDelta)}），顺手炼化低战 ${autoSalvaged} 件 +${formatNum(salvagedStones)}灵石`
-        : `智能换装 ${swapped} 件（战力 +${formatNum(solved.powerDelta)}）`,
+        ? `智能换装${presetTag} ${swapped} 件（战力 ${deltaStr}），顺手炼化低战 ${autoSalvaged} 件 +${formatNum(salvagedStones)}灵石`
+        : `智能换装${presetTag} ${swapped} 件（战力 ${deltaStr}）`,
       'loot'
     );
     this.scheduleSave();
@@ -1341,8 +1447,11 @@ export class GameEngine {
   private getBestLoadoutBagIds(): Set<string> {
     const ids = new Set<string>();
     if (this.save.bag.length === 0) return ids;
+    const preset: LoadoutPreset = isValidLoadoutPreset(this.save.loadoutPreset)
+      ? this.save.loadoutPreset
+      : 'balanced';
     const solved = findBestLoadout(this.save);
-    if (solved.changedSlots.length > 0 && solved.powerDelta.gt(0)) {
+    if (solved.changedSlots.length > 0 && (preset !== 'balanced' || solved.powerDelta.gt(0))) {
       for (const slot of solved.changedSlots) {
         const target = solved.loadout[slot];
         if (target) ids.add(target.id);

@@ -1,7 +1,17 @@
 import { getActiveSoundSynth } from '../game/audio';
+import { getRealmEcologyBySlot } from '../game/builds';
 import { roundToNiceStep } from '../game/combat';
-import { SECRET_REALMS } from '../game/data';
+import { ELEMENT_ROOTS, GEAR_SETS, SECRET_REALMS } from '../game/data';
 import { setElementTooltip } from './tooltip';
+
+function escapeAttr(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
 
 function clampFloor(value: number, maxFloor: number): number {
   const n = Math.floor(value);
@@ -113,10 +123,26 @@ export class FloorJumpModal {
       const unlocked = targetFloor <= safeMax;
       const isCurrent = activeCycle === currentCycleNum && idx === currentRealmIdx;
       const floorLabel = activeCycle > 1 ? `第 ${targetFloor} 层 · ${activeCycle}轮` : `第 ${targetFloor} 层`;
+      const eco = getRealmEcologyBySlot(idx);
+      const elemMeta = ELEMENT_ROOTS[eco.element];
+      const setTags = eco.featuredSets.map((sid) => GEAR_SETS[sid].tag).join('/');
+      const setNames = eco.featuredSets.map((sid) => GEAR_SETS[sid].name).join(' / ');
+      const ecoShort = `${elemMeta.glyph} · ${setTags}UP`;
+      const ecoTip = `${eco.realmName} · ${elemMeta.glyph}灵秘境\n${eco.bonusLabel}\n定向套装 UP：${setNames}`;
       const tooltip = unlocked
-        ? `${realm.name}（第 ${targetFloor}-${Math.min(safeMax, targetFloor + 9)} 层）`
-        : `抵达第 ${targetFloor} 层解锁`;
-      return { realm, unlocked, targetFloor, isCurrent, floorLabel, tooltip };
+        ? `${realm.name}（第 ${targetFloor}-${Math.min(safeMax, targetFloor + 9)} 层）\n${eco.bonusLabel}\n定向套装 UP：${setNames}`
+        : `抵达第 ${targetFloor} 层解锁\n${eco.bonusLabel}\n定向套装 UP：${setNames}`;
+      return {
+        realm,
+        unlocked,
+        targetFloor,
+        isCurrent,
+        floorLabel,
+        tooltip,
+        ecoShort,
+        ecoTip,
+        elemColor: elemMeta.color,
+      };
     });
 
     const badgeText = `当前第 ${safeCurrent} 层 (${curPct}%) / 最高第 ${safeMax} 层`;
@@ -207,6 +233,11 @@ export class FloorJumpModal {
         if (floorEl && floorEl.textContent !== st.floorLabel) {
           floorEl.textContent = st.floorLabel;
         }
+        const ecoEl = btn.querySelector<HTMLElement>('.fj-realm-eco');
+        if (ecoEl) {
+          if (ecoEl.textContent !== st.ecoShort) ecoEl.textContent = st.ecoShort;
+          setElementTooltip(ecoEl, st.ecoTip);
+        }
       });
       if (gridEl) {
         gridEl.scrollTop = prevScroll;
@@ -243,11 +274,12 @@ export class FloorJumpModal {
           type="button"
           data-fj-target="${st.targetFloor}"
           style="--realm-accent:${st.realm.accent}"
-          title="${st.tooltip}"
+          data-tip="${escapeAttr(st.tooltip)}"
           ${st.unlocked ? '' : 'disabled'}
         >
           <span class="floor-realm-name">${st.realm.name}</span>
           <span class="floor-realm-floor mono">${st.floorLabel}</span>
+          <span class="fj-realm-eco" style="--eco-col:${st.elemColor};color:${st.elemColor}" data-tip="${escapeAttr(st.ecoTip)}">${st.ecoShort}</span>
         </button>
       `
       )

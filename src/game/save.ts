@@ -3,6 +3,7 @@ import {
   evaluateAchievementsAndSkins,
   PLAYER_SKINS,
 } from './achievements';
+import { isValidDaoHeart, isValidLoadoutPreset } from './builds';
 import {
   ACTIVE_SKILL_ORDER,
   BASE_BAG_CAPACITY,
@@ -32,8 +33,10 @@ import {
 import type {
   ActiveSkillId,
   AutoSalvageConfig,
+  DaoHeartId,
   EquipSlot,
   GearSetId,
+  LoadoutPreset,
   PetId,
   PlayerSkinId,
   RarityId,
@@ -200,6 +203,10 @@ export function createInitialSave(): SaveData {
     unlockedSkins: ['default'],
     achievements: [],
     redeemedCodes: [],
+    daoHeart: 'none',
+    loadoutPreset: 'balanced',
+    stealthSeconds: 0,
+    stealthActions: 0,
     numberFormat: 'zh',
     lastSavedAt: now,
     createdAt: now,
@@ -600,6 +607,13 @@ function sanitizeSave(raw: unknown): SaveData {
   }
   const redeemedCodes = Array.from(redeemedSet);
 
+  const daoHeart: DaoHeartId = isValidDaoHeart(obj.daoHeart) ? obj.daoHeart : 'none';
+  const loadoutPreset: LoadoutPreset = isValidLoadoutPreset(obj.loadoutPreset)
+    ? obj.loadoutPreset
+    : 'balanced';
+  const stealthSeconds = safeInt(obj.stealthSeconds, 0, 0, 1e12);
+  const stealthActions = safeInt(obj.stealthActions, 0, 0, 1e12);
+
   const rawDaoName = typeof obj.daoName === 'string' ? obj.daoName.trim().slice(0, 24) : '';
   const daoName = rawDaoName.length > 0 ? rawDaoName : fresh.daoName;
   const rawCreatedAt = Number(obj.createdAt);
@@ -658,6 +672,10 @@ function sanitizeSave(raw: unknown): SaveData {
     unlockedSkins,
     achievements,
     redeemedCodes,
+    daoHeart,
+    loadoutPreset,
+    stealthSeconds,
+    stealthActions,
     createdAt,
   };
 

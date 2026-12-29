@@ -113,6 +113,19 @@ interface ShockRing {
   color: string;
   life: number;
   maxLife: number;
+  isGround?: boolean;
+}
+
+/** 短暂炽亮叠光闪爆（破盾碎裂 / 神通连携 / 妖王词缀触发） */
+interface FlashBurst {
+  x: number;
+  y: number;
+  radius: number;
+  color: string;
+  coreColor: string;
+  kind: 'shatter' | 'combo' | 'trait';
+  life: number;
+  maxLife: number;
 }
 
 /** 1. 青莲剑诀：飞掠月牙剑气波 */
@@ -345,6 +358,7 @@ export class BattleCanvas {
   private bolts: LightningBolt[] = [];
   private rainSwords: RainSword[] = [];
   private rings: ShockRing[] = [];
+  private flashBursts: FlashBurst[] = [];
   private crescentWaves: CrescentWave[] = [];
   private lotusBlooms: LotusBloom[] = [];
   private flamePillars: FlamePillar[] = [];
@@ -836,6 +850,7 @@ export class BattleCanvas {
     const maxImpacts = powerSaver ? 4 : this.isMobile ? 10 : 22;
     const maxProj = this.isMobile ? 6 : 14;
     const maxRings = this.isMobile ? 8 : 20;
+    const maxFlashes = this.isMobile ? 4 : 8;
     const maxSwords = this.isMobile ? 16 : 36;
     if (this.slashes.length > maxSlashes) this.slashes.splice(0, this.slashes.length - maxSlashes);
     if (this.basicImpacts.length > maxImpacts) {
@@ -846,6 +861,9 @@ export class BattleCanvas {
         this.weaponProjectiles.splice(0, this.weaponProjectiles.length - maxProj);
       }
       if (this.rings.length > maxRings) this.rings.splice(0, this.rings.length - maxRings);
+      if (this.flashBursts.length > maxFlashes) {
+        this.flashBursts.splice(0, this.flashBursts.length - maxFlashes);
+      }
       if (this.rainSwords.length > maxSwords) this.rainSwords.splice(0, this.rainSwords.length - maxSwords);
     }
     const p = this.getPlayerAnchor();
@@ -1271,6 +1289,194 @@ export class BattleCanvas {
         });
         break;
       }
+      case 'combo_proc': {
+        const targets =
+          ev.targetSlots && ev.targetSlots.length > 0 ? ev.targetSlots : [slot];
+        const primarySlot = Math.max(0, Math.min(3, targets[0]));
+        const focus = this.getEnemyAnchor(primarySlot);
+        const jadeAccent = ev.color ?? '#68f0cf';
+        this.triggerHitStop(0.026, true);
+        this.addCameraKick(0.32, 4.4, -1.6);
+        this.enemyFlash[primarySlot] = Math.max(this.enemyFlash[primarySlot], 0.85);
+        if (powerSaver) {
+          this.slashes.push({
+            x: focus.x,
+            y: focus.y - 22,
+            radius: 40,
+            angle: -0.35,
+            color: '#ffe88a',
+            life: 0,
+            maxLife: 0.24,
+            width: 3.2,
+          });
+        } else {
+          this.rings.push(
+            {
+              x: focus.x,
+              y: focus.y - 18,
+              radius: 10,
+              maxRadius: 92,
+              color: '#ffe88a',
+              life: 0,
+              maxLife: 0.46,
+            },
+            {
+              x: focus.x,
+              y: focus.y - 18,
+              radius: 6,
+              maxRadius: 64,
+              color: jadeAccent,
+              life: 0,
+              maxLife: 0.38,
+            }
+          );
+          this.flashBursts.push({
+            x: focus.x,
+            y: focus.y - 20,
+            radius: 54,
+            color: '#ffe88a',
+            coreColor: jadeAccent,
+            kind: 'combo',
+            life: 0,
+            maxLife: 0.3,
+          });
+          this.spawnBurst(focus.x, focus.y - 22, '#ffe88a', 14, 165);
+          this.spawnBurst(focus.x, focus.y - 20, jadeAccent, 10, 135);
+          for (let i = 1; i < targets.length; i += 1) {
+            const sec = this.getEnemyAnchor(Math.max(0, Math.min(3, targets[i])));
+            this.rings.push({
+              x: sec.x,
+              y: sec.y - 16,
+              radius: 6,
+              maxRadius: 52,
+              color: jadeAccent,
+              life: 0,
+              maxLife: 0.36,
+            });
+          }
+        }
+        const comboRaw = ev.label ?? '神通连携！';
+        const comboText = comboRaw.startsWith('✦') ? comboRaw : `✦ ${comboRaw}`;
+        const calloutX = Math.max(96, Math.min(this.width - 96, (p.x + focus.x) * 0.5 + 24));
+        const calloutY = Math.max(44, Math.min(focus.y - 70, this.height * 0.36));
+        this.addText(calloutX, calloutY, comboText, '#ffe88a', 17, {
+          lane: 'status',
+          isCrit: true,
+          isTitle: true,
+          maxLife: 1.2,
+        });
+        break;
+      }
+      case 'shield_break': {
+        this.triggerHitStop(0.042, true);
+        this.addCameraKick(0.52, 6.2, 2.2, 0.52);
+        this.enemyFlash[slot] = 1;
+        this.enemyRecoil[slot] = Math.max(this.enemyRecoil[slot], 1.45);
+        if (powerSaver) {
+          this.slashes.push({
+            x: e.x,
+            y: e.y - 22,
+            radius: 42,
+            angle: -0.25,
+            color: '#7cf7ff',
+            life: 0,
+            maxLife: 0.26,
+            width: 3.4,
+          });
+        } else {
+          this.spawnBurst(e.x, e.y - 22, '#7cf7ff', 14, 185);
+          this.spawnBurst(e.x, e.y - 22, '#ffe072', 10, 160);
+          this.rings.push(
+            {
+              x: e.x,
+              y: e.y - 20,
+              radius: 12,
+              maxRadius: 104,
+              color: '#7cf7ff',
+              life: 0,
+              maxLife: 0.48,
+            },
+            {
+              x: e.x,
+              y: e.y - 20,
+              radius: 6,
+              maxRadius: 72,
+              color: '#ffe072',
+              life: 0,
+              maxLife: 0.38,
+            }
+          );
+          this.flashBursts.push({
+            x: e.x,
+            y: e.y - 22,
+            radius: 66,
+            color: '#7cf7ff',
+            coreColor: '#ffffff',
+            kind: 'shatter',
+            life: 0,
+            maxLife: 0.28,
+          });
+        }
+        const breakRaw = ev.label ?? '破盾瘫痪！';
+        const breakText = breakRaw.includes('⚡') ? breakRaw : `⚡ ${breakRaw}`;
+        const breakX = Math.max(84, Math.min(this.width - 84, e.x));
+        this.addText(breakX, Math.max(44, e.y - 78), breakText, '#7cf7ff', 18, {
+          lane: 'status',
+          isCrit: true,
+          isTitle: true,
+          maxLife: 1.28,
+        });
+        break;
+      }
+      case 'boss_trait_proc': {
+        const traitColor = ev.color ?? '#ff8b7b';
+        this.addCameraKick(0.26, -2.8, 1.4, 0.26);
+        this.enemyLunge[slot] = Math.max(this.enemyLunge[slot], 0.72);
+        if (!powerSaver) {
+          this.rings.push(
+            {
+              x: e.x,
+              y: e.y + 8,
+              radius: 12,
+              maxRadius: 88,
+              color: traitColor,
+              life: 0,
+              maxLife: 0.52,
+              isGround: true,
+            },
+            {
+              x: e.x,
+              y: e.y + 8,
+              radius: 6,
+              maxRadius: 58,
+              color: '#c084fc',
+              life: 0,
+              maxLife: 0.42,
+              isGround: true,
+            }
+          );
+          this.flashBursts.push({
+            x: e.x,
+            y: e.y - 12,
+            radius: 48,
+            color: traitColor,
+            coreColor: '#c084fc',
+            kind: 'trait',
+            life: 0,
+            maxLife: 0.32,
+          });
+          this.spawnBurst(e.x, e.y - 14, traitColor, 10, 125);
+        }
+        if (ev.label) {
+          const traitX = Math.max(80, Math.min(this.width - 80, e.x));
+          this.addText(traitX, Math.max(44, e.y - 74), ev.label, traitColor, 15, {
+            lane: 'status',
+            isTitle: true,
+            maxLife: 1.15,
+          });
+        }
+        break;
+      }
     }
   }
 
@@ -1517,6 +1723,7 @@ export class BattleCanvas {
     if (this.bolts.length > 0) this.bolts.length = 0;
     if (this.rainSwords.length > 0) this.rainSwords.length = 0;
     if (this.rings.length > 0) this.rings.length = 0;
+    if (this.flashBursts.length > 0) this.flashBursts.length = 0;
     if (this.crescentWaves.length > 0) this.crescentWaves.length = 0;
     if (this.lotusBlooms.length > 0) this.lotusBlooms.length = 0;
     if (this.flamePillars.length > 0) this.flamePillars.length = 0;
@@ -1766,6 +1973,13 @@ export class BattleCanvas {
       r.life += simDt;
       r.radius = (r.life / r.maxLife) * r.maxRadius;
       if (r.life >= r.maxLife) this.rings.splice(i, 1);
+    }
+
+    for (let i = this.flashBursts.length - 1; i >= 0; i -= 1) {
+      this.flashBursts[i].life += simDt;
+      if (this.flashBursts[i].life >= this.flashBursts[i].maxLife) {
+        this.flashBursts.splice(i, 1);
+      }
     }
 
     for (let i = this.crescentWaves.length - 1; i >= 0; i -= 1) {
@@ -2950,6 +3164,74 @@ export class BattleCanvas {
     ctx.fillRect(-24, 28, 48, 6);
     ctx.fillRect(-18, 26, 36, 10);
 
+    const hasShield = Boolean(enemy.shield && enemy.shield.gt(0));
+    const isShieldBroken = (enemy.shieldBrokenTimer ?? 0) > 0;
+    const isFrenzy = Boolean(enemy.frenzyActive);
+    const isMistActive = (enemy.mistActiveTimer ?? 0) > 0;
+    const hasHeartDemon = Boolean(enemy.traits?.includes('heart_demon'));
+
+    // V0.7 妖王词缀底层光环：心魔幻象紫红脉动外环（位于妖王身后）
+    if (hasHeartDemon) {
+      if (powerSaver) {
+        drawPixelCircleU(ctx, 0, -4, 46, 1.5, 'rgba(208, 92, 184, 0.56)', true);
+      } else {
+        const hdPulse = 0.5 + 0.5 * Math.sin(this.elapsed * 3.6 + slot);
+        const hdGlow = getSoftGlowStamp('#b8459e');
+        const hdSz = 96 + hdPulse * 14;
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.globalAlpha = 0.2 + hdPulse * 0.16;
+        ctx.drawImage(hdGlow, -hdSz * 0.5, -4 - hdSz * 0.5, hdSz, hdSz);
+        ctx.restore();
+        ctx.save();
+        ctx.globalAlpha = 0.48 + hdPulse * 0.26;
+        drawPixelEllipseRingU(ctx, 0, -4, 46 + hdPulse * 2, 46 + hdPulse * 2, 1.5, '#ff70a6', -this.elapsed * 0.7, true);
+        ctx.globalAlpha = 0.34 + hdPulse * 0.18;
+        drawPixelEllipseRingU(ctx, 0, -4, 42, 42, 1.5, '#a855f7', this.elapsed * 0.55, false);
+        ctx.restore();
+      }
+    }
+
+    // V0.7 破盾易伤（4s +80% 爆发窗口）：脚下脉动金环
+    if (isShieldBroken) {
+      if (powerSaver) {
+        drawPixelEllipseRingU(ctx, 0, 28, 34, 10, 1.5, '#ffe072', 0, true);
+      } else {
+        const vulnPulse = 0.5 + 0.5 * Math.sin(this.elapsed * 10 + slot);
+        const vulnGlow = getSoftGlowStamp('#ffd766');
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.globalAlpha = 0.26 + vulnPulse * 0.24;
+        ctx.drawImage(vulnGlow, -42, 15, 84, 26);
+        ctx.restore();
+        ctx.save();
+        ctx.globalAlpha = 0.72 + vulnPulse * 0.26;
+        drawPixelEllipseRingU(ctx, 0, 28, 35 + vulnPulse * 3, 10.5 + vulnPulse, 1.5, '#ffe88a', this.elapsed * 2.8, true);
+        drawPixelEllipseRingU(ctx, 0, 28, 25, 7.5, 1.5, '#ffaa33', -this.elapsed * 2.2, false);
+        ctx.restore();
+      }
+    }
+
+    // V0.7 血怒狂暴（<40% HP）：脚下朱砂猩红脉动气场环
+    if (isFrenzy) {
+      if (powerSaver) {
+        drawPixelEllipseRingU(ctx, 0, 28, 36, 11, 1.5, '#ff4d5e', 0, false);
+      } else {
+        const frPulse = 0.5 + 0.5 * Math.sin(this.elapsed * 8.5 + slot);
+        const frGlow = getSoftGlowStamp('#ff453a');
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.globalAlpha = 0.3 + frPulse * 0.26;
+        ctx.drawImage(frGlow, -46, 14, 92, 28);
+        ctx.restore();
+        ctx.save();
+        ctx.globalAlpha = 0.74 + frPulse * 0.24;
+        drawPixelEllipseRingU(ctx, 0, 28, 36 + frPulse * 4, 11 + frPulse * 1.5, 1.5, '#ff3b4f', this.elapsed * 2.4, false);
+        drawPixelEllipseRingU(ctx, 0, 28, 27, 8.2, 1.5, '#ff9466', -this.elapsed * 3.1, true);
+        ctx.restore();
+      }
+    }
+
     if (enemy.monsterRarity === 'sovereign') {
       drawPixelCircleU(ctx, 0, -4, 44, 1.5, '#ff6b9d', true);
       drawPixelCircleU(ctx, 0, -4, 38, 1.5, '#ffe875', false);
@@ -2966,6 +3248,11 @@ export class BattleCanvas {
     const bodyScaleX = powerSaver ? 1 : 1 - recoil * 0.16 + lunge * 0.12 - enemyBreath * 0.4;
     const bodyScaleY = powerSaver ? 1 : 1 + recoil * 0.14 - lunge * 0.07 + enemyBreath;
     const bodyTilt = powerSaver ? 0 : recoil * 0.1 - lunge * 0.085;
+    const mistBodyAlpha = isMistActive
+      ? powerSaver
+        ? 0.54
+        : 0.52 + Math.sin(this.elapsed * 14) * 0.14
+      : 1;
 
     ctx.save();
     ctx.translate(0, 32);
@@ -2985,12 +3272,13 @@ export class BattleCanvas {
       const my = Math.round(32 - baseSize);
       ctx.save();
       ctx.imageSmoothingEnabled = false;
+      if (mistBodyAlpha < 1) ctx.globalAlpha = mistBodyAlpha;
       ctx.drawImage(monsterImg, mx, my, baseSize, baseSize);
       const flashVal = this.enemyFlash[slot];
       if (flashVal > 0.28) {
         const flash = spriteBank.getFlashSilhouette(enemy.spriteId);
         if (flash) {
-          ctx.globalAlpha = flashVal > 0.35 ? Math.min(0.92, flashVal * 1.1) : flashVal * 0.7;
+          ctx.globalAlpha = (flashVal > 0.35 ? Math.min(0.92, flashVal * 1.1) : flashVal * 0.7) * mistBodyAlpha;
           ctx.drawImage(flash, mx, my, baseSize, baseSize);
           if (!powerSaver && flashVal > 0.65) {
             ctx.globalCompositeOperation = 'lighter';
@@ -3001,10 +3289,13 @@ export class BattleCanvas {
       }
       ctx.restore();
     } else {
+      ctx.save();
+      if (mistBodyAlpha < 1) ctx.globalAlpha = mistBodyAlpha;
       const bodyFill = this.enemyFlash[slot] > 0.35 ? '#ffffff' : enemy.color;
       ctx.fillStyle = bodyFill;
       ctx.strokeStyle = bodyFill;
       this.drawMonsterGeometry(ctx, enemy.shape, this.elapsed + slot * 1.1);
+      ctx.restore();
     }
 
     if (enemy.debuffVulnTimer > 0) {
@@ -3014,9 +3305,142 @@ export class BattleCanvas {
       drawPixelIceCage(ctx, 1.5);
     }
     ctx.restore();
+
+    // V0.7 妖雾遁形前景缭绕青雾弧带（清晰传达「妖雾隐匿中」）
+    if (isMistActive) {
+      if (powerSaver) {
+        ctx.save();
+        ctx.globalAlpha = 0.68;
+        drawPixelEllipseRingU(ctx, 0, -2, 34, 12, 1.5, '#7ef2d4', this.elapsed * 1.2, true);
+        ctx.restore();
+      } else {
+        const mistGlow = getSoftGlowStamp('#64e8cc');
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.globalAlpha = 0.2 + 0.08 * Math.sin(this.elapsed * 7 + slot);
+        ctx.drawImage(mistGlow, -46, -48, 92, 88);
+        ctx.restore();
+
+        ctx.save();
+        for (let i = 0; i < 3; i += 1) {
+          const driftX = Math.sin(this.elapsed * (3.1 + i * 0.7) + i * 2.1 + slot) * 5;
+          const bandY = -22 + i * 18;
+          ctx.globalAlpha = 0.56 + 0.2 * Math.sin(this.elapsed * 6 + i * 1.7);
+          drawPixelEllipseRingU(
+            ctx,
+            driftX,
+            bandY,
+            32 - i * 2,
+            9 + (i % 2) * 2,
+            1.5,
+            i === 1 ? '#c8fff2' : '#7ef2d4',
+            (i % 2 === 0 ? 1 : -1) * this.elapsed * (1.8 + i * 0.4),
+            true
+          );
+        }
+        ctx.restore();
+      }
+    }
+
+    // V0.7 玄罡护盾：青金八角/椭圆灵盾护罩
+    if (hasShield) {
+      if (powerSaver) {
+        ctx.save();
+        ctx.strokeStyle = '#7cf7ff';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.ellipse(0, -4, 37, 40, 0, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.strokeStyle = '#ffe082';
+        ctx.beginPath();
+        ctx.ellipse(0, -4, 35, 38, 0, -Math.PI * 0.72, -Math.PI * 0.18);
+        ctx.stroke();
+        ctx.restore();
+      } else {
+        const shPulse = 0.5 + 0.5 * Math.sin(this.elapsed * 4.5 + slot);
+        const shGlow = getSoftGlowStamp('#5ee7ff');
+        const shSz = 94 + shPulse * 8;
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.globalAlpha = 0.2 + shPulse * 0.1;
+        ctx.drawImage(shGlow, -shSz * 0.5, -4 - shSz * 0.5, shSz, shSz);
+        ctx.restore();
+
+        // 半透明青辉八角灵盾面 + 锋利八角像素边 + 金色角芒
+        const octRx = 35;
+        const octRy = 39;
+        const octRot = Math.PI / 8;
+        ctx.save();
+        ctx.fillStyle = 'rgba(92, 232, 255, 0.09)';
+        ctx.beginPath();
+        for (let i = 0; i < 8; i += 1) {
+          const a = octRot + (i * Math.PI) / 4;
+          const vx = Math.cos(a) * octRx;
+          const vy = -4 + Math.sin(a) * octRy;
+          if (i === 0) ctx.moveTo(vx, vy);
+          else ctx.lineTo(vx, vy);
+        }
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.globalAlpha = 0.76 + shPulse * 0.18;
+        for (let i = 0; i < 8; i += 1) {
+          const a0 = octRot + (i * Math.PI) / 4;
+          const a1 = octRot + (((i + 1) % 8) * Math.PI) / 4;
+          const x0 = Math.cos(a0) * octRx;
+          const y0 = -4 + Math.sin(a0) * octRy;
+          const x1 = Math.cos(a1) * octRx;
+          const y1 = -4 + Math.sin(a1) * octRy;
+          drawPixelLineU(ctx, x0, y0, x1, y1, 1.5, 1, '#7cf7ff');
+          if (i % 2 === 0) {
+            ctx.fillStyle = '#ffe88a';
+            ctx.fillRect(snapU(x0, 1.5) - 1, snapU(y0, 1.5) - 1, 3, 3);
+          }
+        }
+        // 外圈旋转青金虚线灵弧
+        ctx.globalAlpha = 0.78;
+        drawPixelEllipseRingU(ctx, 0, -4, 41, 44, 1.5, '#ffe48a', this.elapsed * 1.45, true);
+        ctx.globalAlpha = 0.62;
+        drawPixelEllipseRingU(ctx, 0, -4, 33, 36, 1.5, '#5cf2ff', -this.elapsed * 1.85, true);
+        ctx.restore();
+      }
+    }
+
+    // V0.7 血怒狂暴上升红焰火星（!powerSaver）
+    if (isFrenzy && !powerSaver) {
+      const emberCount = this.isMobile ? 4 : 6;
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      for (let i = 0; i < emberCount; i += 1) {
+        const phase = (this.elapsed * 1.15 + i / emberCount + slot * 0.27) % 1;
+        const alpha = Math.sin(phase * Math.PI) * 0.92;
+        if (alpha <= 0.05) continue;
+        const ex = snapU(Math.sin(this.elapsed * 4.2 + i * 2.1 + slot) * 24 + (i - (emberCount - 1) * 0.5) * 6, 1.5);
+        const ey = snapU(24 - phase * 70, 1.5);
+        ctx.globalAlpha = alpha;
+        ctx.fillStyle = i % 3 === 0 ? '#ffd275' : i % 2 === 0 ? '#ff7043' : '#ff3b4f';
+        ctx.fillRect(ex, ey, 2, 3);
+      }
+      ctx.restore();
+    }
+
+    // V0.7 破盾易伤闪烁金裂星芒（!powerSaver）
+    if (isShieldBroken && !powerSaver) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      for (let i = 0; i < 4; i += 1) {
+        const tw = 0.5 + 0.5 * Math.sin(this.elapsed * 11 + i * 1.6 + slot);
+        const ang = i * (Math.PI * 0.5) + 0.55 + Math.sin(this.elapsed * 2 + i) * 0.15;
+        const sx = Math.cos(ang) * (24 + tw * 5);
+        const sy = -2 + Math.sin(ang) * (22 + tw * 4);
+        ctx.globalAlpha = 0.45 + tw * 0.55;
+        drawPixelSparkU(ctx, sx, sy, 1, 1.5, '#ffe88a', '#ffffff');
+      }
+      ctx.restore();
+    }
     ctx.restore();
 
-    // 极简纤细 3px 像素血条 + 稀有度精巧徽标（不重复绘制下方 .stage-hud 已有冗长名称，保持战场清爽）
+    // 极简纤细 3px 像素血条 + 叠加 2.5px 玄罡护盾条 + 灼烧/感电微标 + 稀有度精巧徽标
     const barW = Math.round((enemy.isBoss ? 58 : 40) * Math.min(1.28, st));
     const barY = Math.round((enemy.isBoss ? -64 : -46) * st);
     const ratio = Math.max(0, Math.min(1, decRatio(enemy.hp, enemy.maxHp, 1)));
@@ -3040,7 +3464,51 @@ export class BattleCanvas {
     ctx.fillStyle = 'rgba(255, 245, 230, 0.38)';
     ctx.fillRect(bx, by, fillW, 1);
 
-    // 精巧稀有度菱形像素徽标（仅妖王/至尊/古神/异变/精英显示，不占视窗空间）
+    // V0.7 玄罡护盾 2.5px 亮青护盾条（紧贴血条正上方叠放）
+    if (hasShield && enemy.shield) {
+      const shieldCap = enemy.maxShield && enemy.maxShield.gt(0) ? enemy.maxShield : enemy.maxHp;
+      const sRatio = Math.max(0, Math.min(1, decRatio(enemy.shield, shieldCap, 1)));
+      const sBarH = 2.5;
+      const sby = by - 3.5;
+      ctx.fillStyle = 'rgba(5, 11, 16, 0.92)';
+      ctx.fillRect(bx - 1, sby - 1, barW + 2, sBarH + 1.5);
+      ctx.fillStyle = '#112834';
+      ctx.fillRect(bx, sby, barW, sBarH);
+      const sFillW = Math.max(2, Math.round(barW * sRatio));
+      ctx.fillStyle = '#5ef2ff';
+      ctx.fillRect(bx, sby, sFillW, sBarH);
+      ctx.fillStyle = 'rgba(232, 255, 255, 0.8)';
+      ctx.fillRect(bx, sby, sFillW, 1);
+    }
+
+    // V0.7 灼烧（橙）与感电（紫）状态微标（紧贴血条右侧）
+    const hasBurn = (enemy.burnTimer ?? 0) > 0;
+    const hasShock = (enemy.shockTimer ?? 0) > 0;
+    if (hasBurn || hasShock) {
+      let spx = bx + barW + 3;
+      const spy = by - 0.5;
+      if (hasBurn) {
+        ctx.fillStyle = 'rgba(6, 10, 14, 0.92)';
+        ctx.fillRect(spx - 1, spy - 1, 6, 6);
+        ctx.fillStyle = '#ff7838';
+        ctx.fillRect(spx, spy, 4, 4);
+        ctx.fillStyle =
+          !powerSaver && Math.sin(this.elapsed * 12 + slot) > 0 ? '#fff2b0' : '#ffd275';
+        ctx.fillRect(spx + 1, spy + 1, 2, 2);
+        spx += 6;
+      }
+      if (hasShock) {
+        ctx.fillStyle = 'rgba(6, 10, 14, 0.92)';
+        ctx.fillRect(spx - 1, spy - 1, 6, 6);
+        ctx.fillStyle = '#b57cff';
+        ctx.fillRect(spx, spy, 4, 4);
+        ctx.fillStyle =
+          !powerSaver && Math.cos(this.elapsed * 15 + slot) > 0 ? '#ffffff' : '#e9d5ff';
+        ctx.fillRect(spx + 1, spy + 1, 2, 2);
+      }
+    }
+
+    // 精巧稀有度菱形像素徽标（仅妖王/至尊/古神/异变/精英显示，有护盾条时自动上移避让）
     if (
       enemy.isBoss ||
       enemy.isMutant ||
@@ -3050,7 +3518,7 @@ export class BattleCanvas {
     ) {
       const pipCol = enemy.isMutant ? '#68fff0' : rMeta.color;
       const pipR = enemy.isBoss ? 3.5 : 2.5;
-      const pipY = by - (enemy.isBoss ? 6 : 5);
+      const pipY = (hasShield ? by - 4 : by) - (enemy.isBoss ? 6 : 5);
       ctx.save();
       ctx.fillStyle = 'rgba(6, 10, 14, 0.92)';
       ctx.beginPath();
@@ -3771,13 +4239,73 @@ export class BattleCanvas {
       ctx.restore();
     }
 
-    // 1u 精细像素冲击波环（带轻度 additive 叠光）
+    // 1u 精细像素冲击波环（带轻度 additive 叠光，支持地面透视椭圆环）
     for (const r of this.rings) {
       const alpha = 1 - r.life / r.maxLife;
       ctx.save();
       ctx.globalCompositeOperation = 'lighter';
       ctx.globalAlpha = Math.max(0, alpha * 0.85);
-      drawPixelCircleU(ctx, r.x, r.y, r.radius * st, u, r.color, false);
+      if (r.isGround) {
+        drawPixelEllipseRingU(
+          ctx,
+          r.x,
+          r.y,
+          r.radius * st,
+          r.radius * 0.34 * st,
+          u,
+          r.color,
+          this.elapsed * 1.6,
+          false
+        );
+      } else {
+        drawPixelCircleU(ctx, r.x, r.y, r.radius * st, u, r.color, false);
+      }
+      ctx.restore();
+    }
+
+    // V0.7 短暂炽亮叠光闪爆（破盾碎裂 / 神通连携 / 妖王词缀触发）
+    for (const fb of this.flashBursts) {
+      const p = Math.max(0, Math.min(1, fb.life / fb.maxLife));
+      const inv = 1 - p;
+      const rad = fb.radius * st * (0.45 + p * 0.85);
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      const glow = getSoftGlowStamp(fb.color);
+      ctx.globalAlpha = Math.max(0, Math.pow(inv, 1.35) * (fb.kind === 'shatter' ? 0.92 : 0.72));
+      ctx.drawImage(glow, fb.x - rad, fb.y - rad, rad * 2, rad * 2);
+
+      if (fb.kind === 'shatter') {
+        if (p < 0.45) {
+          const core = getSoftGlowStamp(fb.coreColor);
+          const coreR = rad * 0.72;
+          ctx.globalAlpha = Math.max(0, (1 - p / 0.45) * 0.92);
+          ctx.drawImage(core, fb.x - coreR, fb.y - coreR, coreR * 2, coreR * 2);
+        }
+        ctx.globalAlpha = Math.max(0, inv * 0.95);
+        const rayInner = rad * (0.2 + p * 0.35);
+        const rayOuter = rad * (0.55 + p * 0.65);
+        for (let i = 0; i < 6; i += 1) {
+          const a = (i * Math.PI) / 3 + 0.28;
+          const cos = Math.cos(a);
+          const sin = Math.sin(a);
+          drawPixelLineU(
+            ctx,
+            fb.x + cos * rayInner,
+            fb.y + sin * rayInner,
+            fb.x + cos * rayOuter,
+            fb.y + sin * rayOuter,
+            uFine,
+            i % 2 === 0 ? 2 : 1,
+            i % 2 === 0 ? '#7cf7ff' : '#ffe072'
+          );
+        }
+      } else if (fb.kind === 'combo') {
+        ctx.globalAlpha = Math.max(0, inv * 0.92);
+        const arm = rad * (0.55 + p * 0.38);
+        drawPixelLineU(ctx, fb.x - arm, fb.y, fb.x + arm, fb.y, uFine, 2, '#ffe88a');
+        drawPixelLineU(ctx, fb.x, fb.y - arm * 0.78, fb.x, fb.y + arm * 0.78, uFine, 2, fb.coreColor);
+        drawPixelSparkU(ctx, fb.x, fb.y, Math.max(3, Math.round(rad / (u * 5))), u, '#ffe88a', '#ffffff');
+      }
       ctx.restore();
     }
 

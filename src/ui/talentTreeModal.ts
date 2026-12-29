@@ -1,3 +1,4 @@
+import { DAO_HEARTS, isValidDaoHeart } from '../game/builds';
 import { getAscensionLeapCap, getAscensionStartFloorCap } from '../game/combat';
 import type { GameEngine } from '../game/engine';
 import {
@@ -388,7 +389,8 @@ export class TalentTreeModal {
     const spent = getSpentTalentPoints(this.engine.save);
     const nodeCnt = getAllocatedNodeCount(this.engine.save);
     const chaosLv = Math.max(0, Math.floor(this.engine.save.chaosInfusion ?? 0));
-    const metaSig = `${avail}:${spent}:${nodeCnt}:${chaosLv}:${this.engine.save.maxFloor}:${this.engine.save.ascensionCount ?? 0}:${this.engine.save.ascensionBestFloor ?? 0}:${this.engine.save.ascensionBracketUsed ?? 0}:${this.engine.save.ascensionBracketFloor ?? 0}`;
+    const daoHeart = isValidDaoHeart(this.engine.save.daoHeart) ? this.engine.save.daoHeart : 'none';
+    const metaSig = `${avail}:${spent}:${nodeCnt}:${chaosLv}:${daoHeart}:${this.engine.save.maxFloor}:${this.engine.save.ascensionCount ?? 0}:${this.engine.save.ascensionBestFloor ?? 0}:${this.engine.save.ascensionBracketUsed ?? 0}:${this.engine.save.ascensionBracketFloor ?? 0}`;
     if (metaSig === this.lastMetaSig) {
       if (this.needsRedraw || (this.searchMatches.length > 0 && this.rafId === null)) {
         this.requestDraw();
@@ -521,6 +523,20 @@ export class TalentTreeModal {
         .join('');
 
     const sections: string[] = [];
+    const daoHeart = isValidDaoHeart(this.engine.save.daoHeart) ? this.engine.save.daoHeart : 'none';
+    if (daoHeart !== 'none') {
+      const dh = DAO_HEARTS[daoHeart];
+      const dhTip = `${dh.name}（${dh.tag}）\n${dh.summary}\n代价：${dh.cons}`.replace(/"/g, '&quot;');
+      sections.push(`
+        <div class="tstat-sec dao-heart-overview" style="border-color:${dh.color}55" data-tip="${dhTip}">
+          <div class="tstat-row">
+            <span class="tstat-k">当前道心：<strong style="color:${dh.color}">${dh.name}</strong></span>
+            <strong class="tstat-v" style="color:${dh.color}">${dh.tag}</strong>
+          </div>
+          <div class="tstat-dh-desc">${dh.pros}</div>
+        </div>
+      `);
+    }
     const avail = getAvailableTalentPoints(this.engine.save);
     const chaosLv = b.chaosInfusionLevel;
     const nextChaosCost = getChaosInfusionCost(chaosLv);

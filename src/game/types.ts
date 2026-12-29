@@ -45,6 +45,28 @@ export type GearSetId =
 
 export type ElementRootId = 'metal' | 'wood' | 'water' | 'fire' | 'earth';
 
+export type DaoHeartId = 'none' | 'lone_sword' | 'beast_lord' | 'blood_demon' | 'iron_aegis';
+
+export type LoadoutPreset = 'balanced' | 'keep_set' | 'burst' | 'tank';
+
+export type SkillSchool =
+  | 'sword'
+  | 'thunder'
+  | 'flame'
+  | 'frost'
+  | 'blood'
+  | 'guard'
+  | 'star'
+  | 'beast';
+
+export type BossTraitId =
+  | 'aegis_shield'
+  | 'frenzy'
+  | 'thorns'
+  | 'mist_evade'
+  | 'elem_ward'
+  | 'heart_demon';
+
 export type PetId =
   | 'crane'
   | 'fox'
@@ -279,6 +301,16 @@ export interface ComputedStats {
   bossDoubleLootChance: number; // 斩杀妖王触发天机双宝额外掉落概率
   offlineMult: number;
   extraOfflineHours: number;
+  // V0.7 本命道心与神兽/神通羁绊构筑联动
+  daoHeart: DaoHeartId;
+  petBondDmgMult: number;
+  petBondSpeedBonus: number;
+  petBondResBonus: number;
+  petBondCritBonus: number;
+  petBondPctHpDmg: number;
+  petBondFourBeasts: boolean;
+  activePetBondIds: string[];
+  activeSkillComboIds: string[];
 }
 
 export interface AutoSalvageConfig {
@@ -348,6 +380,10 @@ export interface SaveData {
   unlockedSkins?: PlayerSkinId[]; // 已解锁皮肤清单（解锁即永久生效收藏加成）
   achievements?: string[]; // 已达成成就 ID 列表
   redeemedCodes?: string[]; // 已领取的本地兑换码列表（每个存档限领一次）
+  daoHeart?: DaoHeartId; // V0.7 本命道心流派
+  loadoutPreset?: LoadoutPreset; // V0.7 一键换装偏好方案
+  stealthSeconds?: number; // V0.7 老板键潜修累计秒数
+  stealthActions?: number; // V0.7 老板键伪装界面悄悄完成突破/换装次数
   numberFormat: NumberFormatMode;
   lastSavedAt: number;
   createdAt: number;
@@ -384,6 +420,20 @@ export interface EnemyState {
   freezeTimer: number;
   woodMarkTimer?: number; // 木生火「灼魂木印」持续时间（秒）
   executedOnce?: boolean; // 剑道星域「妖王斩杀」每只妖王限触发一次
+  // V0.7 妖王词缀与机制状态
+  traits?: BossTraitId[];
+  element?: ElementRootId;
+  shield?: BigNum;
+  maxShield?: BigNum;
+  shieldRegenTimer?: number;
+  shieldBrokenTimer?: number;
+  frenzyActive?: boolean;
+  mistTimer?: number;
+  mistActiveTimer?: number;
+  burnTimer?: number;
+  burnPower?: BigNum;
+  shockTimer?: number;
+  mirrorSkillTimer?: number;
 }
 
 export interface CombatLogEntry {
@@ -433,7 +483,10 @@ export interface VisualEvent {
     | 'loot_drop'
     | 'breakthrough'
     | 'breakthrough_fail'
-    | 'player_recover';
+    | 'player_recover'
+    | 'combo_proc'
+    | 'shield_break'
+    | 'boss_trait_proc';
   targetSlot?: number;
   targetSlots?: number[];
   value?: number | BigNum;
@@ -462,6 +515,18 @@ export interface RuntimeState {
   swordIntentStacks?: number; // 剑道星域「剑意」当前层数（0~10）
   waterSpringBuff?: boolean; // 水生木「灵泉加持」：下一次灵兽攻击伤害大幅提升
   fireShieldCd?: number; // 火生土「熔岩铸甲」内置冷却（0.6s）
+  // V0.7 灵兽独立攻冷与流派状态机
+  petAtkTimers?: Partial<Record<PetId, number>>;
+  bloodFuryStacks?: number;
+  bloodFuryTimer?: number;
+  qilinBlessTimer?: number;
+  guardEmpowerPending?: boolean;
+  swordChainCount?: number;
+  qinglianHitCount?: number;
+  fourBeastsTimer?: number;
+  myriadEchoCd?: number;
+  lastCastSchool?: SkillSchool;
+  stealthActive?: boolean;
   dpsWindowDamage: BigNum;
   dpsSample: BigNum;
   logs: CombatLogEntry[];

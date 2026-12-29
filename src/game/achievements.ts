@@ -404,6 +404,9 @@ export const ACHIEVEMENTS: AchievementDef[] = [
   { id: 'ach_salvage_2000', name: '破铜烂铁王', category: 'cultivate', desc: '累计炼化 2,000 件法宝装备（万物皆可化灵石）', target: 2000, getCurrent: (s) => s.totalSalvaged ?? 0 },
   { id: 'ach_forge_30', name: '炼宝学徒', category: 'cultivate', desc: '累计炼宝锻造 30 次', target: 30, getCurrent: (s) => s.totalForged ?? 0 },
   { id: 'ach_forge_300', name: '欧皇还是非酋', category: 'cultivate', desc: '累计炼宝锻造 300 次（下一发一定是大道套装！）', target: 300, getCurrent: (s) => s.totalForged ?? 0 },
+  { id: 'ach_stealth_1', name: '表面写周报', category: 'cultivate', desc: '开启老板键潜修累计达 1 分钟（表面在加班，内心在成仙）', target: 60, getCurrent: (s) => Math.floor(s.stealthSeconds ?? 0) },
+  { id: 'ach_stealth_2', name: '带薪渡劫', category: 'cultivate', desc: '在老板键伪装界面悄悄完成 1 次突破或换装', target: 1, getCurrent: (s) => Math.floor(s.stealthActions ?? 0) },
+  { id: 'ach_stealth_3', name: '摸鱼大宗师', category: 'cultivate', desc: '开启老板键潜修累计达 30 分钟（年度优秀员工稳了）', target: 1800, getCurrent: (s) => Math.floor(s.stealthSeconds ?? 0) },
 ];
 
 /** 存档位图顺序仅追加不重排，保证历史存档码与新成就 100% 兼容 */
@@ -485,6 +488,10 @@ export const ACHIEVEMENT_ORDER: string[] = [
   'ach_salvage_2000',
   'ach_forge_30',
   'ach_forge_300',
+  // V0.7 摸鱼潜修成就（仅末尾追加）
+  'ach_stealth_1',
+  'ach_stealth_2',
+  'ach_stealth_3',
 ];
 
 export function getPlayerSkin(skinId?: PlayerSkinId | null): PlayerSkinDef {

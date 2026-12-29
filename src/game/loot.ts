@@ -1,3 +1,4 @@
+import { getRealmEcology } from './builds';
 import {
   floorEconScale,
   GEAR_SET_ORDER,
@@ -254,8 +255,11 @@ export function generateEquipment(
   const setChance = rarity >= 4 ? 1.0 : rarity === 3 ? 0.78 : rarity === 2 ? 0.52 : 0;
   if (Math.random() < setChance) {
     const wish = options?.wishSetId;
+    const featured = getRealmEcology(floor).featuredSets;
     if (wish && GEAR_SETS[wish] && Math.random() < 0.4) {
       setId = wish;
+    } else if (featured.length > 0 && Math.random() < 0.55) {
+      setId = pick(featured);
     } else {
       setId = pick(GEAR_SET_ORDER);
     }
