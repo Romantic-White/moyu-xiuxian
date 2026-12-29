@@ -17,6 +17,7 @@ import type {
   ActiveSkillId,
   ActiveVowState,
   ArtifactInscriptionId,
+  BuildLoadoutSlot,
   CaveAbodeSave,
   DaoHeartId,
   ElementRootId,
@@ -617,6 +618,33 @@ export function encodeCompactSaveV6(save: SaveData): string {
       compactNum(b.stoneMultAdd ?? 0),
       compactNum(b.tribulationRateBonus ?? 0),
     ]);
+  const rawBuildSlots = Array.isArray(save.buildLoadouts) ? save.buildLoadouts : [];
+  const buildLoadoutsTuple = [0, 1, 2].map((idx) => {
+    const slot = rawBuildSlots[idx];
+    if (!slot) return 0;
+    return [
+      slot.name,
+      Math.max(0, DAO_HEART_ORDER.indexOf(slot.daoHeart)),
+      (slot.equippedSkills ?? [])
+        .map((id) => ACTIVE_SKILL_ORDER.indexOf(id))
+        .filter((i) => i >= 0),
+      (slot.activePets ?? [])
+        .map((id) => PET_ORDER.indexOf(id))
+        .filter((i) => i >= 0),
+      ROOT_TO_IDX.get(slot.mainRoot) ?? 0,
+      Math.max(0, LOADOUT_PRESET_ORDER.indexOf(slot.loadoutPreset)),
+      Math.max(0, NATAL_ARTIFACT_ORDER.indexOf(slot.natalArtifactId)),
+      (slot.inscriptions ?? [])
+        .map((id) => INSCRIPTION_ORDER.indexOf(id))
+        .filter((i) => i >= 0),
+      Math.max(0, CAVE_ARRAY_ORDER.indexOf(slot.caveArrayFocus)),
+      Math.floor((slot.savedAt || Date.now()) / 1000),
+    ];
+  });
+  const activeBuildSlotEncoded =
+    save.activeBuildSlot === 0 || save.activeBuildSlot === 1 || save.activeBuildSlot === 2
+      ? save.activeBuildSlot
+      : -1;
   const worldTuple = [
     decToSaveValue(save.artifactEssence ?? 0),
     artTuple,
@@ -629,6 +657,8 @@ export function encodeCompactSaveV6(save: SaveData): string {
     activeVowTuple,
     completedVowsMask,
     tempBuffTuples,
+    buildLoadoutsTuple,
+    activeBuildSlotEncoded,
   ];
 
   const payload: unknown[] = [
@@ -881,6 +911,73 @@ export function decodeCompactSaveV6(codeBody: string): Record<string, unknown> |
         }
       }
 
+      let buildLoadouts: Array<BuildLoadoutSlot | null> | undefined;
+      if (wt.length > 11 && Array.isArray(wt[11])) {
+        const rawSlots = wt[11] as unknown[];
+        buildLoadouts = [0, 1, 2].map((idx) => {
+          const rawSlot = rawSlots[idx];
+          if (!Array.isArray(rawSlot) || rawSlot.length < 10) return null;
+          const heartIdx = Number(rawSlot[1]);
+          const rootIdx = Number(rawSlot[4]);
+          const presetIdx = Number(rawSlot[5]);
+          const artSlotIdx = Number(rawSlot[6]);
+          const arraySlotIdx = Number(rawSlot[8]);
+          return {
+            name: typeof rawSlot[0] === 'string' ? rawSlot[0] : '',
+            daoHeart:
+              Number.isInteger(heartIdx) && heartIdx >= 0 && heartIdx < DAO_HEART_ORDER.length
+                ? DAO_HEART_ORDER[heartIdx]
+                : 'none',
+            equippedSkills: Array.isArray(rawSlot[2])
+              ? (rawSlot[2] as number[])
+                  .map((i) => ACTIVE_SKILL_ORDER[i])
+                  .filter((id): id is ActiveSkillId => Boolean(id))
+              : [],
+            activePets: Array.isArray(rawSlot[3])
+              ? (rawSlot[3] as number[])
+                  .map((i) => PET_ORDER[i])
+                  .filter((id): id is PetId => Boolean(id))
+              : [],
+            mainRoot:
+              Number.isInteger(rootIdx) && rootIdx >= 0 && rootIdx < ELEMENT_ROOT_ORDER.length
+                ? ELEMENT_ROOT_ORDER[rootIdx]
+                : 'metal',
+            loadoutPreset:
+              Number.isInteger(presetIdx) &&
+              presetIdx >= 0 &&
+              presetIdx < LOADOUT_PRESET_ORDER.length
+                ? LOADOUT_PRESET_ORDER[presetIdx]
+                : 'balanced',
+            natalArtifactId:
+              Number.isInteger(artSlotIdx) &&
+              artSlotIdx >= 0 &&
+              artSlotIdx < NATAL_ARTIFACT_ORDER.length
+                ? NATAL_ARTIFACT_ORDER[artSlotIdx]
+                : 'bamboo_swords',
+            inscriptions: Array.isArray(rawSlot[7])
+              ? (rawSlot[7] as number[])
+                  .map((i) => INSCRIPTION_ORDER[i])
+                  .filter((id): id is ArtifactInscriptionId => Boolean(id))
+              : [],
+            caveArrayFocus:
+              Number.isInteger(arraySlotIdx) &&
+              arraySlotIdx >= 0 &&
+              arraySlotIdx < CAVE_ARRAY_ORDER.length
+                ? CAVE_ARRAY_ORDER[arraySlotIdx]
+                : 'qi',
+            savedAt: (Number(rawSlot[9]) || Math.floor(Date.now() / 1000)) * 1000,
+          };
+        });
+      }
+      let activeBuildSlot: number | null | undefined;
+      if (wt.length > 12) {
+        const rawActiveSlot = Number(wt[12]);
+        activeBuildSlot =
+          Number.isInteger(rawActiveSlot) && rawActiveSlot >= 0 && rawActiveSlot <= 2
+            ? rawActiveSlot
+            : null;
+      }
+
       worldFields = {
         artifactEssence,
         natalArtifact,
@@ -893,6 +990,8 @@ export function decodeCompactSaveV6(codeBody: string): Record<string, unknown> |
         activeVow,
         completedVows,
         tempBuffs,
+        ...(buildLoadouts !== undefined ? { buildLoadouts } : {}),
+        ...(activeBuildSlot !== undefined ? { activeBuildSlot } : {}),
       };
     }
 

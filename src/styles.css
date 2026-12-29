@@ -75,6 +75,7 @@ body,
 .subpanel-scroll,
 .bag-list,
 .log-list,
+.damage-meter-panel,
 .side-body,
 .floor-realm-grid,
 .talent-stats-body,
@@ -1315,6 +1316,31 @@ button:disabled {
   gap: 8px;
 }
 
+.log-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 4px;
+  padding-bottom: 4px;
+  border-bottom: 1px solid rgba(212, 186, 132, 0.12);
+}
+
+.log-head-left {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.log-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
 .log-bar-title {
   display: none;
   font-family: var(--font-serif);
@@ -1322,6 +1348,18 @@ button:disabled {
   font-weight: 700;
   letter-spacing: 0.05em;
   color: #e4cfa0;
+}
+
+.log-head .log-bar-title,
+.log-head .log-title {
+  display: inline-block;
+  font-family: var(--font-serif);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  color: #e4cfa0;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .log-toggle-btn {
@@ -1346,22 +1384,398 @@ button:disabled {
   background: rgba(24, 46, 50, 0.96);
 }
 
-.log-panel.expanded {
+.meter-toggle-btn {
+  position: static;
+  padding: 2px 8px;
+  border-radius: 99px;
+  border: 1px solid rgba(212, 186, 132, 0.28);
+  background: rgba(12, 22, 26, 0.94);
+  color: var(--ink-secondary);
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.3;
+  white-space: nowrap;
+  transition: border-color 0.14s ease, color 0.14s ease, background 0.14s ease, box-shadow 0.14s ease;
+}
+
+.meter-toggle-btn:hover:not(:disabled):not(.active) {
+  border-color: var(--accent-jade-bright);
+  color: var(--accent-jade-bright);
+  background: rgba(24, 46, 50, 0.96);
+}
+
+.meter-toggle-btn.active {
+  border-color: rgba(104, 217, 187, 0.58);
+  background: rgba(42, 134, 110, 0.28);
+  color: #cbfff0;
+  box-shadow: inset 0 1px 0 rgba(190, 255, 236, 0.16), 0 0 10px rgba(78, 184, 157, 0.22);
+}
+
+.quick-build-strip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.quick-build-strip:empty {
+  display: none;
+}
+
+.quick-build-chip {
+  display: inline-block;
+  vertical-align: middle;
+  padding: 1px 7px;
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.35;
+  border-radius: 99px;
+  background: rgba(12, 22, 26, 0.78);
+  border: 1px solid rgba(212, 186, 132, 0.24);
+  color: var(--ink-secondary);
+  white-space: nowrap;
+  max-width: 112px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: border-color 0.14s ease, background 0.14s ease, color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.quick-build-chip:hover:not(:disabled):not(.active) {
+  border-color: rgba(232, 194, 114, 0.56);
+  background: rgba(28, 42, 46, 0.9);
+  color: #f4ebd8;
+}
+
+.quick-build-chip.active {
+  border-color: rgba(104, 217, 187, 0.68);
+  background: linear-gradient(135deg, rgba(42, 134, 110, 0.34), rgba(188, 142, 54, 0.24));
+  color: #e2fff6;
+  font-weight: 700;
+  box-shadow: inset 0 1px 0 rgba(235, 255, 246, 0.18), 0 0 10px rgba(78, 184, 157, 0.26);
+}
+
+.log-panel.expanded,
+.log-panel.meter-open {
   padding: 8px 12px;
 }
 
-.log-panel.expanded .log-bar {
+.log-panel.expanded .log-bar,
+.log-panel.meter-open .log-bar {
   margin-bottom: 5px;
   padding-bottom: 4px;
   border-bottom: 1px solid rgba(212, 186, 132, 0.14);
 }
 
-.log-panel.expanded .log-bar-title {
+.log-panel.expanded .log-bar-title,
+.log-panel.meter-open .log-bar-title {
   display: inline-block;
 }
 
-.log-panel.expanded .log-toggle-btn {
+.log-panel.expanded .log-toggle-btn,
+.log-panel.meter-open .log-toggle-btn,
+.log-head .log-toggle-btn,
+.log-head-actions .log-toggle-btn {
   position: static;
+}
+
+.log-panel:has(.log-head):not(.expanded) .log-row:first-child {
+  padding-right: 0;
+}
+
+.log-panel.meter-open .log-list {
+  display: none;
+}
+
+/* ===== 斗法伤害统计仪（折叠替换问道手记区） ===== */
+.damage-meter-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 4px;
+  padding-right: 2px;
+  max-height: 220px;
+  overflow-y: auto;
+  animation: panelReveal 0.16s ease-out;
+}
+
+.damage-meter-panel.hidden {
+  display: none;
+}
+
+.dm-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: 11.5px;
+  padding: 4px 7px;
+  border-radius: 7px;
+  background: var(--bg-recessed);
+  border: 1px solid rgba(182, 198, 192, 0.1);
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.36);
+}
+
+.dm-summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  color: var(--ink-secondary);
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: 'tnum' 1;
+  min-width: 0;
+}
+
+.dm-summary strong,
+.dm-summary b {
+  color: #f3e6cc;
+  font-weight: 700;
+}
+
+.dm-boss-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 7px;
+  border-radius: 99px;
+  font-size: 10.5px;
+  font-weight: 700;
+  line-height: 1.35;
+  color: #ffd8c2;
+  background: linear-gradient(135deg, rgba(196, 68, 56, 0.32), rgba(214, 152, 62, 0.24));
+  border: 1px solid rgba(238, 126, 98, 0.56);
+  box-shadow: inset 0 1px 0 rgba(255, 228, 196, 0.16);
+  white-space: nowrap;
+}
+
+.dm-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+  margin-left: auto;
+}
+
+.dm-mode-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 7px;
+  background: rgba(8, 15, 19, 0.82);
+  border: 1px solid rgba(182, 198, 192, 0.14);
+}
+
+.dm-mode-btn {
+  padding: 2px 7px;
+  border-radius: 5px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ink-muted);
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.3;
+  white-space: nowrap;
+  transition: border-color 0.14s ease, background 0.14s ease, color 0.14s ease;
+}
+
+.dm-mode-btn:hover:not(.active):not(:disabled) {
+  color: var(--ink-primary);
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.dm-mode-btn.active {
+  border-color: rgba(104, 217, 187, 0.56);
+  background: var(--btn-jade-bg);
+  color: var(--btn-jade-ink);
+  box-shadow: inset 0 1px 0 rgba(210, 255, 240, 0.14);
+}
+
+.dm-reset-btn {
+  padding: 2px 7px;
+  border-radius: 6px;
+  border: 1px solid rgba(182, 198, 192, 0.18);
+  background: rgba(16, 26, 31, 0.84);
+  color: var(--ink-muted);
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.35;
+  white-space: nowrap;
+}
+
+.dm-reset-btn:hover:not(:disabled) {
+  border-color: rgba(235, 115, 101, 0.55);
+  background: rgba(176, 64, 54, 0.24);
+  color: #ffd5ce;
+}
+
+.dm-cat-bar {
+  height: 7px;
+  border-radius: 99px;
+  overflow: hidden;
+  display: flex;
+  gap: 1px;
+  background: rgba(5, 10, 13, 0.72);
+  border: 1px solid rgba(182, 198, 192, 0.12);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.56);
+  flex-shrink: 0;
+}
+
+.dm-cat-seg {
+  height: 100%;
+  min-width: 2px;
+  transition: width 0.25s ease-out;
+}
+
+.dm-cat-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  font-size: 10.5px;
+  line-height: 1.35;
+  color: var(--ink-secondary);
+}
+
+.dm-cat-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: 'tnum' 1;
+}
+
+.dm-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.18);
+}
+
+.dm-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.dm-row {
+  position: relative;
+  overflow: hidden;
+  border-radius: 6px;
+  background: rgba(8, 15, 19, 0.68);
+  border: 1px solid rgba(182, 198, 192, 0.08);
+  min-height: 22px;
+  transition: border-color 0.14s ease;
+}
+
+.dm-row:hover {
+  border-color: rgba(212, 186, 132, 0.24);
+}
+
+.dm-row-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  opacity: 0.24;
+  transition: width 0.26s cubic-bezier(0.22, 1, 0.36, 1);
+  pointer-events: none;
+}
+
+.dm-row-content {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 2px 7px;
+  min-height: 22px;
+  font-size: 11.5px;
+  line-height: 1.35;
+}
+
+.dm-row-left {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.dm-rank {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--ink-muted);
+  min-width: 18px;
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: 'tnum' 1;
+}
+
+.dm-name {
+  font-weight: 700;
+  color: #eef2eb;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dm-cat-tag {
+  font-size: 9.5px;
+  font-weight: 600;
+  line-height: 1.35;
+  padding: 0 5px;
+  border-radius: 4px;
+  border: 1px solid rgba(182, 198, 192, 0.16);
+  background: rgba(14, 24, 28, 0.78);
+  color: var(--ink-secondary);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.dm-row-right {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 7px;
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: 'tnum' 1;
+}
+
+.dm-hits {
+  font-size: 10.5px;
+  color: var(--ink-muted);
+  white-space: nowrap;
+}
+
+.dm-val {
+  font-weight: 700;
+  color: #f0e4cc;
+  white-space: nowrap;
+}
+
+.dm-pct {
+  min-width: 38px;
+  text-align: right;
+  font-weight: 700;
+  color: var(--accent-jade-bright);
+  white-space: nowrap;
+}
+
+.dm-empty {
+  padding: 14px 8px;
+  font-size: 12px;
+  color: var(--ink-muted);
+  text-align: center;
+  border: 1px dashed rgba(182, 198, 192, 0.14);
+  border-radius: 7px;
+  background: rgba(7, 13, 17, 0.45);
 }
 
 .log-list {
@@ -6581,6 +6995,242 @@ button:disabled {
   box-shadow: inset 0 1px 0 rgba(210, 255, 240, 0.16);
 }
 
+/* ===== 3 槽位「一键切流派方案」玉雕槽栏 ===== */
+.build-slots-bar {
+  flex: 0 0 auto;
+  padding: 6px 8px;
+  border-radius: 9px;
+  background: var(--bg-recessed);
+  border: 1px solid rgba(212, 186, 132, 0.16);
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 248, 224, 0.04);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+.build-slots-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: 11px;
+  line-height: 1.3;
+}
+
+.build-slots-title,
+.build-slots-label,
+.build-slots-head > strong,
+.build-slots-head > span:first-child {
+  color: var(--accent-gold);
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  white-space: nowrap;
+}
+
+.build-slots-hint,
+.build-slots-head > small,
+.build-slots-head > span:last-child:not(:first-child) {
+  color: var(--ink-muted);
+  font-size: 10.5px;
+  font-weight: 500;
+}
+
+.build-slots-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  min-width: 0;
+}
+
+.build-slot-card {
+  border-radius: 7px;
+  border: 1px solid rgba(182, 198, 192, 0.14);
+  background: linear-gradient(180deg, rgba(20, 32, 37, 0.88), rgba(11, 20, 24, 0.94));
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  min-width: 0;
+  box-shadow: inset 0 1px 0 rgba(255, 248, 224, 0.05);
+  transition: border-color 0.15s ease, box-shadow 0.15s ease, background 0.15s ease;
+}
+
+.build-slot-card:not(.empty):not(.active):hover {
+  border-color: rgba(212, 186, 132, 0.36);
+}
+
+.build-slot-card.active {
+  border-color: rgba(104, 217, 187, 0.72);
+  background: linear-gradient(180deg, rgba(22, 46, 46, 0.92), rgba(11, 24, 26, 0.96));
+  box-shadow: inset 0 1px 0 rgba(190, 255, 236, 0.16), 0 0 12px rgba(78, 184, 157, 0.18);
+}
+
+.build-slot-card.empty {
+  border-style: dashed;
+  border-color: rgba(182, 198, 192, 0.18);
+  background: rgba(10, 18, 22, 0.45);
+  box-shadow: none;
+}
+
+.build-slot-card.empty:hover {
+  border-color: rgba(212, 186, 132, 0.44);
+  background: rgba(16, 28, 33, 0.68);
+}
+
+.build-slot-save-empty {
+  width: 100%;
+  height: 100%;
+  min-height: 44px;
+  padding: 6px;
+  border: none;
+  background: transparent;
+  color: var(--ink-muted);
+  font-size: 11.5px;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  transition: color 0.15s ease, background 0.15s ease;
+}
+
+.build-slot-save-empty:hover:not(:disabled) {
+  color: #e9d29a;
+  background: linear-gradient(180deg, rgba(78, 184, 157, 0.1), rgba(222, 176, 90, 0.08));
+}
+
+.build-slot-main {
+  width: 100%;
+  flex: 1 1 auto;
+  text-align: left;
+  padding: 5px 7px 4px;
+  border: none;
+  background: transparent;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.build-slot-main:hover:not(:disabled) {
+  background: rgba(104, 217, 187, 0.08);
+}
+
+.build-slot-card.active .build-slot-name {
+  color: #dcfff5;
+}
+
+.build-slot-name {
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.3;
+  color: var(--ink-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+.build-slot-meta {
+  font-size: 10px;
+  line-height: 1.3;
+  color: var(--ink-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+.build-slot-actions {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding: 3px 5px 4px;
+  border-top: 1px solid rgba(182, 198, 192, 0.08);
+  background: rgba(6, 12, 15, 0.36);
+}
+
+.build-slot-micro {
+  flex: 1;
+  min-width: 0;
+  padding: 2px 4px;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.3;
+  border-radius: 4px;
+  border: 1px solid rgba(182, 198, 192, 0.14);
+  background: rgba(20, 32, 37, 0.8);
+  color: var(--ink-secondary);
+  white-space: nowrap;
+  text-align: center;
+}
+
+.build-slot-micro:hover:not(:disabled) {
+  border-color: rgba(104, 217, 187, 0.52);
+  background: rgba(32, 64, 62, 0.88);
+  color: #e4fff6;
+}
+
+.build-slot-micro.primary,
+.build-slot-micro.confirm {
+  border-color: rgba(104, 217, 187, 0.5);
+  background: rgba(34, 108, 88, 0.34);
+  color: #d4fff2;
+}
+
+.build-slot-micro.primary:hover:not(:disabled),
+.build-slot-micro.confirm:hover:not(:disabled) {
+  border-color: rgba(132, 242, 210, 0.72);
+  background: rgba(46, 138, 114, 0.46);
+  color: #effffa;
+}
+
+.build-slot-micro.danger {
+  border-color: rgba(216, 90, 74, 0.28);
+  background: rgba(146, 48, 42, 0.18);
+  color: #eca49a;
+}
+
+.build-slot-micro.danger:hover:not(:disabled) {
+  border-color: rgba(238, 118, 102, 0.68);
+  background: rgba(186, 58, 50, 0.36);
+  color: #ffdcd6;
+}
+
+.build-slot-rename-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 5px;
+  min-width: 0;
+}
+
+.build-slot-rename-input {
+  width: 100%;
+  min-width: 0;
+  padding: 3px 6px;
+  font-size: 11.5px;
+  line-height: 1.35;
+  border-radius: 5px;
+  border: 1px solid var(--accent-jade);
+  background: rgba(8, 15, 19, 0.92);
+  color: var(--ink-primary);
+  outline: none;
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.52), 0 0 0 1px rgba(78, 184, 157, 0.18);
+}
+
+.build-slot-rename-input:focus {
+  border-color: var(--accent-jade-bright);
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.52), 0 0 0 2px rgba(104, 217, 187, 0.24);
+}
+
+.build-slot-rename-btns {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
 /* ===== 仙途录 · 法相皮肤与成就弹窗 ===== */
 .ach-modal {
   width: min(94vw, 1140px);
@@ -9992,6 +10642,20 @@ button:disabled {
   .equip-slot {
     padding: 7px 8px;
   }
+  .damage-meter-panel {
+    max-height: 250px;
+  }
+  .dm-row-content {
+    padding: 3px 8px;
+    font-size: 12px;
+  }
+  .build-slots-bar {
+    padding: 7px 9px;
+    gap: 6px;
+  }
+  .build-slot-name {
+    font-size: 12.5px;
+  }
   .cave-modal {
     width: min(1140px, 92vw);
     max-width: 1140px;
@@ -10168,6 +10832,31 @@ button:disabled {
     padding: 5px 4px;
     font-size: 11.5px;
   }
+  .log-head {
+    gap: 5px;
+  }
+  .quick-build-chip {
+    padding: 1px 6px;
+    font-size: 10px;
+    max-width: 88px;
+  }
+  .build-slots-bar {
+    padding: 5px 7px;
+    gap: 4px;
+  }
+  .build-slots-grid {
+    gap: 4px;
+  }
+  .build-slot-main {
+    padding: 4px 5px 3px;
+  }
+  .build-slot-name {
+    font-size: 11.5px;
+  }
+  .build-slot-micro {
+    padding: 2px 3px;
+    font-size: 9.5px;
+  }
   .skill-grid,
   .pet-grid,
   .pill-grid {
@@ -10300,6 +10989,56 @@ button:disabled {
     font-size: 11.5px;
     line-height: 1.32;
   }
+  .log-panel.meter-open {
+    padding: 5px 10px;
+  }
+  .log-head {
+    margin-bottom: 3px;
+    padding-bottom: 3px;
+    gap: 5px;
+  }
+  .damage-meter-panel {
+    max-height: 135px;
+    gap: 4px;
+    padding-top: 2px;
+  }
+  .dm-head {
+    padding: 3px 6px;
+    font-size: 11px;
+  }
+  .dm-cat-legend {
+    gap: 3px 6px;
+    font-size: 10px;
+  }
+  .dm-row {
+    min-height: 20px;
+  }
+  .dm-row-content {
+    min-height: 20px;
+    padding: 1.5px 6px;
+    font-size: 11px;
+  }
+  .build-slots-bar {
+    padding: 5px 7px;
+    gap: 4px;
+  }
+  .build-slots-grid {
+    gap: 4px;
+  }
+  .build-slot-save-empty {
+    min-height: 36px;
+    padding: 4px;
+    font-size: 11px;
+  }
+  .build-slot-main {
+    padding: 4px 6px 3px;
+  }
+  .build-slot-name {
+    font-size: 11.5px;
+  }
+  .build-slot-actions {
+    padding: 2px 4px 3px;
+  }
   .side-tab {
     padding: 7px 4px;
     font-size: 12.5px;
@@ -10355,6 +11094,9 @@ button:disabled {
   .bag-toolbar .act-btn {
     padding: 4px 4px;
     font-size: 11.5px;
+  }
+  .dm-hits {
+    display: none;
   }
 }
 
@@ -10441,6 +11183,26 @@ button:disabled {
   .equip-grid {
     grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 7px;
+  }
+  .quick-build-chip {
+    padding: 2px 8px;
+    font-size: 11px;
+  }
+  .meter-toggle-btn,
+  .log-head .log-toggle-btn {
+    padding: 3px 9px;
+    font-size: 11px;
+  }
+  .damage-meter-panel {
+    max-height: 220px;
+  }
+  .build-slots-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 7px;
+  }
+  .build-slot-micro {
+    min-height: 26px;
+    font-size: 11px;
   }
   .skill-grid,
   .pet-grid,
@@ -10573,6 +11335,86 @@ button:disabled {
   .enc-outcome-actions .act-btn {
     width: 100%;
   }
+  .log-head {
+    gap: 4px 6px;
+  }
+  .log-head-left {
+    gap: 4px;
+  }
+  .quick-build-chip {
+    padding: 2px 8px;
+    min-height: 24px;
+    font-size: 11px;
+  }
+  .meter-toggle-btn,
+  .log-head .log-toggle-btn {
+    padding: 3px 8px;
+    min-height: 26px;
+    font-size: 11px;
+  }
+  .damage-meter-panel {
+    max-height: 210px;
+  }
+  .dm-head {
+    padding: 5px 7px;
+    gap: 5px;
+  }
+  .dm-mode-btn,
+  .dm-reset-btn {
+    padding: 3px 8px;
+    min-height: 26px;
+    font-size: 11px;
+  }
+  .dm-row-content {
+    padding: 3px 7px;
+    font-size: 11.5px;
+  }
+  .build-slots-bar {
+    padding: 7px 8px;
+    gap: 6px;
+  }
+  .build-slots-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+  }
+  .build-slot-save-empty {
+    min-height: 38px;
+    font-size: 12px;
+  }
+  .build-slot-main {
+    padding: 6px 9px 5px;
+  }
+  .build-slot-name {
+    font-size: 12.5px;
+  }
+  .build-slot-meta {
+    font-size: 11px;
+  }
+  .build-slot-actions {
+    gap: 5px;
+    padding: 4px 7px 5px;
+  }
+  .build-slot-micro {
+    min-height: 30px;
+    padding: 4px 6px;
+    font-size: 11.5px;
+  }
+  .build-slot-rename-input {
+    min-height: 32px;
+    font-size: 12.5px;
+    padding: 5px 8px;
+  }
+}
+
+@media (max-width: 420px) {
+  .dm-hits {
+    display: none;
+  }
+  .dm-controls {
+    width: 100%;
+    justify-content: space-between;
+    margin-left: 0;
+  }
 }
 
 /* --- 终端 5（续）：极窄屏手机与折叠屏外屏（<= 375px & <= 340px） --- */
@@ -10639,6 +11481,20 @@ button:disabled {
   .equip-icon-img {
     width: 20px;
     height: 20px;
+  }
+  .dm-cat-tag {
+    display: none;
+  }
+  .dm-row-right {
+    gap: 5px;
+  }
+  .dm-pct {
+    min-width: 34px;
+  }
+  .quick-build-chip {
+    max-width: 84px;
+    font-size: 10.5px;
+    padding: 2px 6px;
   }
 }
 
@@ -10983,6 +11839,113 @@ button:disabled {
   .log-panel.expanded .log-list {
     max-height: 110px;
   }
+  .log-panel.meter-open {
+    padding: 4px 8px;
+    border-radius: 7px;
+  }
+  .log-head {
+    margin-bottom: 2px;
+    padding-bottom: 2px;
+    gap: 4px;
+  }
+  .log-head .log-bar-title,
+  .log-head .log-title {
+    font-size: 11px;
+  }
+  .quick-build-chip {
+    padding: 1px 5px;
+    min-height: 0;
+    font-size: 9.5px;
+    max-width: 72px;
+  }
+  .meter-toggle-btn,
+  .log-head .log-toggle-btn {
+    padding: 1px 6px;
+    min-height: 0;
+    font-size: 9.5px;
+  }
+  .damage-meter-panel {
+    max-height: 135px;
+    gap: 3px;
+    padding-top: 2px;
+  }
+  .dm-head {
+    padding: 2px 5px;
+    font-size: 10px;
+    gap: 4px;
+  }
+  .dm-boss-tag {
+    font-size: 9.5px;
+    padding: 0 5px;
+  }
+  .dm-mode-btn,
+  .dm-reset-btn {
+    padding: 1px 5px;
+    min-height: 0;
+    font-size: 9.5px;
+  }
+  .dm-cat-bar {
+    height: 5px;
+  }
+  .dm-cat-legend {
+    gap: 2px 6px;
+    font-size: 9.5px;
+  }
+  .dm-row {
+    min-height: 19px;
+  }
+  .dm-row-content {
+    min-height: 19px;
+    padding: 1px 5px;
+    font-size: 10.5px;
+    gap: 4px;
+  }
+  .dm-hits,
+  .dm-cat-tag {
+    display: none;
+  }
+  .dm-pct {
+    min-width: 32px;
+  }
+  .build-slots-bar {
+    padding: 4px 6px;
+    gap: 4px;
+  }
+  .build-slots-head {
+    font-size: 10px;
+  }
+  .build-slots-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 4px;
+  }
+  .build-slot-save-empty {
+    min-height: 32px;
+    padding: 4px;
+    font-size: 10px;
+  }
+  .build-slot-main {
+    padding: 3px 5px 2px;
+  }
+  .build-slot-name {
+    font-size: 10.5px;
+  }
+  .build-slot-meta {
+    font-size: 9.5px;
+  }
+  .build-slot-actions {
+    padding: 2px 3px 3px;
+    gap: 2px;
+  }
+  .build-slot-micro {
+    min-height: 22px;
+    padding: 1px 3px;
+    font-size: 9.5px;
+  }
+  .build-slot-rename-input {
+    min-height: 24px;
+    padding: 2px 5px;
+    font-size: 10.5px;
+  }
   .equip-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 4px;
@@ -11123,6 +12086,9 @@ button:disabled {
   .brand-copy h1 {
     display: none;
   }
+  .build-slots-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 /* --- 终端 7：触控粗指针悬停防护（消除点击后粘滞浮起与残余发光） --- */
@@ -11156,8 +12122,41 @@ button:disabled {
   .cave-bench-chip:not(.active):hover,
   .preset-chip:not(.active):hover,
   .loadout-preset-pill:not(.active):hover,
-  .dao-heart-chip:not(.active):hover {
+  .dao-heart-chip:not(.active):hover,
+  .meter-toggle-btn:not(.active):hover:not(:disabled),
+  .quick-build-chip:not(.active):hover:not(:disabled),
+  .dm-mode-btn:not(.active):hover:not(:disabled),
+  .dm-reset-btn:hover:not(:disabled),
+  .build-slot-card:not(.active):hover,
+  .build-slot-micro:hover:not(:disabled) {
     box-shadow: none;
+  }
+  .dm-row:hover {
+    border-color: rgba(182, 198, 192, 0.08);
+  }
+  .build-slot-card:not(.empty):not(.active):hover {
+    border-color: rgba(182, 198, 192, 0.14);
+  }
+  .build-slot-card.empty:hover {
+    border-color: rgba(182, 198, 192, 0.18);
+    background: rgba(10, 18, 22, 0.45);
+  }
+  .build-slot-save-empty:hover:not(:disabled) {
+    color: var(--ink-muted);
+    background: transparent;
+  }
+  .build-slot-main:hover:not(:disabled) {
+    background: transparent;
+  }
+  .quick-build-chip:not(.active):hover:not(:disabled) {
+    border-color: rgba(212, 186, 132, 0.24);
+    background: rgba(12, 22, 26, 0.78);
+    color: var(--ink-secondary);
+  }
+  .meter-toggle-btn:not(.active):hover:not(:disabled) {
+    border-color: rgba(212, 186, 132, 0.28);
+    background: rgba(12, 22, 26, 0.94);
+    color: var(--ink-secondary);
   }
 }
 
@@ -11174,7 +12173,8 @@ button:disabled {
   .modal-card,
   .talent-shell,
   .equip-detail-panel,
-  .salvage-popover {
+  .salvage-popover,
+  .damage-meter-panel {
     animation: none !important;
   }
 
@@ -11182,7 +12182,12 @@ button:disabled {
   .bar-fill,
   .bar-ghost,
   .skill-pill,
-  .skill-cd-mask {
+  .skill-cd-mask,
+  .dm-cat-seg,
+  .dm-row-fill,
+  .build-slot-card,
+  .quick-build-chip,
+  .meter-toggle-btn {
     transition: none !important;
   }
 

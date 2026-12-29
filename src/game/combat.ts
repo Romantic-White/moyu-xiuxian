@@ -6,8 +6,12 @@ import {
   getRealmEcology,
   getRealmEcologyBySlot,
   getSkillAwakening,
+  PET_ROLE_META,
   rollBossTraits,
+  SKILL_COMBOS,
   SKILL_SCHOOL_MAP,
+  SKILL_SCHOOL_META,
+  type SkillComboId,
 } from './builds';
 import {
   AUTO_BREAKTHROUGH_UNLOCK_LEVEL,
@@ -71,11 +75,16 @@ import {
 import type {
   ActiveSkillId,
   ArtifactInscriptionId,
+  BigNum,
   BossTraitId,
   ComputedStats,
+  DamageMeterMode,
+  DamageMeterState,
+  DamageSourceCategory,
   EnemyState,
   EquipmentItem,
   GearSetId,
+  NatalArtifactId,
   OfflineReport,
   PetId,
   RarityId,
@@ -112,6 +121,195 @@ const OVERKILL_TARGET_READINESS = 1.28;
 const OVERKILL_BOSS_SKIP_READINESS = 1.75;
 const MUTANT_SPAWN_CHANCE = 0.08;
 let enemyUid = 1;
+
+export interface DamageMeterAttribution {
+  key: string;
+  label: string;
+  category: DamageSourceCategory;
+  color: string;
+}
+
+interface PreComboSplit {
+  meter: DamageMeterAttribution;
+  ampMult?: number;
+  flatBonus?: Decimal;
+}
+
+const METER_BASIC_ATTACK: DamageMeterAttribution = {
+  key: 'basic:attack',
+  label: '普攻斩击',
+  category: 'basic',
+  color: '#68d9bb',
+};
+const METER_BASIC_COMBO: DamageMeterAttribution = {
+  key: 'basic:combo',
+  label: '飞剑连击',
+  category: 'basic',
+  color: '#78e8ff',
+};
+const METER_BASIC_INTENT: DamageMeterAttribution = {
+  key: 'basic:intent',
+  label: '剑意爆发',
+  category: 'basic',
+  color: '#ffe078',
+};
+const METER_COMBO_ROOT_SYN: DamageMeterAttribution = {
+  key: 'combo:root_syn',
+  label: '五行相生',
+  category: 'combo',
+  color: '#7ef2c8',
+};
+const METER_PET_FOUR_BEASTS: DamageMeterAttribution = {
+  key: 'pet:four_beasts',
+  label: '四象镇天合击',
+  category: 'pet',
+  color: '#ff9c6e',
+};
+const METER_ARTIFACT_TEN_KILL: DamageMeterAttribution = {
+  key: 'artifact:ten_kill',
+  label: '真言·十斩天劫',
+  category: 'artifact',
+  color: '#c99dff',
+};
+const METER_SET_REFLECT: DamageMeterAttribution = {
+  key: 'set:reflect',
+  label: '玄甲反震',
+  category: 'set_reflect',
+  color: '#7ad8ff',
+};
+const METER_SET_DOT: DamageMeterAttribution = {
+  key: 'set:dot',
+  label: '灼烧/感电',
+  category: 'set_reflect',
+  color: '#ff8d5c',
+};
+const METER_SET_LIGHTNING: DamageMeterAttribution = {
+  key: 'set:lightning',
+  label: '会心/九霄天雷',
+  category: 'set_reflect',
+  color: '#c89eff',
+};
+const METER_SET_EXECUTE: DamageMeterAttribution = {
+  key: 'set:execute',
+  label: '斩神/妖王斩杀',
+  category: 'set_reflect',
+  color: '#ff6e7f',
+};
+const METER_SET_SHATTER: DamageMeterAttribution = {
+  key: 'set:shatter',
+  label: '玄冰碎冰/青莲剑气',
+  category: 'set_reflect',
+  color: '#8be6ff',
+};
+const METER_SET_HONGMENG: DamageMeterAttribution = {
+  key: 'set:hongmeng',
+  label: '鸿蒙共振',
+  category: 'set_reflect',
+  color: '#a8fff8',
+};
+
+function getSkillMeter(skillId: ActiveSkillId): DamageMeterAttribution {
+  return {
+    key: `skill:${skillId}`,
+    label: SKILLS[skillId].name,
+    category: 'skill',
+    color: SKILL_SCHOOL_META[SKILL_SCHOOL_MAP[skillId]].color,
+  };
+}
+
+function getComboMeter(comboId: SkillComboId): DamageMeterAttribution {
+  const def = SKILL_COMBOS[comboId];
+  return {
+    key: `combo:${comboId}`,
+    label: def.name,
+    category: 'combo',
+    color: def.color,
+  };
+}
+
+function getPetMeter(petId: PetId): DamageMeterAttribution {
+  return {
+    key: `pet:${petId}`,
+    label: PETS[petId].name,
+    category: 'pet',
+    color: PET_ROLE_META[petId].color,
+  };
+}
+
+function getArtifactMeter(natalId: NatalArtifactId): DamageMeterAttribution {
+  const def = NATAL_ARTIFACTS[natalId] ?? NATAL_ARTIFACTS.bamboo_swords;
+  return {
+    key: `artifact:${natalId}`,
+    label: def.name,
+    category: 'artifact',
+    color: def.color,
+  };
+}
+
+export function createEmptyDamageMeter(
+  mode: DamageMeterMode = 'session',
+  bossName?: string
+): DamageMeterState {
+  return {
+    mode,
+    startedAt: Date.now(),
+    totalDamage: ZERO,
+    ...(bossName ? { bossName } : {}),
+    entries: {},
+  };
+}
+
+export function recordMeterDamage(
+  runtime: RuntimeState,
+  key: string,
+  label: string,
+  category: DamageSourceCategory,
+  color: string,
+  damage: BigNum,
+  isCrit = false
+): void {
+  try {
+    if (!runtime || !key) return;
+    const dmg = safeDec(damage, 0);
+    if (dmg.lte(0)) return;
+    if (!runtime.damageMeter) {
+      runtime.damageMeter = createEmptyDamageMeter('session');
+    }
+    const meter = runtime.damageMeter;
+    meter.totalDamage = decAdd(safeDec(meter.totalDamage, 0), dmg);
+    const existing = meter.entries[key];
+    if (existing) {
+      existing.totalDamage = decAdd(safeDec(existing.totalDamage, 0), dmg);
+      existing.hits += 1;
+      if (isCrit) existing.crits += 1;
+    } else {
+      meter.entries[key] = {
+        key,
+        label,
+        category,
+        color,
+        totalDamage: dmg,
+        hits: 1,
+        crits: isCrit ? 1 : 0,
+      };
+    }
+  } catch {
+    // 零抛错保证，绝不中断主战斗循环
+  }
+}
+
+export function syncBossDamageMeterOnSpawn(runtime: RuntimeState, enemies: EnemyState[]): void {
+  if (runtime.damageMeter?.mode !== 'boss') return;
+  const primaryBoss = enemies.find((e) => e.isBoss);
+  if (primaryBoss) {
+    runtime.damageMeter = createEmptyDamageMeter('boss', primaryBoss.name);
+  }
+}
+
+function assignWaveEnemies(runtime: RuntimeState, enemies: EnemyState[]): void {
+  runtime.enemies = enemies;
+  syncBossDamageMeterOnSpawn(runtime, enemies);
+}
 
 function getArmorKMult(floor: number): Decimal {
   return enemyPowerMult(Math.max(1, floor));
@@ -860,7 +1058,13 @@ function triggerTenKillThunder(
       idx === 0 ? `十斩天劫 ${formatNum(trueDmg)}` : formatNum(trueDmg),
       '#7ee8ff',
       cb,
-      { allowProcs: false, sureHit: true, procScale: 0.45, shieldBreakMult: 2.0 }
+      {
+        allowProcs: false,
+        sureHit: true,
+        procScale: 0.45,
+        shieldBreakMult: 2.0,
+        meter: METER_ARTIFACT_TEN_KILL,
+      }
     );
   });
 }
@@ -877,6 +1081,7 @@ function triggerNatalArtifactBurst(
   if (targets.length === 0) return;
   const startGen = runtime.waveGeneration ?? 0;
   const artDef = NATAL_ARTIFACTS[natal.id] ?? NATAL_ARTIFACTS.bamboo_swords;
+  const artMeter = getArtifactMeter(natal.id);
   const combatFloor = getActiveCombatFloor(save, runtime);
   const playerArmorK = getArmorKMult(combatFloor);
 
@@ -913,7 +1118,14 @@ function triggerNatalArtifactBurst(
         idx === 0 ? `${artDef.burstName} ${formatNum(hit.damage)}` : formatNum(hit.damage),
         artDef.color,
         cb,
-        { allowProcs: false, isSwordHit: true, sureHit: true, procScale: 0.4, shieldBreakMult: 1.5 }
+        {
+          allowProcs: false,
+          isSwordHit: true,
+          sureHit: true,
+          procScale: 0.4,
+          shieldBreakMult: 1.5,
+          meter: artMeter,
+        }
       );
     });
   } else if (natal.id === 'chaos_bell') {
@@ -971,7 +1183,7 @@ function triggerNatalArtifactBurst(
       `${artDef.burstName} ${formatNum(hit.damage)}`,
       artDef.color,
       cb,
-      { allowProcs: false, sureHit: true, procScale: 0.5, extraExecPct: 0.1 }
+      { allowProcs: false, sureHit: true, procScale: 0.5, extraExecPct: 0.1, meter: artMeter }
     );
   } else if (natal.id === 'demon_pot') {
     targets.forEach((enemy, idx) => {
@@ -1001,7 +1213,7 @@ function triggerNatalArtifactBurst(
         idx === 0 ? `${artDef.burstName} ${formatNum(hit.damage)}` : formatNum(hit.damage),
         artDef.color,
         cb,
-        { allowProcs: false, sureHit: true, procScale: 0.4, shieldBreakMult: 2.0 }
+        { allowProcs: false, sureHit: true, procScale: 0.4, shieldBreakMult: 2.0, meter: artMeter }
       );
     });
     if (runtime.petAtkTimers) {
@@ -1493,7 +1705,7 @@ function handleWaveCleared(
       const startBoss = shouldStartFloorAtBoss(save, stats, save.floor);
       save.wave = startBoss ? 5 : 1;
       runtime.playerHp = decMin(stats.maxHp, decAdd(runtime.playerHp, decRound(decMul(stats.maxHp, 0.5))));
-      runtime.enemies = spawnWave(save.floor, startBoss, save);
+      assignWaveEnemies(runtime, spawnWave(save.floor, startBoss, save));
       runtime.bossTimer = BOSS_TIME_LIMIT;
       return;
     }
@@ -1501,7 +1713,7 @@ function handleWaveCleared(
       const cfg = getHerbTrialConfig(ch.stage);
       if (ch.wave < ch.totalWaves) {
         ch.wave += 1;
-        runtime.enemies = spawnHerbTrialWave(ch.stage, ch.wave);
+        assignWaveEnemies(runtime, spawnHerbTrialWave(ch.stage, ch.wave));
         cb.onLog(`【${cfg.title}】第 ${ch.wave}/${ch.totalWaves} 波妖潮来袭！`, 'boss');
         return;
       }
@@ -1559,7 +1771,7 @@ function handleWaveCleared(
       const startBoss = shouldStartFloorAtBoss(save, stats, save.floor);
       save.wave = startBoss ? 5 : 1;
       runtime.playerHp = stats.maxHp;
-      runtime.enemies = spawnWave(save.floor, startBoss, save);
+      assignWaveEnemies(runtime, spawnWave(save.floor, startBoss, save));
       runtime.bossTimer = BOSS_TIME_LIMIT;
       return;
     }
@@ -1630,7 +1842,7 @@ function handleWaveCleared(
       const startBoss = shouldStartFloorAtBoss(save, stats, save.floor);
       save.wave = startBoss ? 5 : 1;
       runtime.playerHp = stats.maxHp;
-      runtime.enemies = spawnWave(save.floor, startBoss, save);
+      assignWaveEnemies(runtime, spawnWave(save.floor, startBoss, save));
       runtime.bossTimer = BOSS_TIME_LIMIT;
       return;
     }
@@ -1716,7 +1928,7 @@ function handleWaveCleared(
       const startBoss = shouldStartFloorAtBoss(save, stats, save.floor);
       save.wave = startBoss ? 5 : 1;
       runtime.playerHp = stats.maxHp;
-      runtime.enemies = spawnWave(save.floor, startBoss, save);
+      assignWaveEnemies(runtime, spawnWave(save.floor, startBoss, save));
       runtime.bossTimer = BOSS_TIME_LIMIT;
       return;
     }
@@ -1727,7 +1939,7 @@ function handleWaveCleared(
     const startBoss = shouldStartFloorAtBoss(save, stats, save.floor);
     save.wave = startBoss ? 5 : 1;
     runtime.playerHp = decMin(stats.maxHp, decAdd(runtime.playerHp, decRound(decMul(stats.maxHp, 0.5))));
-    runtime.enemies = spawnWave(save.floor, startBoss, save);
+    assignWaveEnemies(runtime, spawnWave(save.floor, startBoss, save));
     runtime.bossTimer = BOSS_TIME_LIMIT;
     return;
   }
@@ -1867,7 +2079,7 @@ function triggerMetalWaterFlow(
     `金生水 ${formatNum(hit.damage)}`,
     '#6ad8f5',
     cb,
-    { allowProcs: false }
+    { allowProcs: false, meter: METER_COMBO_ROOT_SYN }
   );
 }
 
@@ -1918,7 +2130,7 @@ function triggerEarthMetalCounter(
     `土生金·反斩 ${formatNum(hit.damage)}`,
     '#f2d06b',
     cb,
-    { allowProcs: false, procScale: 0.35 }
+    { allowProcs: false, procScale: 0.35, meter: METER_COMBO_ROOT_SYN }
   );
 }
 
@@ -1929,7 +2141,8 @@ function executeSinglePetAttack(
   stats: ComputedStats,
   cb: TickCallbacks,
   dmgScale = 1,
-  tagPrefix?: string
+  tagPrefix?: string,
+  meterOverride?: DamageMeterAttribution
 ): boolean {
   if (stats.daoHeart === 'lone_sword' || isVowActive(save, 'no_pets')) return false;
   const petLv = save.pets[pid] ?? 0;
@@ -2049,6 +2262,7 @@ function executeSinglePetAttack(
       procScale: 0.35,
       sureHit,
       shieldBreakMult,
+      meter: meterOverride ?? getPetMeter(pid),
     });
   });
 
@@ -2072,7 +2286,8 @@ function executeActivePetsAttack(
   stats: ComputedStats,
   cb: TickCallbacks,
   dmgScale = 1,
-  tagPrefix?: string
+  tagPrefix?: string,
+  meterOverride?: DamageMeterAttribution
 ): boolean {
   const activePetList = getActivePetList(save, stats);
   if (activePetList.length === 0) return false;
@@ -2082,7 +2297,7 @@ function executeActivePetsAttack(
   for (const pid of activePetList) {
     if ((runtime.waveGeneration ?? 0) !== startGen) break;
     if (getAliveEnemies(runtime.enemies).length === 0) break;
-    if (executeSinglePetAttack(pid, save, runtime, stats, cb, dmgScale, tagPrefix)) {
+    if (executeSinglePetAttack(pid, save, runtime, stats, cb, dmgScale, tagPrefix, meterOverride)) {
       fired = true;
     }
   }
@@ -2111,6 +2326,8 @@ function hitEnemy(
     isReflect?: boolean;
     cleanReflect?: boolean;
     extraExecPct?: number;
+    meter?: DamageMeterAttribution;
+    preCombos?: PreComboSplit[];
   }
 ): void {
   if (target.hp.lte(0)) return;
@@ -2134,9 +2351,14 @@ function hitEnemy(
     return;
   }
 
-  let finalDamage = decMax(1, safeDec(damage, 1));
+  const initialInput = decMax(1, safeDec(damage, 1));
+  let finalDamage = initialInput;
   let displayLabel = label;
   let displayColor = color;
+  let shatterBonus: Decimal = ZERO;
+  let intentBurstBonus: Decimal = ZERO;
+  let pctHpBonus: Decimal = ZERO;
+  let shieldPierceFactor = 1;
 
   // 炼体星域【金身镇威】+ 五行相生·火生土【熔岩铸甲】：持有护盾时全伤害增幅
   if (runtime.playerShield.gt(0)) {
@@ -2168,7 +2390,9 @@ function hitEnemy(
   if (target.freezeTimer > 0 && !options?.isDot) {
     const xbTier = getSetTier(stats, 'xuanbing');
     if (xbTier >= 4) {
+      const preShatter = finalDamage;
       finalDamage = decRound(decMul(finalDamage, xbTier >= 6 ? 2.3 : 1.65));
+      shatterBonus = decSub(finalDamage, preShatter);
     }
   }
   // 妖王词缀【玄罡护盾】破盾瘫痪期间承受 +80% 伤害（完成「极速妖潮」誓约后翻倍至 +160%）
@@ -2208,7 +2432,9 @@ function hitEnemy(
         runtime.swordIntentStacks = 0;
         const baseBurst = stats.daoHeart === 'lone_sword' ? 2.25 : 1.9;
         const burstMult = hasInscription(stats, 'eternal_intent') ? baseBurst * 1.3 : baseBurst;
+        const preIntent = finalDamage;
         finalDamage = decRound(decMul(finalDamage, burstMult));
+        intentBurstBonus = decSub(finalDamage, preIntent);
         displayLabel = `剑意爆发 ${formatNum(finalDamage)}`;
         displayColor = '#58f7d2';
       } else {
@@ -2227,6 +2453,7 @@ function hitEnemy(
     );
     if (pctBonus.gt(0)) {
       finalDamage = decAdd(finalDamage, pctBonus);
+      pctHpBonus = pctBonus;
     }
   }
 
@@ -2240,6 +2467,7 @@ function hitEnemy(
     const shieldDmg = decMax(1, decRound(decMul(finalDamage, breakMult)));
     target.shield = decMax(ZERO, decSub(target.shield!, shieldDmg));
     const pierceFactor = breakMult >= 2.2 ? 0.9 : breakMult >= 1.5 ? 0.75 : 0.55;
+    shieldPierceFactor = pierceFactor;
     finalDamage = decMax(1, decRound(decMul(finalDamage, pierceFactor)));
     if (target.shield.lte(0)) {
       target.shield = ZERO;
@@ -2260,6 +2488,108 @@ function hitEnemy(
   target.hp = decSub(target.hp, finalDamage);
   runtime.dpsWindowDamage = decAdd(runtime.dpsWindowDamage, finalDamage);
 
+  // 实时伤害统计仪归因（总和严格守恒 === finalDamage，零性能开销、零抛错）
+  {
+    let rem = finalDamage;
+    if (pctHpBonus.gt(0) && rem.gt(0)) {
+      const part = decMin(
+        rem,
+        shieldPierceFactor < 1 ? decRound(decMul(pctHpBonus, shieldPierceFactor)) : pctHpBonus
+      );
+      if (part.gt(0)) {
+        recordMeterDamage(
+          runtime,
+          METER_SET_EXECUTE.key,
+          METER_SET_EXECUTE.label,
+          METER_SET_EXECUTE.category,
+          METER_SET_EXECUTE.color,
+          part,
+          false
+        );
+        rem = decSub(rem, part);
+      }
+    }
+    if (intentBurstBonus.gt(0) && rem.gt(0)) {
+      const part = decMin(
+        rem,
+        shieldPierceFactor < 1
+          ? decRound(decMul(intentBurstBonus, shieldPierceFactor))
+          : intentBurstBonus
+      );
+      if (part.gt(0)) {
+        recordMeterDamage(
+          runtime,
+          METER_BASIC_INTENT.key,
+          METER_BASIC_INTENT.label,
+          METER_BASIC_INTENT.category,
+          METER_BASIC_INTENT.color,
+          part,
+          isCrit
+        );
+        rem = decSub(rem, part);
+      }
+    }
+    if (shatterBonus.gt(0) && rem.gt(0)) {
+      const part = decMin(
+        rem,
+        shieldPierceFactor < 1 ? decRound(decMul(shatterBonus, shieldPierceFactor)) : shatterBonus
+      );
+      if (part.gt(0)) {
+        recordMeterDamage(
+          runtime,
+          METER_SET_SHATTER.key,
+          METER_SET_SHATTER.label,
+          METER_SET_SHATTER.category,
+          METER_SET_SHATTER.color,
+          part,
+          isCrit
+        );
+        rem = decSub(rem, part);
+      }
+    }
+    if (options?.preCombos && options.preCombos.length > 0 && rem.gt(0)) {
+      const flatScale = decRatio(rem, initialInput, 1e6);
+      for (const pc of options.preCombos) {
+        if (rem.lte(0)) break;
+        let comboPart: Decimal = ZERO;
+        if (pc.flatBonus && pc.flatBonus.gt(0)) {
+          const scaledFlat = decMin(rem, decRound(decMul(pc.flatBonus, flatScale)));
+          comboPart = decAdd(comboPart, scaledFlat);
+          rem = decSub(rem, scaledFlat);
+        }
+        if (pc.ampMult && pc.ampMult > 1 && rem.gt(0)) {
+          const share = (pc.ampMult - 1) / pc.ampMult;
+          const ampPart = decMin(rem, decRound(decMul(rem, share)));
+          comboPart = decAdd(comboPart, ampPart);
+          rem = decSub(rem, ampPart);
+        }
+        if (comboPart.gt(0)) {
+          recordMeterDamage(
+            runtime,
+            pc.meter.key,
+            pc.meter.label,
+            pc.meter.category,
+            pc.meter.color,
+            comboPart,
+            isCrit
+          );
+        }
+      }
+    }
+    const primaryMeter = options?.meter ?? METER_BASIC_ATTACK;
+    if (rem.gt(0)) {
+      recordMeterDamage(
+        runtime,
+        primaryMeter.key,
+        primaryMeter.label,
+        primaryMeter.category,
+        primaryMeter.color,
+        rem,
+        isCrit
+      );
+    }
+  }
+
   // 剑道星域 + 真意觉醒【妖王斩杀】：每只妖王血量首次跌破斩杀线时触发一次强力斩杀爆发
   const effectiveExecPct = stats.bossExecutePct + (options?.extraExecPct ?? 0);
   if (
@@ -2274,6 +2604,15 @@ function hitEnemy(
     if (execDmg.gt(0)) {
       target.hp = decSub(target.hp, execDmg);
       runtime.dpsWindowDamage = decAdd(runtime.dpsWindowDamage, execDmg);
+      recordMeterDamage(
+        runtime,
+        METER_SET_EXECUTE.key,
+        METER_SET_EXECUTE.label,
+        METER_SET_EXECUTE.category,
+        METER_SET_EXECUTE.color,
+        execDmg,
+        true
+      );
       cb.onVisual({
         type: 'damage_pop',
         targetSlot: target.slotIndex,
@@ -2382,7 +2721,7 @@ function hitEnemy(
       `感电追雷 ${formatNum(shockDmg)}`,
       '#78b8ff',
       cb,
-      { allowProcs: false, procScale: 0.25, sureHit: true, shieldBreakMult: 1.5 }
+      { allowProcs: false, procScale: 0.25, sureHit: true, shieldBreakMult: 1.5, meter: METER_SET_DOT }
     );
   }
 
@@ -2411,7 +2750,7 @@ function hitEnemy(
             idx === 0 ? `九霄雷链 ${formatNum(chainDmg)}` : formatNum(chainDmg),
             '#8fd0ff',
             cb,
-            { allowProcs: false, procScale: 0.25, sureHit: true, shieldBreakMult: 2.0 }
+            { allowProcs: false, procScale: 0.25, sureHit: true, shieldBreakMult: 2.0, meter: METER_SET_LIGHTNING }
           );
         });
       }
@@ -2441,7 +2780,7 @@ function hitEnemy(
           `赤炎爆燃 ${formatNum(burstDmg)}`,
           '#ff8a5c',
           cb,
-          { allowProcs: false, procScale: 0.25, sureHit: true }
+          { allowProcs: false, procScale: 0.25, sureHit: true, meter: METER_SET_DOT }
         );
       } else {
         applyEnemyBurn(target, 4.0, burnTick, stats);
@@ -2485,7 +2824,7 @@ function hitEnemy(
           idx === 0 ? `木生火·引爆 ${formatNum(fHit.damage)}` : formatNum(fHit.damage),
           '#ff8a5c',
           cb,
-          { allowProcs: false, procScale: 0.35 }
+          { allowProcs: false, procScale: 0.35, meter: METER_COMBO_ROOT_SYN }
         );
       });
     }
@@ -2531,7 +2870,7 @@ function hitEnemy(
           idx === 0 ? `引雷 ${formatNum(arcHit.damage)}` : formatNum(arcHit.damage),
           '#c598ff',
           cb,
-          { allowProcs: false, procScale: 0.35, shieldBreakMult: 1.5 }
+          { allowProcs: false, procScale: 0.35, shieldBreakMult: 1.5, meter: METER_SET_LIGHTNING }
         );
       });
     }
@@ -2592,7 +2931,7 @@ export function tryCastSkill(
           idx === 0 ? `重鸣 ${formatNum(hit.damage)}` : formatNum(hit.damage),
           '#d9a6ff',
           cb,
-          { allowProcs: false, procScale: 0.35 }
+          { allowProcs: false, procScale: 0.35, meter: getSkillMeter(skillId) }
         );
       });
     }
@@ -2666,12 +3005,18 @@ function executeSkillCastCore(
   let comboTriggered = false;
   let guardTrueBonus: Decimal = ZERO;
 
+  const skillMeter = getSkillMeter(skillId);
+  let guardAmpMult = 1;
+  let elemComboId: SkillComboId | null = null;
+  let elemComboAmpMult = 1;
+
   // 6 大神通连携（前置增益型：护道反潮 / 碎冰天雷 / 焚血爆燃；受真言「器灵连携」与誓约「孤剑登天」放大）
   if (school === 'guard' && activeCombos.has('guard_empower')) {
     runtime.guardEmpowerPending = true;
   } else if (school !== 'guard' && runtime.guardEmpowerPending) {
     runtime.guardEmpowerPending = false;
-    castAmp *= 1 + 0.8 * comboDamageScale;
+    guardAmpMult = 1 + 0.8 * comboDamageScale;
+    castAmp *= guardAmpMult;
     guardTrueBonus = decRound(decMul(runtime.playerShield, 0.25 * comboDamageScale));
     comboTriggered = true;
     cb.onVisual({
@@ -2687,7 +3032,9 @@ function executeSkillCastCore(
     activeCombos.has('frost_thunder') &&
     (prevSchool === 'frost' || alive.some((e) => e.freezeTimer > 0))
   ) {
-    castAmp *= 1 + 1.4 * comboDamageScale;
+    elemComboId = 'frost_thunder';
+    elemComboAmpMult = 1 + 1.4 * comboDamageScale;
+    castAmp *= elemComboAmpMult;
     comboShieldBreak = Math.max(comboShieldBreak, 2.2);
     comboTriggered = true;
     cb.onVisual({
@@ -2703,7 +3050,9 @@ function executeSkillCastCore(
     activeCombos.has('flame_blood') &&
     (prevSchool === 'flame' || alive.some((e) => (e.burnTimer ?? 0) > 0))
   ) {
-    castAmp *= 1 + 1.25 * comboDamageScale;
+    elemComboId = 'flame_blood';
+    elemComboAmpMult = 1 + 1.25 * comboDamageScale;
+    castAmp *= elemComboAmpMult;
     applyPlayerHeal(runtime, stats, decRound(decMul(stats.maxHp, 0.15)));
     comboTriggered = true;
     cb.onVisual({
@@ -2718,12 +3067,38 @@ function executeSkillCastCore(
     runtime.swordIntentStacks = Math.min(intentCap, (runtime.swordIntentStacks ?? 0) + af.extraIntent);
   }
 
+  const buildPreCombos = (includeGuardFlat: boolean): PreComboSplit[] | undefined => {
+    const list: PreComboSplit[] = [];
+    if (guardAmpMult > 1) {
+      list.push({
+        meter: getComboMeter('guard_empower'),
+        ampMult: guardAmpMult,
+        ...(includeGuardFlat && guardTrueBonus.gt(0) ? { flatBonus: guardTrueBonus } : {}),
+      });
+    }
+    if (elemComboId && elemComboAmpMult > 1) {
+      list.push({
+        meter: getComboMeter(elemComboId),
+        ampMult: elemComboAmpMult,
+      });
+    }
+    return list.length > 0 ? list : undefined;
+  };
+  const preCombosMain = buildPreCombos(true);
+  const preCombosSub = buildPreCombos(false);
+
   const baseHitOpts = {
     sureHit: Boolean(af.sureHit),
     shieldBreakMult: comboShieldBreak,
     extraExecPct: af.extraExecPct,
     cleanReflect: Boolean(af.cleanReflect),
+    meter: skillMeter,
+    preCombos: preCombosSub,
   };
+  const primaryHitOpts =
+    guardAmpMult > 1 && guardTrueBonus.gt(0)
+      ? { ...baseHitOpts, preCombos: preCombosMain }
+      : baseHitOpts;
 
   let casted = false;
   let anyCrit = false;
@@ -2760,7 +3135,7 @@ function executeSkillCastCore(
         idx === 0 ? `青莲剑诀 ${formatNum(dmg)}` : formatNum(dmg),
         '#6df2cb',
         cb,
-        baseHitOpts
+        idx === 0 ? primaryHitOpts : baseHitOpts
       );
     });
     casted = true;
@@ -2798,7 +3173,7 @@ function executeSkillCastCore(
         idx === 0 ? `九霄引雷 ${formatNum(dmg)}` : `雷链 ${formatNum(dmg)}`,
         '#8fd0ff',
         cb,
-        baseHitOpts
+        idx === 0 ? primaryHitOpts : baseHitOpts
       );
     });
     casted = true;
@@ -2842,7 +3217,7 @@ function executeSkillCastCore(
         idx === 0 ? `红莲业火 ${formatNum(dmg)}` : formatNum(dmg),
         '#ff8552',
         cb,
-        baseHitOpts
+        idx === 0 ? primaryHitOpts : baseHitOpts
       );
     });
     casted = true;
@@ -2876,7 +3251,7 @@ function executeSkillCastCore(
         idx === 0 ? `万剑归宗 ${formatNum(dmg)}` : formatNum(dmg),
         '#ffd26b',
         cb,
-        baseHitOpts
+        idx === 0 ? primaryHitOpts : baseHitOpts
       );
     });
     if (
@@ -2912,7 +3287,7 @@ function executeSkillCastCore(
       value: vampHeal,
       label: `嗜血 ${formatNum(dmg)}`,
     });
-    hitEnemy(target, save, runtime, stats, dmg, hit.isCrit, 'damage_pop', undefined, '#ff7a8a', cb, baseHitOpts);
+    hitEnemy(target, save, runtime, stats, dmg, hit.isCrit, 'damage_pop', undefined, '#ff7a8a', cb, primaryHitOpts);
     casted = true;
   } else if (skillId === 'frost_bind') {
     const mult = decMul(decMul(1.7 + level * 0.22, stats.skillPowerMult), castAmp);
@@ -2946,7 +3321,7 @@ function executeSkillCastCore(
         idx === 0 ? `玄冰镇狱 ${formatNum(dmg)}` : `冰封 ${formatNum(dmg)}`,
         '#78dcff',
         cb,
-        baseHitOpts
+        idx === 0 ? primaryHitOpts : baseHitOpts
       );
     });
     casted = true;
@@ -2979,7 +3354,7 @@ function executeSkillCastCore(
         idx === 0 ? `太虚星陨 ${formatNum(dmg)}` : formatNum(dmg),
         '#d1adff',
         cb,
-        baseHitOpts
+        idx === 0 ? primaryHitOpts : baseHitOpts
       );
     });
     // 太虚星陨 Lv.300+ 双星坠落追加 55% 必中星陨
@@ -3040,7 +3415,7 @@ function executeSkillCastCore(
       label: `裂空斩仙 ${formatNum(dmg)}`,
     });
     hitEnemy(target, save, runtime, stats, dmg, hit.isCrit, 'damage_pop', undefined, '#74fff0', cb, {
-      ...baseHitOpts,
+      ...primaryHitOpts,
       sureHit: true,
     });
     casted = true;
@@ -3078,7 +3453,7 @@ function executeSkillCastCore(
         idx === 0 ? `九幽冥火 ${formatNum(dmg)}` : formatNum(dmg),
         '#ff6e8a',
         cb,
-        baseHitOpts
+        idx === 0 ? primaryHitOpts : baseHitOpts
       );
     });
     if (totalDmg.gt(0)) {
@@ -3157,7 +3532,7 @@ function executeSkillCastCore(
         idx === 0 ? `紫霄神雷 ${formatNum(dmg)}` : formatNum(dmg),
         '#c49eff',
         cb,
-        { ...baseHitOpts, shieldBreakMult: Math.max(comboShieldBreak, 1.8) }
+        { ...(idx === 0 ? primaryHitOpts : baseHitOpts), shieldBreakMult: Math.max(comboShieldBreak, 1.8) }
       );
     });
     casted = true;
@@ -3200,7 +3575,7 @@ function executeSkillCastCore(
         idx === 0 ? `万兽天啸 ${formatNum(dmg)}` : formatNum(dmg),
         '#ffe072',
         cb,
-        baseHitOpts
+        idx === 0 ? primaryHitOpts : baseHitOpts
       );
     });
     casted = true;
@@ -3235,7 +3610,11 @@ function executeSkillCastCore(
         idx === 0 ? `鸿蒙开天 ${formatNum(dmg)}` : formatNum(dmg),
         '#94fff6',
         cb,
-        { ...baseHitOpts, sureHit: true, shieldBreakMult: Math.max(comboShieldBreak, 1.8) }
+        {
+          ...(idx === 0 ? primaryHitOpts : baseHitOpts),
+          sureHit: true,
+          shieldBreakMult: Math.max(comboShieldBreak, 1.8),
+        }
       );
     });
     casted = true;
@@ -3285,7 +3664,7 @@ function executeSkillCastCore(
               idx === 0 ? `三才剑阵 ${formatNum(vHit.damage)}` : formatNum(vHit.damage),
               '#68f0cf',
               cb,
-              { allowProcs: false, procScale: 0.35, sureHit: true }
+              { allowProcs: false, procScale: 0.35, sureHit: true, meter: getComboMeter('three_swords') }
             );
           });
         }
@@ -3329,7 +3708,13 @@ function executeSkillCastCore(
             idx === 0 ? `星穹雷劫 ${formatNum(bHit.damage)}` : formatNum(bHit.damage),
             '#ffe072',
             cb,
-            { allowProcs: false, procScale: 0.35, sureHit: true, shieldBreakMult: 1.6 }
+            {
+              allowProcs: false,
+              procScale: 0.35,
+              sureHit: true,
+              shieldBreakMult: 1.6,
+              meter: getComboMeter('star_thunder'),
+            }
           );
         });
       }
@@ -3352,7 +3737,15 @@ function executeSkillCastCore(
         label: '万兽合鸣！',
         color: '#7ef5a8',
       });
-      executeActivePetsAttack(save, runtime, stats, cb, 1.0 * comboDamageScale, '合鸣');
+      executeActivePetsAttack(
+        save,
+        runtime,
+        stats,
+        cb,
+        1.0 * comboDamageScale,
+        '合鸣',
+        getComboMeter('beast_echo')
+      );
     }
   }
 
@@ -3387,7 +3780,7 @@ function executeSkillCastCore(
           idx === 0 ? `鸿蒙共振 ${formatNum(hHit.damage)}` : formatNum(hHit.damage),
           '#a8fff8',
           cb,
-          { allowProcs: false, procScale: 0.3, sureHit: true }
+          { allowProcs: false, procScale: 0.3, sureHit: true, meter: METER_SET_HONGMENG }
         );
       });
     }
@@ -3424,7 +3817,7 @@ function triggerIronAegisReflect(
       idx === 0 ? `玄甲震荡 ${formatNum(aegisDmg)}` : formatNum(aegisDmg),
       '#b684e8',
       cb,
-      { allowProcs: false, isReflect: true, sureHit: true, procScale: 0.25 }
+      { allowProcs: false, isReflect: true, sureHit: true, procScale: 0.25, meter: METER_SET_REFLECT }
     );
   });
 }
@@ -3500,7 +3893,7 @@ export function stepCombat(
       runtime.playerHp = stats.maxHp;
       runtime.playerShield = ZERO;
       const isBoss = save.wave === 5;
-      runtime.enemies = spawnWave(save.floor, isBoss, save);
+      assignWaveEnemies(runtime, spawnWave(save.floor, isBoss, save));
       runtime.bossTimer = BOSS_TIME_LIMIT;
       cb.onVisual({ type: 'player_recover', label: '调息圆满' });
     }
@@ -3522,17 +3915,17 @@ export function stepCombat(
       runtime.playerHp = stats.maxHp;
       runtime.playerShield = ZERO;
       if (ch.mode === 'tower') {
-        runtime.enemies = spawnTowerWave(ch.stage);
+        assignWaveEnemies(runtime, spawnTowerWave(ch.stage));
         runtime.bossTimer = TOWER_TIME_LIMIT;
       } else if (ch.mode === 'herb') {
-        runtime.enemies = spawnHerbTrialWave(ch.stage, ch.wave);
+        assignWaveEnemies(runtime, spawnHerbTrialWave(ch.stage, ch.wave));
         runtime.bossTimer = 75;
       } else if (ch.mode === 'sword') {
         const sCfg = getSwordTrialConfig(ch.stage);
-        runtime.enemies = spawnSwordTrialWave(ch.stage);
+        assignWaveEnemies(runtime, spawnSwordTrialWave(ch.stage));
         runtime.bossTimer = sCfg.timeLimitSec;
       } else {
-        runtime.enemies = spawnHuntTrialWave(ch.stage);
+        assignWaveEnemies(runtime, spawnHuntTrialWave(ch.stage));
         runtime.bossTimer = 60;
       }
     }
@@ -3547,7 +3940,7 @@ export function stepCombat(
       runtime.floorTransitionMode = undefined;
       runtime.lastLeapDelta = undefined;
       const isBoss = save.wave === 5;
-      runtime.enemies = spawnWave(save.floor, isBoss, save);
+      assignWaveEnemies(runtime, spawnWave(save.floor, isBoss, save));
       runtime.bossTimer = BOSS_TIME_LIMIT;
       if (isBoss && runtime.enemies[0]) {
         if (isVowActive(save, 'mirror_gauntlet') && runtime.enemies[0].traits?.includes('heart_demon')) {
@@ -3561,7 +3954,7 @@ export function stepCombat(
 
   const aliveList = getAliveEnemies(runtime.enemies);
   if (aliveList.length === 0) {
-    runtime.enemies = spawnWave(save.floor, save.wave === 5, save);
+    assignWaveEnemies(runtime, spawnWave(save.floor, save.wave === 5, save));
     return;
   }
 
@@ -3684,7 +4077,7 @@ export function stepCombat(
           `灼烧 ${formatNum(burnDmg)}`,
           '#ff8a5c',
           cb,
-          { allowProcs: false, isDot: true, sureHit: true, procScale: 0.2 }
+          { allowProcs: false, isDot: true, sureHit: true, procScale: 0.2, meter: METER_SET_DOT }
         );
         if ((runtime.waveGeneration ?? 0) !== preTickGen) return;
       }
@@ -3712,7 +4105,7 @@ export function stepCombat(
         cb.onLog(`${modeLabel}超时未过，退回第 ${save.floor} 层挂机`, 'system');
         runtime.playerHp = stats.maxHp;
         runtime.playerShield = ZERO;
-        runtime.enemies = spawnWave(save.floor, false, save);
+        assignWaveEnemies(runtime, spawnWave(save.floor, false, save));
         runtime.bossTimer = BOSS_TIME_LIMIT;
         return;
       }
@@ -3744,7 +4137,7 @@ export function stepCombat(
       runtime.playerHp = stats.maxHp;
       runtime.playerShield = ZERO;
       runtime.bossTimer = BOSS_TIME_LIMIT;
-      runtime.enemies = spawnWave(save.floor, save.wave === 5, save);
+      assignWaveEnemies(runtime, spawnWave(save.floor, save.wave === 5, save));
       return;
     }
   }
@@ -3822,6 +4215,7 @@ export function stepCombat(
     );
     hitEnemy(primary, save, runtime, stats, hit.damage, hit.isCrit, 'player_slash', undefined, undefined, cb, {
       isSwordHit: true,
+      meter: METER_BASIC_ATTACK,
     });
 
     // 万兽代战：每次普攻缩减全部出战灵兽独立攻冷 0.25s
@@ -3864,7 +4258,7 @@ export function stepCombat(
             `青莲剑影 ${formatNum(qlHit.damage)}`,
             '#68f0cf',
             cb,
-            { isSwordHit: true, sureHit: qlTier >= 6, procScale: 0.35 }
+            { isSwordHit: true, sureHit: qlTier >= 6, procScale: 0.35, meter: METER_SET_SHATTER }
           );
         }
       }
@@ -3895,7 +4289,7 @@ export function stepCombat(
         `连击 ${formatNum(comboHit.damage)}`,
         undefined,
         cb,
-        { isSwordHit: true, sureHit: true, procScale: 0.35 }
+        { isSwordHit: true, sureHit: true, procScale: 0.35, meter: METER_BASIC_COMBO }
       );
       if ((runtime.waveGeneration ?? 0) === atkGen) {
         triggerMetalWaterFlow(save, runtime, stats, cb);
@@ -3928,7 +4322,7 @@ export function stepCombat(
         `剑影 ${formatNum(extraHit.damage)}`,
         '#68f0cf',
         cb,
-        { isSwordHit: true, sureHit: true, procScale: 0.35 }
+        { isSwordHit: true, sureHit: true, procScale: 0.35, meter: METER_BASIC_COMBO }
       );
       if ((runtime.waveGeneration ?? 0) === atkGen) {
         triggerMetalWaterFlow(save, runtime, stats, cb);
@@ -4002,7 +4396,14 @@ export function stepCombat(
               idx === 0 ? `四象天阵 ${formatNum(fbHit.damage)}` : formatNum(fbHit.damage),
               '#ffe072',
               cb,
-              { allowProcs: false, isPetHit: true, procScale: 0.45, sureHit: true, shieldBreakMult: 2.2 }
+              {
+                allowProcs: false,
+                isPetHit: true,
+                procScale: 0.45,
+                sureHit: true,
+                shieldBreakMult: 2.2,
+                meter: METER_PET_FOUR_BEASTS,
+              }
             );
           });
         }
@@ -4162,6 +4563,15 @@ export function stepCombat(
         );
         enemy.hp = decSub(enemy.hp, refDmg);
         runtime.dpsWindowDamage = decAdd(runtime.dpsWindowDamage, refDmg);
+        recordMeterDamage(
+          runtime,
+          METER_SET_REFLECT.key,
+          METER_SET_REFLECT.label,
+          METER_SET_REFLECT.category,
+          METER_SET_REFLECT.color,
+          refDmg,
+          false
+        );
         cb.onVisual({
           type: 'player_slash',
           targetSlot: enemy.slotIndex,

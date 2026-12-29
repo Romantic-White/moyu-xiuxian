@@ -102,6 +102,41 @@ export type ArtifactInscriptionId =
 
 export type CaveArrayFocus = 'qi' | 'fortune' | 'forge' | 'combat';
 
+export type DamageSourceCategory = 'basic' | 'skill' | 'combo' | 'pet' | 'artifact' | 'set_reflect';
+
+export type DamageMeterMode = 'session' | 'boss';
+
+export interface DamageMeterEntry {
+  key: string;
+  label: string;
+  category: DamageSourceCategory;
+  color: string;
+  totalDamage: BigNum;
+  hits: number;
+  crits: number;
+}
+
+export interface DamageMeterState {
+  mode: DamageMeterMode;
+  startedAt: number;
+  totalDamage: BigNum;
+  bossName?: string;
+  entries: Record<string, DamageMeterEntry>;
+}
+
+export interface BuildLoadoutSlot {
+  name: string;
+  daoHeart: DaoHeartId;
+  equippedSkills: ActiveSkillId[];
+  activePets: PetId[];
+  mainRoot: ElementRootId;
+  loadoutPreset: LoadoutPreset;
+  natalArtifactId: NatalArtifactId;
+  inscriptions: ArtifactInscriptionId[];
+  caveArrayFocus: CaveArrayFocus;
+  savedAt: number;
+}
+
 export type ExpeditionZoneId = 'herb_valley' | 'sword_tomb' | 'lava_abyss' | 'astral_sea';
 
 export type TacticalElixirId =
@@ -487,6 +522,8 @@ export interface SaveData {
   cave?: CaveAbodeSave;
   activeVow?: ActiveVowState | null;
   completedVows?: HeavenlyVowId[];
+  buildLoadouts?: Array<BuildLoadoutSlot | null>;
+  activeBuildSlot?: number | null;
   numberFormat: NumberFormatMode;
   lastSavedAt: number;
   createdAt: number;
@@ -645,6 +682,7 @@ export interface RuntimeState {
   vowMirrorFloorTracker?: number;
   dpsWindowDamage: BigNum;
   dpsSample: BigNum;
+  damageMeter?: DamageMeterState;
   logs: CombatLogEntry[];
   pendingOfflineReport: OfflineReport | null;
 }

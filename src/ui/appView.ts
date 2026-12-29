@@ -80,6 +80,8 @@ import type { GameEngine } from '../game/engine';
 import { getSalvageValue } from '../game/loot';
 import { type Decimal, decRatio, safeDec, ZERO } from '../game/mathSafe';
 import {
+  ARTIFACT_INSCRIPTIONS,
+  CAVE_ARRAYS,
   ENCOUNTER_INTERVAL_SEC,
   getArtifactUpgradeCost,
   getMaxEncounterSlips,
@@ -91,6 +93,9 @@ import { getAvailableTalentPoints } from '../game/talents';
 import type {
   ActiveSkillId,
   AutoSalvageConfig,
+  BuildLoadoutSlot,
+  DamageMeterMode,
+  DamageSourceCategory,
   DaoHeartId,
   ElementRootId,
   EquipSlot,
@@ -121,6 +126,32 @@ type MobilePane = 'battle' | SideTab;
 type SkillSubTab = 'active' | 'passive' | 'pets';
 type CultivateSubTab = 'roots' | 'pills';
 
+const DAMAGE_METER_CATEGORIES: ReadonlyArray<{
+  id: DamageSourceCategory;
+  label: string;
+  short: string;
+  color: string;
+}> = [
+  { id: 'basic', label: '普攻', short: '普攻', color: '#68d9bb' },
+  { id: 'skill', label: '神通', short: '神通', color: '#f2c15a' },
+  { id: 'combo', label: '连携', short: '连携', color: '#7ef2c8' },
+  { id: 'pet', label: '灵兽', short: '灵兽', color: '#ff9c6e' },
+  { id: 'artifact', label: '至宝', short: '至宝', color: '#c99dff' },
+  { id: 'set_reflect', label: '套装/反震', short: '套装', color: '#7ad8ff' },
+];
+
+const DAMAGE_METER_CATEGORY_MAP: Record<
+  DamageSourceCategory,
+  { id: DamageSourceCategory; label: string; short: string; color: string }
+> = {
+  basic: DAMAGE_METER_CATEGORIES[0],
+  skill: DAMAGE_METER_CATEGORIES[1],
+  combo: DAMAGE_METER_CATEGORIES[2],
+  pet: DAMAGE_METER_CATEGORIES[3],
+  artifact: DAMAGE_METER_CATEGORIES[4],
+  set_reflect: DAMAGE_METER_CATEGORIES[5],
+};
+
 export class AppView {
   private root: HTMLElement;
   private engine: GameEngine;
@@ -149,6 +180,10 @@ export class AppView {
   private inspectedEquipSlot: EquipSlot | null = null;
   private setsExpanded = false;
   private logExpanded = false;
+  private meterOpen = false;
+  private lastMeterRenderAt = 0;
+  private lastQuickBuildSig = '';
+  private editingBuildSlot: number | null = null;
   private bestiaryModal = new BestiaryModal();
   private talentModal = new TalentTreeModal();
   private towerModal = new TowerModal();
@@ -249,7 +284,10 @@ export class AppView {
   private logPanelEl!: HTMLElement;
   private logTitleEl!: HTMLElement;
   private logToggleBtn!: HTMLButtonElement;
+  private meterToggleBtn!: HTMLButtonElement;
   private logListEl!: HTMLElement;
+  private damageMeterEl!: HTMLElement;
+  private quickBuildStripEl!: HTMLElement;
   private sideTabsEl!: HTMLElement;
   private sideBodyEl!: HTMLElement;
   private modalHostEl!: HTMLElement;
@@ -421,11 +459,18 @@ export class AppView {
             <div class="skill-strip" data-ref="skill-bar"></div>
 
             <div class="log-panel" data-ref="log-panel">
-              <div class="log-bar">
-                <span class="log-bar-title" data-ref="log-title">问道手记</span>
-                <button class="log-toggle-btn mono" type="button" data-ref="log-toggle-btn" data-action="toggle-log-expand">展开(0)</button>
+              <div class="log-head">
+                <div class="log-head-left">
+                  <span class="log-title" data-ref="log-title">问道手记</span>
+                  <div class="quick-build-strip" data-ref="quick-build-strip"></div>
+                </div>
+                <div class="log-head-actions">
+                  <button class="log-toggle-btn meter-toggle-btn" type="button" data-action="toggle-meter" data-ref="meter-toggle-btn">伤害统计</button>
+                  <button class="log-toggle-btn" type="button" data-action="toggle-log" data-ref="log-toggle-btn">展开</button>
+                </div>
               </div>
               <div class="log-list" data-ref="log-list"></div>
+              <div class="damage-meter-panel hidden" data-ref="damage-meter-panel"></div>
             </div>
           </section>
 
@@ -527,7 +572,10 @@ export class AppView {
     this.logPanelEl = q('[data-ref="log-panel"]');
     this.logTitleEl = q('[data-ref="log-title"]');
     this.logToggleBtn = q<HTMLButtonElement>('[data-ref="log-toggle-btn"]');
+    this.meterToggleBtn = q<HTMLButtonElement>('[data-ref="meter-toggle-btn"]');
     this.logListEl = q('[data-ref="log-list"]');
+    this.damageMeterEl = q('[data-ref="damage-meter-panel"]');
+    this.quickBuildStripEl = q('[data-ref="quick-build-strip"]');
     this.sideTabsEl = q('[data-ref="side-tabs"]');
     this.sideBodyEl = q('[data-ref="side-body"]');
     this.modalHostEl = q('[data-ref="modal-host"]');
@@ -624,11 +672,55 @@ export class AppView {
         this.openCaveModal('cave');
       }
     });
+    this.meterToggleBtn.addEventListener('click', () => {
+      this.playUiSfx('tab');
+      this.meterOpen = !this.meterOpen;
+      if (this.meterOpen && this.logExpanded) {
+        this.logExpanded = false;
+        this.logPanelEl.classList.remove('expanded');
+      }
+      this.syncMeterToggleState();
+      this.renderLogs(true);
+      if (this.meterOpen) {
+        this.renderDamageMeter(true);
+      }
+    });
     this.logToggleBtn.addEventListener('click', () => {
       this.playUiSfx('click');
       this.logExpanded = !this.logExpanded;
+      if (this.logExpanded && this.meterOpen) {
+        this.meterOpen = false;
+        this.syncMeterToggleState();
+      }
       this.logPanelEl.classList.toggle('expanded', this.logExpanded);
       this.renderLogs(true);
+    });
+    this.damageMeterEl.addEventListener('click', (ev) => {
+      const target = ev.target as HTMLElement | null;
+      if (!target) return;
+      const modeBtn = target.closest<HTMLElement>('[data-dm-mode]');
+      if (modeBtn) {
+        const mode = modeBtn.dataset.dmMode as DamageMeterMode | undefined;
+        if (mode === 'session' || mode === 'boss') {
+          this.playUiSfx('click');
+          this.engine.setDamageMeterMode(mode);
+          this.renderDamageMeter(true);
+        }
+        return;
+      }
+      if (target.closest('[data-dm-reset]')) {
+        this.playUiSfx('click');
+        this.engine.resetDamageMeter();
+        this.renderDamageMeter(true);
+      }
+    });
+    this.quickBuildStripEl.addEventListener('click', (ev) => {
+      const btn = (ev.target as HTMLElement | null)?.closest<HTMLElement>('[data-quick-build]');
+      if (!btn) return;
+      const idx = Number(btn.dataset.quickBuild);
+      if (Number.isInteger(idx) && idx >= 0 && idx <= 2) {
+        this.applyBuildLoadoutWithFeedback(idx);
+      }
     });
     this.root.querySelector('[data-action="open-save"]')?.addEventListener('click', () => {
       this.playUiSfx('click');
@@ -710,6 +802,9 @@ export class AppView {
       if (this.activeTab !== 'bag') {
         this.closeAllPopovers();
         this.inspectedEquipSlot = null;
+      }
+      if (this.activeTab !== 'skills') {
+        this.editingBuildSlot = null;
       }
       this.sideTabsEl.querySelectorAll('[data-tab]').forEach((b) => {
         b.classList.toggle('active', (b as HTMLElement).dataset.tab === tab);
@@ -944,8 +1039,59 @@ export class AppView {
         } else if (act === 'set-skill-sub') {
           if (this.skillSubTab !== (id as SkillSubTab)) this.playUiSfx('tab');
           this.skillSubTab = id as SkillSubTab;
+          if (this.skillSubTab !== 'active') {
+            this.editingBuildSlot = null;
+          }
           this.renderSidePanel();
           this.lastPanelSig = this.computePanelSignature();
+        } else if (act === 'save-build-slot') {
+          const idx = Number(id);
+          if (Number.isInteger(idx) && idx >= 0 && idx <= 2) {
+            this.editingBuildSlot = null;
+            this.engine.saveBuildLoadout(idx);
+            this.renderQuickBuildStrip(true);
+          }
+        } else if (act === 'apply-build-slot') {
+          const idx = Number(id);
+          if (Number.isInteger(idx) && idx >= 0 && idx <= 2) {
+            this.applyBuildLoadoutWithFeedback(idx);
+          }
+        } else if (act === 'rename-build-slot') {
+          const idx = Number(id);
+          if (Number.isInteger(idx) && idx >= 0 && idx <= 2 && this.engine.save.buildLoadouts?.[idx]) {
+            this.playUiSfx('click');
+            this.editingBuildSlot = idx;
+            this.renderSidePanel();
+            this.lastPanelSig = this.computePanelSignature();
+            const input = this.sideBodyEl.querySelector<HTMLInputElement>(
+              `[data-build-rename-input="${idx}"]`
+            );
+            if (input) {
+              input.focus();
+              input.select();
+            }
+          }
+        } else if (act === 'confirm-rename-build') {
+          const idx = Number(id);
+          const input = this.sideBodyEl.querySelector<HTMLInputElement>(
+            `[data-build-rename-input="${idx}"]`
+          );
+          this.commitBuildSlotRename(idx, input?.value ?? '');
+        } else if (act === 'cancel-rename-build') {
+          this.playUiSfx('click');
+          this.editingBuildSlot = null;
+          this.renderSidePanel();
+          this.lastPanelSig = this.computePanelSignature();
+        } else if (act === 'clear-build-slot') {
+          const idx = Number(id);
+          if (Number.isInteger(idx) && idx >= 0 && idx <= 2) {
+            this.playUiSfx('click');
+            if (this.editingBuildSlot === idx) {
+              this.editingBuildSlot = null;
+            }
+            this.engine.clearBuildLoadout(idx);
+            this.renderQuickBuildStrip(true);
+          }
         } else if (act === 'set-cult-sub') {
           if (this.cultivateSubTab !== (id as CultivateSubTab)) this.playUiSfx('tab');
           this.cultivateSubTab = id as CultivateSubTab;
@@ -1022,6 +1168,25 @@ export class AppView {
         }
       } finally {
         this.inSideClickAction = false;
+      }
+    });
+
+    this.sideBodyEl.addEventListener('keydown', (ev) => {
+      const target = ev.target as HTMLElement | null;
+      if (!target || !(target instanceof HTMLInputElement)) return;
+      if (!target.hasAttribute('data-build-rename-input')) return;
+      if (ev.key === 'Enter') {
+        ev.preventDefault();
+        ev.stopPropagation();
+        const idx = Number(target.dataset.buildRenameInput);
+        this.commitBuildSlotRename(idx, target.value);
+      } else if (ev.key === 'Escape') {
+        ev.preventDefault();
+        ev.stopPropagation();
+        this.playUiSfx('click');
+        this.editingBuildSlot = null;
+        this.renderSidePanel();
+        this.lastPanelSig = this.computePanelSignature();
       }
     });
 
@@ -1608,11 +1773,19 @@ export class AppView {
     if (!stageHidden || force) {
       this.renderSkillBar();
       this.renderLogs(force);
+      this.renderQuickBuildStrip(force);
+      if (this.meterOpen && !stageHidden) {
+        this.renderDamageMeter(force);
+      }
     }
 
     const immediate = force || this.inSideClickAction;
     if (!sideHidden || immediate) {
-      if (this.sidePointerDown && !immediate) {
+      const isRenamingBuild =
+        this.editingBuildSlot !== null &&
+        document.activeElement instanceof HTMLInputElement &&
+        document.activeElement.hasAttribute('data-build-rename-input');
+      if ((this.sidePointerDown || isRenamingBuild) && !immediate) {
         this.sideRenderDeferred = true;
       } else {
         const now = performance.now();
@@ -1808,16 +1981,340 @@ export class AppView {
     });
   }
 
+  private syncMeterToggleState(): void {
+    this.logPanelEl.classList.toggle('meter-open', this.meterOpen);
+    this.meterToggleBtn.classList.toggle('active', this.meterOpen);
+    this.meterToggleBtn.textContent = this.meterOpen ? '收起统计' : '伤害统计';
+    this.meterToggleBtn.setAttribute('aria-pressed', String(this.meterOpen));
+    this.damageMeterEl.classList.toggle('hidden', !this.meterOpen);
+  }
+
+  private renderDamageMeter(force = false): void {
+    if (!this.meterOpen) return;
+    const now = performance.now();
+    if (!force && now - this.lastMeterRenderAt < 350) return;
+    this.lastMeterRenderAt = now;
+
+    const meter = this.engine.runtime.damageMeter;
+    if (!meter) {
+      this.damageMeterEl.innerHTML = '';
+      return;
+    }
+
+    const prevScroll = this.damageMeterEl.scrollTop;
+    const elapsedSec = Math.max(1, (Date.now() - meter.startedAt) / 1000);
+    const totalDmg = safeDec(meter.totalDamage, 0);
+    const avgDps = totalDmg.div(elapsedSec);
+
+    const catTotals: Record<DamageSourceCategory, Decimal> = {
+      basic: ZERO,
+      skill: ZERO,
+      combo: ZERO,
+      pet: ZERO,
+      artifact: ZERO,
+      set_reflect: ZERO,
+    };
+
+    const allEntries = Object.values(meter.entries).filter((entry) => entry.totalDamage.gt(0));
+    for (const entry of allEntries) {
+      catTotals[entry.category] = (catTotals[entry.category] ?? ZERO).add(entry.totalDamage);
+    }
+
+    const activeCats = DAMAGE_METER_CATEGORIES.map((cat) => {
+      const dmg = catTotals[cat.id];
+      const pct = totalDmg.gt(0) ? decRatio(dmg, totalDmg, 1) * 100 : 0;
+      return { ...cat, dmg, pct };
+    }).filter((cat) => cat.dmg.gt(0));
+
+    const catBarHtml =
+      activeCats.length > 0
+        ? `
+          <div class="dm-cat-bar">
+            ${activeCats
+              .map(
+                (cat) =>
+                  `<span class="dm-cat-seg" style="width:${cat.pct.toFixed(2)}%;background:${cat.color}" data-tip="${this.escapeHtml(`${cat.label}：${formatNum(cat.dmg)} (${cat.pct.toFixed(1)}%)`)}"></span>`
+              )
+              .join('')}
+          </div>
+          <div class="dm-cat-legend">
+            ${activeCats
+              .map((cat) => {
+                const pctText = cat.pct < 1 ? `${cat.pct.toFixed(1)}%` : `${Math.round(cat.pct)}%`;
+                return `<span class="dm-cat-item"><span class="dm-dot" style="background:${cat.color}"></span><span>${cat.label}</span><span class="mono">${pctText}</span></span>`;
+              })
+              .join('')}
+          </div>
+        `
+        : '';
+
+    allEntries.sort((a, b) => b.totalDamage.cmp(a.totalDamage));
+    const topEntries = allEntries.slice(0, 8);
+    const topEntry = topEntries[0] ?? null;
+
+    const rowsHtml =
+      topEntries.length === 0
+        ? `<div class="dm-empty">${meter.mode === 'boss' ? '等待迎战妖王并记录单场伤害…' : '暂无斗法伤害记录，命中妖兽后自动实时统计…'}</div>`
+        : topEntries
+            .map((entry, idx) => {
+              const sharePct = totalDmg.gt(0) ? decRatio(entry.totalDamage, totalDmg, 1) * 100 : 0;
+              const relWidthPct =
+                topEntry && topEntry.totalDamage.gt(0)
+                  ? Math.max(4, decRatio(entry.totalDamage, topEntry.totalDamage, 1) * 100)
+                  : 0;
+              const critPct = entry.hits > 0 ? Math.round((entry.crits / entry.hits) * 100) : 0;
+              const catMeta = DAMAGE_METER_CATEGORY_MAP[entry.category] ?? DAMAGE_METER_CATEGORIES[0];
+              const hitInfo = `${entry.hits}击${critPct > 0 ? `·暴${critPct}%` : ''}`;
+              return `
+                <div class="dm-row">
+                  <div class="dm-row-fill" style="width:${relWidthPct.toFixed(1)}%;background:${entry.color}"></div>
+                  <div class="dm-row-content">
+                    <div class="dm-row-left">
+                      <span class="dm-rank mono">#${idx + 1}</span>
+                      <span class="dm-dot" style="background:${entry.color}"></span>
+                      <span class="dm-name">${this.escapeHtml(entry.label)}</span>
+                      <span class="dm-cat-tag" style="color:${catMeta.color};border-color:${catMeta.color}55">${catMeta.short}</span>
+                    </div>
+                    <div class="dm-row-right">
+                      <span class="dm-hits mono">${hitInfo}</span>
+                      <span class="dm-val mono">${formatNum(entry.totalDamage)}</span>
+                      <span class="dm-pct mono">${sharePct.toFixed(1)}%</span>
+                    </div>
+                  </div>
+                </div>
+              `;
+            })
+            .join('');
+
+    const bossBadgeHtml =
+      meter.mode === 'boss' && meter.bossName
+        ? `<span class="dm-boss-tag">${this.escapeHtml(meter.bossName)}</span>`
+        : '';
+
+    this.damageMeterEl.innerHTML = `
+      <div class="dm-head">
+        <div class="dm-summary mono">
+          <span>总伤 <strong>${formatNum(totalDmg)}</strong> · 均伤 <strong>${formatNum(avgDps)}/s</strong></span>
+          ${bossBadgeHtml}
+        </div>
+        <div class="dm-controls">
+          <div class="dm-mode-group" role="group" aria-label="伤害统计模式">
+            <button class="dm-mode-btn ${meter.mode === 'session' ? 'active' : ''}" type="button" data-dm-mode="session" data-tip="累计统计本次会话输出，手动重置清零">累计</button>
+            <button class="dm-mode-btn ${meter.mode === 'boss' ? 'active' : ''}" type="button" data-dm-mode="boss" data-tip="每次迎战妖王/试炼首领自动清零，便于对比单场输出">单场妖王</button>
+          </div>
+          <button class="dm-reset-btn" type="button" data-dm-reset="1" data-tip="清零当前统计数据">重置</button>
+        </div>
+      </div>
+      ${catBarHtml}
+      <div class="dm-rows">${rowsHtml}</div>
+    `;
+
+    if (prevScroll > 0) {
+      this.damageMeterEl.scrollTop = prevScroll;
+    }
+  }
+
+  private formatBuildLoadoutTooltip(
+    slot: BuildLoadoutSlot,
+    idx: number,
+    isActive: boolean
+  ): string {
+    const dh = DAO_HEARTS[slot.daoHeart] ?? DAO_HEARTS.none;
+    const skillNames = slot.equippedSkills
+      .map((sid) => SKILLS[sid]?.name)
+      .filter((name): name is string => Boolean(name));
+    const combos = getActiveSkillCombos(slot.equippedSkills);
+    const comboText = combos.length > 0 ? combos.map((c) => c.name).join('、') : '无';
+    const petNames = slot.activePets
+      .map((pid) => PETS[pid]?.name)
+      .filter((name): name is string => Boolean(name));
+    const petText =
+      slot.daoHeart === 'lone_sword'
+        ? '孤剑封印'
+        : petNames.length > 0
+          ? petNames.join('、')
+          : '无';
+    const rootMeta = ELEMENT_ROOTS[slot.mainRoot] ?? ELEMENT_ROOTS.metal;
+    const artMeta = NATAL_ARTIFACTS[slot.natalArtifactId] ?? NATAL_ARTIFACTS.bamboo_swords;
+    const inscNames = slot.inscriptions
+      .map((iid) => ARTIFACT_INSCRIPTIONS[iid]?.name)
+      .filter((name): name is string => Boolean(name));
+    const arrayMeta = CAVE_ARRAYS[slot.caveArrayFocus] ?? CAVE_ARRAYS.qi;
+    const presetMeta = LOADOUT_PRESETS[slot.loadoutPreset] ?? LOADOUT_PRESETS.balanced;
+
+    return [
+      `流派方案 ${idx + 1} · ${slot.name}${isActive ? '（当前生效）' : ''}`,
+      `道心：${dh.name}（${dh.tag}）`,
+      `神通：${skillNames.length > 0 ? skillNames.join(' → ') : '无'}`,
+      `法阵连携：${comboText}`,
+      `出战灵兽：${petText}`,
+      `主灵根：${rootMeta.name}`,
+      `本命至宝：${artMeta.name}`,
+      `器灵真言：${inscNames.length > 0 ? inscNames.join('、') : '无'}`,
+      `聚灵阵：${arrayMeta.name}`,
+      `换装策略：${presetMeta.name}`,
+      isActive ? '当前构筑与此方案一致' : '点击一键切换全部 8 维构筑',
+    ].join('\n');
+  }
+
+  private renderQuickBuildStrip(force = false): void {
+    const { save } = this.engine;
+    const slots = save.buildLoadouts ?? [null, null, null];
+    const activeIdx = save.activeBuildSlot ?? null;
+    const sig = `${activeIdx ?? '-'}|${slots
+      .map((s) =>
+        s
+          ? `${s.name}:${s.savedAt}:${s.daoHeart}:${s.natalArtifactId}:${s.mainRoot}:${s.caveArrayFocus}:${s.loadoutPreset}:${s.equippedSkills.join('.')}:${s.activePets.join('.')}:${s.inscriptions.join('.')}`
+          : '-'
+      )
+      .join('|')}`;
+    if (!force && sig === this.lastQuickBuildSig) return;
+    this.lastQuickBuildSig = sig;
+
+    const hasSaved = slots.some((s) => s !== null);
+    if (!hasSaved) {
+      if (this.quickBuildStripEl.innerHTML !== '') {
+        this.quickBuildStripEl.innerHTML = '';
+      }
+      return;
+    }
+
+    const chipsHtml = [0, 1, 2]
+      .map((idx) => {
+        const slot = slots[idx] ?? null;
+        if (!slot) return '';
+        const active = activeIdx === idx;
+        const stripped = slot.name.replace(/^方案[一二三123][·\-\s]*/, '').trim() || slot.name;
+        const shortName = stripped.length > 5 ? `${stripped.slice(0, 4)}…` : stripped;
+        const tooltip = this.escapeHtml(this.formatBuildLoadoutTooltip(slot, idx, active));
+        return `<button class="quick-build-chip ${active ? 'active' : ''}" type="button" data-quick-build="${idx}" data-tip="${tooltip}">流派${idx + 1}·${this.escapeHtml(shortName)}</button>`;
+      })
+      .join('');
+
+    this.quickBuildStripEl.innerHTML = chipsHtml;
+  }
+
+  private applyBuildLoadoutWithFeedback(slotIndex: number): void {
+    if (this.editingBuildSlot !== null) {
+      this.editingBuildSlot = null;
+    }
+    const prevInAction = this.inSideClickAction;
+    this.inSideClickAction = true;
+    let res: { ok: boolean; notes: string[] };
+    try {
+      res = this.engine.applyBuildLoadout(slotIndex);
+    } finally {
+      this.inSideClickAction = prevInAction;
+    }
+    if (!res.ok) return;
+    this.renderQuickBuildStrip(true);
+    const activeBtn = this.quickBuildStripEl.querySelector<HTMLElement>(
+      `[data-quick-build="${slotIndex}"]`
+    );
+    if (activeBtn) {
+      activeBtn.classList.remove('just-applied');
+      void activeBtn.offsetWidth;
+      activeBtn.classList.add('just-applied');
+    }
+  }
+
+  private commitBuildSlotRename(slotIndex: number, rawName: string): void {
+    const trimmed = rawName.trim().slice(0, 12);
+    this.editingBuildSlot = null;
+    if (trimmed && Number.isInteger(slotIndex) && slotIndex >= 0 && slotIndex <= 2) {
+      const ok = this.engine.renameBuildLoadout(slotIndex, trimmed);
+      if (ok) {
+        this.playUiSfx('click');
+        this.renderQuickBuildStrip(true);
+      }
+    } else {
+      this.playUiSfx('click');
+    }
+    this.renderSidePanel();
+    this.lastPanelSig = this.computePanelSignature();
+  }
+
+  private renderBuildSlotsBarHtml(): string {
+    const { save } = this.engine;
+    const slots = save.buildLoadouts ?? [null, null, null];
+    const activeIdx = save.activeBuildSlot ?? null;
+    if (this.editingBuildSlot !== null && !slots[this.editingBuildSlot]) {
+      this.editingBuildSlot = null;
+    }
+
+    const cardsHtml = [0, 1, 2]
+      .map((idx) => {
+        const slot = slots[idx] ?? null;
+        const isActive = slot !== null && activeIdx === idx;
+        if (!slot) {
+          return `
+            <div class="build-slot-card empty">
+              <button class="build-slot-save-empty" type="button" data-act="save-build-slot" data-id="${idx}" data-tip="一键保存当前全部 8 维构筑（道心、神通顺序、灵兽、主灵根、本命至宝、器灵真言、聚灵阵、换装策略）">+ 存为方案 ${idx + 1}</button>
+            </div>
+          `;
+        }
+
+        const escapedName = this.escapeHtml(slot.name);
+        if (this.editingBuildSlot === idx) {
+          return `
+            <div class="build-slot-card editing ${isActive ? 'active' : ''}">
+              <div class="build-slot-rename-row">
+                <input class="build-slot-rename-input" type="text" maxlength="12" value="${escapedName}" data-build-rename-input="${idx}" aria-label="流派方案 ${idx + 1} 名称" />
+                <div class="build-slot-rename-btns">
+                  <button class="build-slot-micro primary" type="button" data-act="confirm-rename-build" data-id="${idx}">存</button>
+                  <button class="build-slot-micro" type="button" data-act="cancel-rename-build" data-id="${idx}">消</button>
+                </div>
+              </div>
+            </div>
+          `;
+        }
+
+        const dh = DAO_HEARTS[slot.daoHeart] ?? DAO_HEARTS.none;
+        const art = NATAL_ARTIFACTS[slot.natalArtifactId] ?? NATAL_ARTIFACTS.bamboo_swords;
+        const combos = getActiveSkillCombos(slot.equippedSkills);
+        const tip = this.escapeHtml(this.formatBuildLoadoutTooltip(slot, idx, isActive));
+        return `
+          <div class="build-slot-card saved ${isActive ? 'active' : ''}" style="--slot-accent:${dh.color}">
+            <button class="build-slot-main" type="button" data-act="apply-build-slot" data-id="${idx}" data-tip="${tip}">
+              <span class="build-slot-name">${escapedName}</span>
+              <span class="build-slot-meta">${dh.short} · ${art.short} · ${combos.length}连携</span>
+            </button>
+            <div class="build-slot-actions">
+              <button class="build-slot-micro" type="button" data-act="save-build-slot" data-id="${idx}" data-tip="用当前 8 维构筑覆盖此方案">覆盖</button>
+              <button class="build-slot-micro" type="button" data-act="rename-build-slot" data-id="${idx}" data-tip="修改方案名称（最多 12 字）">改名</button>
+              <button class="build-slot-micro danger" type="button" data-act="clear-build-slot" data-id="${idx}" data-tip="清空此流派方案槽位">清</button>
+            </div>
+          </div>
+        `;
+      })
+      .join('');
+
+    return `
+      <div class="build-slots-bar">
+        <div class="build-slots-head">
+          <span class="build-slots-label">一键切流派</span>
+          <span class="build-slots-hint">保存全部 8 维构筑，战斗页可直接速切</span>
+        </div>
+        <div class="build-slots-grid">${cardsHtml}</div>
+      </div>
+    `;
+  }
+
   private renderLogs(force: boolean): void {
     const allLogs = this.engine.runtime.logs;
     const totalCount = allLogs.length;
     const logs = this.logExpanded ? allLogs.slice(0, 40) : allLogs.slice(0, 2);
     this.logPanelEl.classList.toggle('expanded', this.logExpanded);
+    this.logPanelEl.classList.toggle('meter-open', this.meterOpen);
     const nextBtnText = this.logExpanded ? '收起' : `展开(${totalCount})`;
     if (this.logToggleBtn.textContent !== nextBtnText) {
       this.logToggleBtn.textContent = nextBtnText;
     }
-    const nextTitle = this.logExpanded ? `问道手记 · 近 ${logs.length} 条` : '问道手记';
+    const nextTitle = this.meterOpen
+      ? '斗法伤害统计'
+      : this.logExpanded
+        ? `问道手记 · 近 ${logs.length} 条`
+        : '问道手记';
     if (this.logTitleEl.textContent !== nextTitle) {
       this.logTitleEl.textContent = nextTitle;
     }
@@ -1886,7 +2383,14 @@ export class AppView {
         }).join(',');
         avgCnt = this.engine.previewAverageActivePets() * 10000 + this.engine.previewAverageAllPets();
       }
-      return `skills#${this.skillSubTab}#${fmt}#${this.bulkMode}#${save.playerLevel}#${save.towerCleared}#${save.swordCleared}#${save.huntCleared}#${avgCnt}#${this.engine.stats.maxEquippedSkills}#${this.engine.stats.maxActivePets}#${save.daoHeart ?? 'none'}#${save.equippedSkills.join(',')}#${save.activePets.join(',')}#${listSig}`;
+      const buildLoadoutsSig = (save.buildLoadouts ?? [null, null, null])
+        .map((s) =>
+          s
+            ? `${s.name}:${s.savedAt}:${s.daoHeart}:${s.natalArtifactId}:${s.equippedSkills.join('.')}`
+            : '-'
+        )
+        .join('|');
+      return `skills#${this.skillSubTab}#${fmt}#${this.bulkMode}#${save.playerLevel}#${save.towerCleared}#${save.swordCleared}#${save.huntCleared}#${avgCnt}#${this.engine.stats.maxEquippedSkills}#${this.engine.stats.maxActivePets}#${save.daoHeart ?? 'none'}#${save.activeBuildSlot ?? '-'}#${this.editingBuildSlot ?? '-'}#${buildLoadoutsSig}#${save.equippedSkills.join(',')}#${save.activePets.join(',')}#${listSig}`;
     }
     if (this.activeTab === 'cultivate') {
       let listSig = '';
@@ -2640,6 +3144,7 @@ export class AppView {
         </div>
       `;
 
+      const buildSlotsHtml = this.renderBuildSlotsBarHtml();
       const cardsHtml = ACTIVE_SKILL_ORDER.map((id) =>
         this.renderSkillCard(id, eqCount, maxSlots)
       ).join('');
@@ -2654,6 +3159,7 @@ export class AppView {
           </div>
           ${this.renderBulkBarHtml()}
         </div>
+        ${buildSlotsHtml}
         ${daoHeartHtml}
         ${comboStripHtml}
         <div class="subpanel-scroll">
@@ -3097,6 +3603,8 @@ export class AppView {
     this.updateBattleCanvasPause();
     if (!active) {
       this.lastPanelSig = '';
+      this.lastQuickBuildSig = '';
+      this.lastMeterRenderAt = 0;
       if (this.talentModalOpen) {
         this.talentModal.syncHeaderMeta();
       }
@@ -3337,6 +3845,10 @@ export class AppView {
     if (justClosedModal) {
       this.renderSidePanel();
       this.lastPanelSig = this.computePanelSignature();
+      this.renderQuickBuildStrip(true);
+      if (this.meterOpen) {
+        this.renderDamageMeter(true);
+      }
       if (this.activeTab === 'bag') this.scheduleBagFitCheck();
     }
     if (!this.floorJumpModalOpen || report) {
@@ -3658,6 +4170,7 @@ export class AppView {
           this.playUiSfx('click');
           this.lastPanelSig = '';
           this.lastModalSig = '';
+          this.lastMeterRenderAt = 0;
           this.engine.setNumberFormat(nextFmt);
         });
       });
@@ -3752,6 +4265,11 @@ export class AppView {
         reader.onload = () => {
           const content = typeof reader.result === 'string' ? reader.result : '';
           const ok = this.engine.importSave(content);
+          if (ok) {
+            this.editingBuildSlot = null;
+            this.lastQuickBuildSig = '';
+            this.lastMeterRenderAt = 0;
+          }
           this.saveToast = ok ? '文件存档导入成功' : '存档文件格式无效';
           this.renderModals();
         };
@@ -3761,6 +4279,9 @@ export class AppView {
         if (!box) return;
         const ok = this.engine.importSave(box.value);
         if (ok) {
+          this.editingBuildSlot = null;
+          this.lastQuickBuildSig = '';
+          this.lastMeterRenderAt = 0;
           this.saveToast = '导入成功';
           this.renderModals();
         } else {
@@ -3799,6 +4320,9 @@ export class AppView {
           danger: true,
         });
         if (confirmed) {
+          this.editingBuildSlot = null;
+          this.lastQuickBuildSig = '';
+          this.lastMeterRenderAt = 0;
           this.engine.resetSave();
           this.saveModalOpen = false;
           this.renderModals();
@@ -3900,6 +4424,10 @@ export class AppView {
         if (showBothPanes || this.mobilePane === 'battle') {
           this.renderSkillBar();
           this.renderLogs(true);
+          this.renderQuickBuildStrip(true);
+          if (this.meterOpen) {
+            this.renderDamageMeter(true);
+          }
         }
       }
     }

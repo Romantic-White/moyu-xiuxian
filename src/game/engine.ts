@@ -12,6 +12,7 @@ import {
   BOSS_TIME_LIMIT,
   calcAscensionStartFloor,
   computeAndApplyOfflineProgress,
+  createEmptyDamageMeter,
   getAscensionLeapCap,
   getSalvageEssenceValue,
   previewAutoSalvage,
@@ -22,6 +23,7 @@ import {
   spawnTowerWave,
   spawnWave,
   stepCombat,
+  syncBossDamageMeterOnSpawn,
   TOWER_TIME_LIMIT,
   tryCastSkill,
 } from './combat';
@@ -119,10 +121,12 @@ import type {
   ActiveSkillId,
   ArtifactInscriptionId,
   AutoSalvageConfig,
+  BuildLoadoutSlot,
   CaveArrayFocus,
   ChallengeMode,
   CombatLogEntry,
   ComputedStats,
+  DamageMeterMode,
   DaoHeartId,
   ElementRootId,
   EquipSlot,
@@ -179,6 +183,12 @@ import {
 
 type StateListener = () => void;
 type VisualListener = (ev: VisualEvent) => void;
+
+const DEFAULT_BUILD_SLOT_NAMES = [
+  '方案一·冲层爆发',
+  '方案二·破盾攻坚',
+  '方案三·挂机刷宝',
+] as const;
 
 export interface NavigationBadges {
   bagUpgrades: number;
@@ -273,6 +283,7 @@ export class GameEngine {
       shieldDevourTimer: 0,
       dpsWindowDamage: ZERO,
       dpsSample: ZERO,
+      damageMeter: createEmptyDamageMeter('session'),
       logs: [],
       pendingOfflineReport: offlineReport,
     };
@@ -693,6 +704,62 @@ export class GameEngine {
     if (this.save.totalEncounters === undefined) {
       this.save.totalEncounters = 0;
     }
+    if (!Array.isArray(this.save.buildLoadouts) || this.save.buildLoadouts.length !== 3) {
+      const raw = Array.isArray(this.save.buildLoadouts) ? this.save.buildLoadouts : [];
+      this.save.buildLoadouts = [raw[0] ?? null, raw[1] ?? null, raw[2] ?? null];
+    }
+    if (
+      this.save.activeBuildSlot !== 0 &&
+      this.save.activeBuildSlot !== 1 &&
+      this.save.activeBuildSlot !== 2
+    ) {
+      this.save.activeBuildSlot = null;
+    } else if (!this.save.buildLoadouts[this.save.activeBuildSlot]) {
+      this.save.activeBuildSlot = null;
+    }
+  }
+
+  private isBuildSlotMatchingCurrent(slot: BuildLoadoutSlot | null): boolean {
+    if (!slot) return false;
+    if (slot.daoHeart !== (this.save.daoHeart ?? 'none')) return false;
+    if (slot.mainRoot !== (this.save.mainRoot ?? 'metal')) return false;
+    if (slot.loadoutPreset !== (this.save.loadoutPreset ?? 'balanced')) return false;
+    if (slot.natalArtifactId !== this.save.natalArtifact?.id) return false;
+    if (slot.caveArrayFocus !== this.save.cave?.arrayFocus) return false;
+    const eqSkills = this.save.equippedSkills;
+    if (slot.equippedSkills.length !== eqSkills.length) return false;
+    for (let i = 0; i < eqSkills.length; i += 1) {
+      if (slot.equippedSkills[i] !== eqSkills[i]) return false;
+    }
+    const actPets = this.save.activePets;
+    if (slot.activePets.length !== actPets.length) return false;
+    const petSet = new Set(actPets);
+    for (const p of slot.activePets) {
+      if (!petSet.has(p)) return false;
+    }
+    const eqInsc = this.save.natalArtifact?.inscriptions ?? [];
+    if (slot.inscriptions.length !== eqInsc.length) return false;
+    const inscSet = new Set(eqInsc);
+    for (const iid of slot.inscriptions) {
+      if (!inscSet.has(iid)) return false;
+    }
+    return true;
+  }
+
+  private syncActiveBuildSlot(): void {
+    this.ensureWorldState();
+    const slots = this.save.buildLoadouts!;
+    const cur = this.save.activeBuildSlot;
+    if (cur !== null && cur !== undefined && this.isBuildSlotMatchingCurrent(slots[cur])) {
+      return;
+    }
+    for (let i = 0; i < 3; i += 1) {
+      if (this.isBuildSlotMatchingCurrent(slots[i])) {
+        this.save.activeBuildSlot = i;
+        return;
+      }
+    }
+    this.save.activeBuildSlot = null;
   }
 
   private upsertTempBuff(buff: TempBuffState): void {
@@ -1421,6 +1488,7 @@ export class GameEngine {
       }
       this.save.equippedSkills.push(skillId);
     }
+    this.syncActiveBuildSlot();
     this.recomputeStatsPreserveHp();
     this.scheduleSave();
     this.emitState();
@@ -1435,6 +1503,7 @@ export class GameEngine {
     next[idx] = next[target];
     next[target] = tmp;
     this.save.equippedSkills = next;
+    this.syncActiveBuildSlot();
     this.recomputeStatsPreserveHp();
     this.scheduleSave();
     this.emitState();
@@ -1455,6 +1524,7 @@ export class GameEngine {
     }
     const intentCap = id === 'lone_sword' ? 20 : 10;
     this.runtime.swordIntentStacks = Math.min(this.runtime.swordIntentStacks ?? 0, intentCap);
+    this.syncActiveBuildSlot();
     this.recomputeStatsPreserveHp();
     this.pushLog(`本命道心切换 → 【${DAO_HEARTS[id].name}】`, 'realm');
     this.scheduleSave();
@@ -1465,6 +1535,7 @@ export class GameEngine {
     if (!isValidLoadoutPreset(preset)) return;
     if ((this.save.loadoutPreset ?? 'balanced') === preset) return;
     this.save.loadoutPreset = preset;
+    this.syncActiveBuildSlot();
     this.pushLog(`一键换装方案切换 → 【${LOADOUT_PRESETS[preset].name}】`, 'system');
     this.scheduleSave();
     this.emitState();
@@ -2063,6 +2134,7 @@ export class GameEngine {
     if (this.save.mainRoot === rootId) return;
     this.save.mainRoot = rootId;
     this.runtime.waterSpringBuff = false;
+    this.syncActiveBuildSlot();
     this.recomputeStatsPreserveHp();
     const syn = ELEMENT_SYNERGY_MAP[rootId];
     this.pushLog(`灵根定脉切换 → 【${syn.pairLabel} · ${syn.name}】`, 'realm');
@@ -2129,6 +2201,7 @@ export class GameEngine {
     }
     this.save.activePet = this.save.activePets[0] ?? null;
     this.runtime.petAtkTimer = 0.8;
+    this.syncActiveBuildSlot();
     this.recomputeStatsPreserveHp();
     this.scheduleSave();
     this.emitState();
@@ -2392,7 +2465,9 @@ export class GameEngine {
     this.lastMilestoneFloor = Math.floor((this.save.maxFloor ?? 1) / 50) * 50;
     const fastStart = shouldStartFloorAtBoss(this.save, this.stats, this.save.floor);
     this.save.wave = fastStart ? 5 : 1;
+    this.runtime.damageMeter = createEmptyDamageMeter(this.runtime.damageMeter?.mode ?? 'session');
     this.runtime.enemies = spawnWave(this.save.floor, this.save.wave === 5, this.save);
+    syncBossDamageMeterOnSpawn(this.runtime, this.runtime.enemies);
     this.runtime.bossTimer = BOSS_TIME_LIMIT;
     this.runtime.playerHp = this.stats.maxHp;
     this.pushLog(
@@ -3258,6 +3333,7 @@ export class GameEngine {
         this.runtime.lastLeapDelta = undefined;
         this.runtime.waveGeneration = (this.runtime.waveGeneration ?? 0) + 1;
         this.runtime.enemies = spawnWave(this.save.floor, true, this.save);
+        syncBossDamageMeterOnSpawn(this.runtime, this.runtime.enemies);
         this.runtime.bossTimer = BOSS_TIME_LIMIT;
         this.runtime.playerHp = this.stats.maxHp;
         const boss = this.runtime.enemies[0];
@@ -3287,6 +3363,7 @@ export class GameEngine {
     this.runtime.lastLeapDelta = undefined;
     this.runtime.waveGeneration = (this.runtime.waveGeneration ?? 0) + 1;
     this.runtime.enemies = spawnWave(this.save.floor, true, this.save);
+    syncBossDamageMeterOnSpawn(this.runtime, this.runtime.enemies);
     this.runtime.bossTimer = BOSS_TIME_LIMIT;
     this.runtime.playerHp = this.stats.maxHp;
     const boss = this.runtime.enemies[0];
@@ -3361,6 +3438,7 @@ export class GameEngine {
         repeatCount: 0,
       };
       this.runtime.enemies = spawnTowerWave(s);
+      syncBossDamageMeterOnSpawn(this.runtime, this.runtime.enemies);
       this.runtime.bossTimer = TOWER_TIME_LIMIT;
       this.runtime.playerHp = this.stats.maxHp;
       this.pushLog(
@@ -3391,6 +3469,7 @@ export class GameEngine {
         repeatCount: 0,
       };
       this.runtime.enemies = spawnHerbTrialWave(s, 1);
+      syncBossDamageMeterOnSpawn(this.runtime, this.runtime.enemies);
       this.runtime.bossTimer = 75;
       this.runtime.playerHp = this.stats.maxHp;
       this.pushLog(
@@ -3421,6 +3500,7 @@ export class GameEngine {
         repeatCount: 0,
       };
       this.runtime.enemies = spawnSwordTrialWave(s);
+      syncBossDamageMeterOnSpawn(this.runtime, this.runtime.enemies);
       this.runtime.bossTimer = cfg.timeLimitSec;
       this.runtime.playerHp = this.stats.maxHp;
       this.pushLog(
@@ -3451,6 +3531,7 @@ export class GameEngine {
         repeatCount: 0,
       };
       this.runtime.enemies = spawnHuntTrialWave(s);
+      syncBossDamageMeterOnSpawn(this.runtime, this.runtime.enemies);
       this.runtime.bossTimer = 60;
       this.runtime.playerHp = this.stats.maxHp;
       this.pushLog(
@@ -3480,6 +3561,7 @@ export class GameEngine {
     const startAtBoss = shouldStartFloorAtBoss(this.save, this.stats, this.save.floor);
     this.save.wave = startAtBoss ? 5 : 1;
     this.runtime.enemies = spawnWave(this.save.floor, startAtBoss, this.save);
+    syncBossDamageMeterOnSpawn(this.runtime, this.runtime.enemies);
     this.runtime.bossTimer = BOSS_TIME_LIMIT;
     this.runtime.playerHp = this.stats.maxHp;
     this.pushLog(`退出试炼，返回第 ${this.save.floor} 层`, 'system');
@@ -3507,6 +3589,7 @@ export class GameEngine {
     const startAtBoss = shouldStartFloorAtBoss(this.save, this.stats, target);
     this.save.wave = startAtBoss ? 5 : 1;
     this.runtime.enemies = spawnWave(target, startAtBoss, this.save);
+    syncBossDamageMeterOnSpawn(this.runtime, this.runtime.enemies);
     this.runtime.bossTimer = BOSS_TIME_LIMIT;
     this.runtime.playerHp = this.stats.maxHp;
     this.scheduleSave();
@@ -3531,6 +3614,7 @@ export class GameEngine {
     const startAtBoss = shouldStartFloorAtBoss(this.save, this.stats, target);
     this.save.wave = startAtBoss ? 5 : 1;
     this.runtime.enemies = spawnWave(target, startAtBoss, this.save);
+    syncBossDamageMeterOnSpawn(this.runtime, this.runtime.enemies);
     this.runtime.bossTimer = BOSS_TIME_LIMIT;
     this.runtime.playerHp = this.stats.maxHp;
     this.pushLog(
@@ -3552,6 +3636,7 @@ export class GameEngine {
     if (this.save.natalArtifact!.id === id) return;
     this.save.natalArtifact!.id = id;
     this.runtime.artifactBurstTimer = 7.5;
+    this.syncActiveBuildSlot();
     this.recomputeStatsPreserveHp();
     this.pushLog(`本命法宝切换 → 【${NATAL_ARTIFACTS[id].name}】`, 'realm');
     this.sound.playUiUpgrade();
@@ -3594,6 +3679,7 @@ export class GameEngine {
       if (equipped.length < this.stats.maxArtifactInscriptions && !equipped.includes(id)) {
         equipped.push(id);
       }
+      this.syncActiveBuildSlot();
       this.recomputeStatsPreserveHp();
       this.pushLog(`参悟法宝真言【${def.name}】！`, 'realm');
       this.sound.playUiUpgrade();
@@ -3616,6 +3702,7 @@ export class GameEngine {
       }
       this.pushLog(`铭刻法宝真言【${def.name}】`, 'realm');
     }
+    this.syncActiveBuildSlot();
     this.recomputeStatsPreserveHp();
     this.sound.playUiUpgrade();
     this.scheduleSave();
@@ -3725,6 +3812,7 @@ export class GameEngine {
     this.ensureWorldState();
     if (this.save.cave!.arrayFocus === focus) return;
     this.save.cave!.arrayFocus = focus;
+    this.syncActiveBuildSlot();
     this.recomputeStatsPreserveHp();
     this.pushLog(`洞府护阵切换 → 【${CAVE_ARRAYS[focus].name}】`, 'realm');
     this.sound.playUiUpgrade();
@@ -3911,6 +3999,7 @@ export class GameEngine {
     const startAtBoss = shouldStartFloorAtBoss(this.save, this.stats, startFloor);
     this.save.wave = startAtBoss ? 5 : 1;
     this.runtime.enemies = spawnWave(startFloor, startAtBoss, this.save);
+    syncBossDamageMeterOnSpawn(this.runtime, this.runtime.enemies);
     this.runtime.bossTimer = BOSS_TIME_LIMIT;
     this.runtime.playerHp = this.stats.maxHp;
     this.pushLog(
@@ -3932,6 +4021,229 @@ export class GameEngine {
     this.pushLog(`已无损放弃天道誓约【${oldName}】，恢复正常修行`, 'system');
     this.scheduleSave(true);
     this.emitState();
+  }
+
+  // ===== 实时伤害统计仪 & 三槽位一键换流派 =====
+
+  resetDamageMeter(): void {
+    const mode = this.runtime.damageMeter?.mode ?? 'session';
+    const currentBoss =
+      mode === 'boss' ? this.runtime.enemies.find((e) => e.isBoss && e.hp.gt(0)) : undefined;
+    this.runtime.damageMeter = createEmptyDamageMeter(
+      mode,
+      currentBoss?.name ?? (mode === 'boss' ? this.runtime.damageMeter?.bossName : undefined)
+    );
+    this.emitState();
+  }
+
+  setDamageMeterMode(mode: DamageMeterMode): void {
+    if (mode !== 'session' && mode !== 'boss') return;
+    const currentBoss =
+      mode === 'boss' ? this.runtime.enemies.find((e) => e.isBoss && e.hp.gt(0)) : undefined;
+    this.runtime.damageMeter = createEmptyDamageMeter(mode, currentBoss?.name);
+    this.emitState();
+  }
+
+  saveBuildLoadout(slotIndex: number, customName?: string): boolean {
+    if (!Number.isInteger(slotIndex) || slotIndex < 0 || slotIndex > 2) return false;
+    this.ensureWorldState();
+    const prev = this.save.buildLoadouts![slotIndex];
+    const trimmedCustom = typeof customName === 'string' ? customName.trim().slice(0, 12) : '';
+    const name = trimmedCustom || prev?.name?.trim().slice(0, 12) || DEFAULT_BUILD_SLOT_NAMES[slotIndex];
+    const slot: BuildLoadoutSlot = {
+      name,
+      daoHeart: isValidDaoHeart(this.save.daoHeart) ? this.save.daoHeart : 'none',
+      equippedSkills: [...this.save.equippedSkills],
+      activePets: [...this.save.activePets],
+      mainRoot: ELEMENT_ROOT_ORDER.includes(this.save.mainRoot ?? 'metal')
+        ? (this.save.mainRoot ?? 'metal')
+        : 'metal',
+      loadoutPreset: isValidLoadoutPreset(this.save.loadoutPreset)
+        ? this.save.loadoutPreset
+        : 'balanced',
+      natalArtifactId: this.save.natalArtifact!.id,
+      inscriptions: [...this.save.natalArtifact!.inscriptions],
+      caveArrayFocus: this.save.cave!.arrayFocus,
+      savedAt: Date.now(),
+    };
+    this.save.buildLoadouts![slotIndex] = slot;
+    this.save.activeBuildSlot = slotIndex;
+    this.sound.playUiUpgrade();
+    this.pushLog(`保存流派方案【${slot.name}】（槽位 ${slotIndex + 1}）`, 'realm');
+    this.scheduleSave();
+    this.emitState();
+    return true;
+  }
+
+  applyBuildLoadout(slotIndex: number): { ok: boolean; notes: string[] } {
+    if (!Number.isInteger(slotIndex) || slotIndex < 0 || slotIndex > 2) {
+      return { ok: false, notes: [] };
+    }
+    this.ensureWorldState();
+    const slot = this.save.buildLoadouts![slotIndex];
+    if (!slot) return { ok: false, notes: [] };
+
+    const notes: string[] = [];
+
+    // 1. 本命道心
+    const nextHeart: DaoHeartId = isValidDaoHeart(slot.daoHeart) ? slot.daoHeart : 'none';
+    this.save.daoHeart = nextHeart;
+    if (nextHeart === 'blood_demon') {
+      this.runtime.playerShield = ZERO;
+    } else {
+      this.runtime.bloodFuryStacks = 0;
+      this.runtime.bloodFuryTimer = 0;
+    }
+    if (nextHeart === 'lone_sword') {
+      this.runtime.petAtkTimers = {};
+    }
+    const intentCap = nextHeart === 'lone_sword' ? 20 : 10;
+    this.runtime.swordIntentStacks = Math.min(this.runtime.swordIntentStacks ?? 0, intentCap);
+
+    // 2. 五行主脉
+    const nextRoot: ElementRootId = ELEMENT_ROOT_ORDER.includes(slot.mainRoot)
+      ? slot.mainRoot
+      : 'metal';
+    if (this.save.mainRoot !== nextRoot) {
+      this.save.mainRoot = nextRoot;
+      this.runtime.waterSpringBuff = false;
+    }
+
+    // 3. 一键换装偏好
+    this.save.loadoutPreset = isValidLoadoutPreset(slot.loadoutPreset)
+      ? slot.loadoutPreset
+      : 'balanced';
+
+    // 4. 洞府护阵
+    if (isValidCaveArrayFocus(slot.caveArrayFocus)) {
+      this.save.cave!.arrayFocus = slot.caveArrayFocus;
+    }
+
+    // 5. 本命法宝 + 器灵真言（过滤为已解锁且受当前铭刻槽位上限约束）
+    const natal = this.save.natalArtifact!;
+    if (isValidNatalArtifactId(slot.natalArtifactId) && natal.id !== slot.natalArtifactId) {
+      natal.id = slot.natalArtifactId;
+      this.runtime.artifactBurstTimer = 7.5;
+    }
+    const unlockedInscSet = new Set<ArtifactInscriptionId>(natal.unlockedInscriptions);
+    const maxInsc = this.stats.maxArtifactInscriptions;
+    const validInsc: ArtifactInscriptionId[] = [];
+    let skippedInsc = 0;
+    for (const iid of slot.inscriptions) {
+      if (!isValidInscriptionId(iid) || validInsc.includes(iid)) continue;
+      if (!unlockedInscSet.has(iid) || validInsc.length >= maxInsc) {
+        skippedInsc += 1;
+        continue;
+      }
+      validInsc.push(iid);
+    }
+    natal.inscriptions = validInsc;
+    if (skippedInsc > 0) {
+      notes.push(`${skippedInsc} 条法宝真言未解锁或超出槽位已跳过`);
+    }
+
+    // 6. 主动神通槽位（过滤为已领悟、受当前神通槽位上限约束，至少保底 1 门神通）
+    const maxSkills = this.stats.maxEquippedSkills;
+    const validSkills: ActiveSkillId[] = [];
+    let skippedSkills = 0;
+    for (const skId of slot.equippedSkills) {
+      if (!ACTIVE_SKILL_ORDER.includes(skId) || validSkills.includes(skId)) continue;
+      if ((this.save.skills[skId] ?? 0) <= 0 || validSkills.length >= maxSkills) {
+        skippedSkills += 1;
+        continue;
+      }
+      validSkills.push(skId);
+    }
+    if (validSkills.length === 0) {
+      const fallback =
+        this.save.equippedSkills.find((id) => (this.save.skills[id] ?? 0) > 0) ??
+        ACTIVE_SKILL_ORDER.find((id) => (this.save.skills[id] ?? 0) > 0) ??
+        'sword_slash';
+      validSkills.push(fallback);
+    }
+    this.save.equippedSkills = validSkills;
+    if (skippedSkills > 0) {
+      notes.push(`${skippedSkills} 门主动神通未领悟或超出槽位已跳过`);
+    }
+
+    // 7. 出战灵兽（过滤为已拥有且未在洞府巡山，受当前灵兽出战上限约束）
+    const maxPets = this.stats.maxActivePets;
+    const expeditionPetIds = new Set<PetId>(
+      (this.save.cave?.expeditions ?? []).map((ex) => ex.petId)
+    );
+    const validPets: PetId[] = [];
+    const expeditionBusyNames: string[] = [];
+    let skippedPets = 0;
+    for (const pid of slot.activePets) {
+      if (!PET_ORDER.includes(pid) || validPets.includes(pid)) continue;
+      if ((this.save.pets[pid] ?? 0) <= 0) {
+        skippedPets += 1;
+        continue;
+      }
+      if (expeditionPetIds.has(pid)) {
+        expeditionBusyNames.push(PETS[pid].name);
+        continue;
+      }
+      if (validPets.length >= maxPets) {
+        skippedPets += 1;
+        continue;
+      }
+      validPets.push(pid);
+    }
+    this.save.activePets = validPets;
+    this.save.activePet = validPets[0] ?? null;
+    this.runtime.petAtkTimer = 0.8;
+    if (expeditionBusyNames.length > 0) {
+      notes.push(`${expeditionBusyNames.join('、')} 正在洞府巡山，暂未上阵`);
+    }
+    if (skippedPets > 0) {
+      notes.push(`${skippedPets} 只灵兽未解锁或超出出战上限已跳过`);
+    }
+
+    // 8. 应用收尾
+    this.save.activeBuildSlot = slotIndex;
+    this.recomputeStatsPreserveHp();
+    if (this.save.daoHeart === 'blood_demon') {
+      this.runtime.playerShield = ZERO;
+    }
+    this.sound.playUiUpgrade();
+    this.pushLog(
+      notes.length > 0
+        ? `切换流派方案【${slot.name}】（${notes.join('；')}）`
+        : `切换流派方案【${slot.name}】`,
+      'realm'
+    );
+    this.scheduleSave();
+    this.emitState();
+    return { ok: true, notes };
+  }
+
+  renameBuildLoadout(slotIndex: number, name: string): boolean {
+    if (!Number.isInteger(slotIndex) || slotIndex < 0 || slotIndex > 2) return false;
+    this.ensureWorldState();
+    const slot = this.save.buildLoadouts![slotIndex];
+    if (!slot) return false;
+    const trimmed = typeof name === 'string' ? name.trim().slice(0, 12) : '';
+    if (!trimmed) return false;
+    slot.name = trimmed;
+    this.scheduleSave();
+    this.emitState();
+    return true;
+  }
+
+  clearBuildLoadout(slotIndex: number): boolean {
+    if (!Number.isInteger(slotIndex) || slotIndex < 0 || slotIndex > 2) return false;
+    this.ensureWorldState();
+    const prev = this.save.buildLoadouts![slotIndex];
+    if (!prev) return false;
+    this.save.buildLoadouts![slotIndex] = null;
+    if (this.save.activeBuildSlot === slotIndex) {
+      this.save.activeBuildSlot = null;
+    }
+    this.pushLog(`清空流派方案槽位 ${slotIndex + 1}（原【${prev.name}】）`, 'system');
+    this.scheduleSave();
+    this.emitState();
+    return true;
   }
 
   exportSave(): string {
@@ -3960,6 +4272,7 @@ export class GameEngine {
     this.runtime.activeTowerStage = null;
     this.runtime.activeChallenge = null;
     this.resetRuntimeCombatState(false, true);
+    this.runtime.damageMeter = createEmptyDamageMeter('session');
     this.runtime.playerHp = this.stats.maxHp;
     this.runtime.enemies = spawnWave(this.save.floor, this.save.wave === 5, this.save);
     this.runtime.bossTimer = BOSS_TIME_LIMIT;
@@ -3991,6 +4304,7 @@ export class GameEngine {
     this.runtime.activeTowerStage = null;
     this.runtime.activeChallenge = null;
     this.resetRuntimeCombatState(false, true);
+    this.runtime.damageMeter = createEmptyDamageMeter('session');
     this.runtime.playerHp = this.stats.maxHp;
     this.runtime.enemies = spawnWave(1, false, this.save);
     this.runtime.bossTimer = BOSS_TIME_LIMIT;

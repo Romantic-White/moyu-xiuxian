@@ -8,6 +8,7 @@ import {
   ACTIVE_SKILL_ORDER,
   BASE_BAG_CAPACITY,
   CLASSIC_REALM_LEVEL_CAP,
+  ELEMENT_ROOT_ORDER,
   GEAR_SETS,
   GEAR_SET_ORDER,
   getMaxActivePets,
@@ -35,8 +36,10 @@ import type {
   ActiveVowState,
   ArtifactInscriptionId,
   AutoSalvageConfig,
+  BuildLoadoutSlot,
   CaveAbodeSave,
   DaoHeartId,
+  ElementRootId,
   EquipSlot,
   ExpeditionSlotState,
   GearSetId,
@@ -242,6 +245,8 @@ export function createInitialSave(): SaveData {
     cave: createDefaultCaveAbode(),
     activeVow: null,
     completedVows: [],
+    buildLoadouts: [null, null, null],
+    activeBuildSlot: null,
     numberFormat: 'zh',
     lastSavedAt: now,
     createdAt: now,
@@ -805,6 +810,75 @@ function sanitizeSave(raw: unknown): SaveData {
     }
   }
 
+  const defaultLoadoutSlotNames = [
+    '方案一·冲层爆发',
+    '方案二·破盾攻坚',
+    '方案三·挂机刷宝',
+  ] as const;
+  const validRootSet = new Set<string>(ELEMENT_ROOT_ORDER);
+  const rawLoadouts = Array.isArray(obj.buildLoadouts) ? obj.buildLoadouts : [];
+  const buildLoadouts: Array<BuildLoadoutSlot | null> = [0, 1, 2].map((idx) => {
+    const rawSlot = rawLoadouts[idx];
+    if (!rawSlot || typeof rawSlot !== 'object') return null;
+    const s = rawSlot as Partial<BuildLoadoutSlot>;
+    const rawName = typeof s.name === 'string' ? s.name.trim().slice(0, 12) : '';
+    const slotSkills: ActiveSkillId[] = [];
+    if (Array.isArray(s.equippedSkills)) {
+      for (const id of s.equippedSkills) {
+        if (typeof id === 'string' && validActiveSet.has(id) && !slotSkills.includes(id as ActiveSkillId)) {
+          slotSkills.push(id as ActiveSkillId);
+        }
+      }
+    }
+    const slotPets: PetId[] = [];
+    if (Array.isArray(s.activePets)) {
+      for (const pid of s.activePets) {
+        if (typeof pid === 'string' && validPetSet.has(pid) && !slotPets.includes(pid as PetId)) {
+          slotPets.push(pid as PetId);
+        }
+      }
+    }
+    const slotInscriptions: ArtifactInscriptionId[] = [];
+    if (Array.isArray(s.inscriptions)) {
+      for (const iid of s.inscriptions) {
+        if (isValidInscriptionId(iid) && !slotInscriptions.includes(iid)) {
+          slotInscriptions.push(iid);
+        }
+      }
+    }
+    const rawSavedAt = Number(s.savedAt);
+    const savedAt =
+      Number.isFinite(rawSavedAt) && rawSavedAt > 0 ? Math.min(Math.floor(rawSavedAt), now) : now;
+    return {
+      name: rawName || defaultLoadoutSlotNames[idx],
+      daoHeart: isValidDaoHeart(s.daoHeart) ? s.daoHeart : 'none',
+      equippedSkills: slotSkills,
+      activePets: slotPets,
+      mainRoot:
+        typeof s.mainRoot === 'string' && validRootSet.has(s.mainRoot)
+          ? (s.mainRoot as ElementRootId)
+          : 'metal',
+      loadoutPreset: isValidLoadoutPreset(s.loadoutPreset) ? s.loadoutPreset : 'balanced',
+      natalArtifactId: isValidNatalArtifactId(s.natalArtifactId)
+        ? s.natalArtifactId
+        : defaultArt.id,
+      inscriptions: slotInscriptions,
+      caveArrayFocus: isValidCaveArrayFocus(s.caveArrayFocus)
+        ? s.caveArrayFocus
+        : defaultCave.arrayFocus,
+      savedAt,
+    };
+  });
+  const rawActiveBuildSlot = obj.activeBuildSlot;
+  const activeBuildSlot: number | null =
+    typeof rawActiveBuildSlot === 'number' &&
+    Number.isInteger(rawActiveBuildSlot) &&
+    rawActiveBuildSlot >= 0 &&
+    rawActiveBuildSlot <= 2 &&
+    buildLoadouts[rawActiveBuildSlot] !== null
+      ? rawActiveBuildSlot
+      : null;
+
   const rawDaoName = typeof obj.daoName === 'string' ? obj.daoName.trim().slice(0, 24) : '';
   const daoName = rawDaoName.length > 0 ? rawDaoName : fresh.daoName;
   const rawCreatedAt = Number(obj.createdAt);
@@ -878,6 +952,8 @@ function sanitizeSave(raw: unknown): SaveData {
     cave,
     activeVow,
     completedVows,
+    buildLoadouts,
+    activeBuildSlot,
     createdAt,
   };
 
