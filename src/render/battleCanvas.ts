@@ -330,6 +330,7 @@ interface AmbientMote {
   drift: number;
   size: number;
   phase: number;
+  layer: 0 | 1;
 }
 
 const FONT_SERIF = '"Noto Serif SC", "Songti SC", "PingFang SC", "Microsoft YaHei", serif';
@@ -378,11 +379,16 @@ export class BattleCanvas {
   private artifactBurstFlash = 0;
   private immortalPillarTimer = 0;
   private encounterGlintTimer = 0;
+  private tribulationStormTimer = 0;
+  private tribulationStormDuration = 2.2;
+  private tribulationBoltAccum = 0;
+  private tribulationLabel = '';
   private lastBossId: number | null = null;
   private bossBanner: BossEntranceBanner | null = null;
   private slotSnapshots: Array<EnemySlotSnapshot | null> = [null, null, null, null];
   private vignetteGrad: CanvasGradient | null = null;
   private groundShadowGrad: CanvasGradient | null = null;
+  private heartDemonSpriteCache = new Map<string, HTMLCanvasElement>();
 
   private texts: FloatingText[] = [];
   private particles: Particle[] = [];
@@ -429,6 +435,7 @@ export class BattleCanvas {
         drift: 0.5 + Math.random() * 1.2,
         size: 1.2 + Math.random() * 2.2,
         phase: Math.random() * Math.PI * 2,
+        layer: (i % 2) as 0 | 1,
       });
     }
 
@@ -941,6 +948,116 @@ export class BattleCanvas {
       });
     }
     this.bolts.push({ points: pts, color, life: 0, maxLife: 0.36 });
+  }
+
+  private hasTribulationWard(): boolean {
+    return (this.engine.save.tempBuffs ?? []).some((b) => (b.tribulationRateBonus ?? 0) > 0);
+  }
+
+  private createTribulationBolt(
+    x1: number,
+    y1: number,
+    x2: number,
+    y2: number,
+    color: string,
+    jitterScale = 34,
+    maxLife = 0.34
+  ): void {
+    if (this.isPowerSaver()) return;
+    if (this.bolts.length >= (this.isMobile ? 12 : 20)) {
+      this.bolts.splice(0, this.bolts.length - (this.isMobile ? 10 : 16));
+    }
+    const pts: Array<{ x: number; y: number }> = [];
+    const segs = 8;
+    for (let i = 0; i <= segs; i += 1) {
+      const t = i / segs;
+      const envelope = Math.sin(t * Math.PI);
+      const jitter = i === 0 || i === segs ? 0 : (Math.random() - 0.5) * jitterScale * (0.45 + envelope * 0.75);
+      pts.push({
+        x: x1 + (x2 - x1) * t + jitter,
+        y: y1 + (y2 - y1) * t + (i === 0 || i === segs ? 0 : (Math.random() - 0.5) * 6),
+      });
+    }
+    this.bolts.push({ points: pts, color, life: 0, maxLife });
+  }
+
+  /** V0.9 九重紫霄天劫单道落雷：紫金双股雷龙自劫云门轰落（持渡劫符时触发八卦太极盾偏折） */
+  private spawnTribulationStrike(): void {
+    if (this.isPowerSaver()) return;
+    const p = this.getPlayerAnchor();
+    const st = this.getStageScale();
+    const hasWard = this.hasTribulationWard();
+    const skyY = Math.max(12, this.height * 0.11);
+    const startX = p.x + (Math.random() - 0.5) * 46 * st;
+    const strikeX = p.x + (Math.random() - 0.5) * 14 * st;
+    const shieldY = Math.max(36, p.y - 68 * st);
+    const strikeY = hasWard ? shieldY : p.y - 24 * st;
+
+    // 紫霄主雷 + 鎏金炽芯双雷并落
+    this.createTribulationBolt(startX, skyY, strikeX, strikeY, '#d89cff', 38 * st, 0.36);
+    this.createTribulationBolt(
+      startX + (Math.random() - 0.5) * 16 * st,
+      skyY,
+      strikeX + (Math.random() - 0.5) * 8 * st,
+      strikeY,
+      '#ffe48a',
+      24 * st,
+      0.3
+    );
+
+    if (hasWard) {
+      // 八卦太极盾偏折：向左右上方弹开两道碎金雷弧
+      this.createTribulationBolt(
+        strikeX,
+        shieldY,
+        p.x - (56 + Math.random() * 28) * st,
+        shieldY + (16 + Math.random() * 22) * st,
+        '#ffe48a',
+        18 * st,
+        0.24
+      );
+      this.createTribulationBolt(
+        strikeX,
+        shieldY,
+        p.x + (56 + Math.random() * 28) * st,
+        shieldY + (14 + Math.random() * 20) * st,
+        '#d89cff',
+        18 * st,
+        0.24
+      );
+    }
+
+    this.addCameraKick(0.22, (Math.random() - 0.5) * 3.8, 2.4, 0.32);
+
+    const maxRings = this.isMobile ? 10 : 22;
+    if (this.rings.length > maxRings - 2) {
+      this.rings.splice(0, this.rings.length - (maxRings - 2));
+    }
+    this.rings.push(
+      {
+        x: strikeX,
+        y: strikeY,
+        radius: 6,
+        maxRadius: (hasWard ? 68 : 94) * st,
+        color: '#ffe48a',
+        life: 0,
+        maxLife: 0.44,
+        isGround: hasWard,
+      },
+      {
+        x: strikeX,
+        y: hasWard ? shieldY : p.y + 14 * st,
+        radius: 8,
+        maxRadius: (hasWard ? 84 : 108) * st,
+        color: '#d89cff',
+        life: 0,
+        maxLife: 0.52,
+        isGround: true,
+      }
+    );
+
+    this.spawnAdditiveSparks(strikeX, strikeY, '#ffe48a', 9, 160, hasWard ? -40 : -26);
+    this.spawnAdditiveSparks(strikeX, strikeY, '#d89cff', 7, 140, -18);
   }
 
   private handleVisualEvent(ev: VisualEvent): void {
@@ -1783,6 +1900,28 @@ export class BattleCanvas {
         });
         break;
       }
+      case 'tribulation_storm': {
+        const dur = powerSaver ? 0.9 : 2.2;
+        this.tribulationStormTimer = dur;
+        this.tribulationStormDuration = dur;
+        this.tribulationBoltAccum = 0;
+        this.tribulationLabel = ev.label ?? '大境突破';
+        this.breakthroughFlash = 1;
+        this.shakeTrauma = powerSaver ? 0 : 0.9;
+        this.hitStopTimer = powerSaver ? 0 : 0.05;
+        if (!powerSaver) {
+          this.skyPortals.push({
+            x: p.x,
+            y: Math.max(18, this.height * 0.11),
+            radius: 56,
+            color: '#d89cff',
+            life: 0,
+            maxLife: dur,
+          });
+          this.spawnTribulationStrike();
+        }
+        break;
+      }
     }
   }
 
@@ -2147,6 +2286,19 @@ export class BattleCanvas {
     this.immortalPillarTimer = Math.max(0, this.immortalPillarTimer - simDt);
     this.encounterGlintTimer = Math.max(0, this.encounterGlintTimer - simDt);
 
+    if (this.tribulationStormTimer > 0) {
+      this.tribulationStormTimer = Math.max(0, this.tribulationStormTimer - simDt);
+      if (!powerSaver && this.tribulationStormTimer > 0) {
+        this.tribulationBoltAccum += simDt;
+        while (this.tribulationBoltAccum >= 0.22) {
+          this.tribulationBoltAccum -= 0.22;
+          this.spawnTribulationStrike();
+        }
+      } else if (this.tribulationStormTimer <= 0) {
+        this.tribulationBoltAccum = 0;
+      }
+    }
+
     for (let i = this.texts.length - 1; i >= 0; i -= 1) {
       const t = this.texts[i];
       t.life += simDt;
@@ -2391,45 +2543,7 @@ export class BattleCanvas {
     // 秘境专属像素天气 + 柔和上浮灵气微粒（省电模式跳过以极致降低每帧开销）
     if (!powerSaver) {
       this.drawSpiritMotes(theme, w, h);
-      const u = this.getArtPx();
-      for (const m of this.motes) {
-        const isFalling =
-          theme.weather === 'snow' || theme.weather === 'petals' || theme.weather === 'blood';
-        const yFrac = isFalling ? 1 - m.y : m.y;
-        const driftAmp = theme.weather === 'petals' ? 24 : theme.weather === 'snow' ? 18 : 14;
-        const mx = snapU((m.x * w + Math.sin(this.elapsed * m.drift + m.phase) * driftAmp + w) % w, u);
-        const my = snapU(yFrac * h, u);
-        const alpha = 0.28 + 0.36 * Math.sin(this.elapsed * 2 + m.phase);
-        ctx.globalAlpha = Math.max(0.12, alpha);
-
-        if (theme.weather === 'snow') {
-          ctx.fillStyle = '#e8f8ff';
-          ctx.fillRect(mx, my, u, u);
-          if (m.size > 2.4) ctx.fillRect(mx + u, my, u, u);
-        } else if (theme.weather === 'petals') {
-          ctx.fillStyle = theme.accent;
-          ctx.fillRect(mx, my, u * 2, u);
-          ctx.fillStyle = '#fff0f7';
-          ctx.fillRect(mx + u, my + u, u, u);
-        } else if (theme.weather === 'blood') {
-          ctx.fillStyle = '#ff4868';
-          ctx.fillRect(mx, my, u, u * 2);
-        } else if (theme.weather === 'bubbles') {
-          ctx.fillStyle = theme.accent;
-          ctx.fillRect(mx, my, u * 2, u * 2);
-          ctx.fillStyle = '#ffffff';
-          ctx.fillRect(mx, my, u, u);
-        } else if (theme.weather === 'embers') {
-          ctx.fillStyle = m.size > 2.3 ? '#ffe082' : theme.accent;
-          ctx.fillRect(mx, my, u, u);
-        } else if (m.size > 2.7 && Math.sin(this.elapsed * 3.5 + m.phase) > 0.35) {
-          drawPixelSparkU(ctx, mx, my, 1, u, theme.accent, '#ffffff');
-        } else {
-          ctx.fillStyle = theme.accent;
-          ctx.fillRect(mx, my, u, u);
-        }
-      }
-      ctx.globalAlpha = 1;
+      this.drawWeatherParticles(theme, w, h);
     }
 
     this.drawCultivator(powerSaver);
@@ -2509,6 +2623,11 @@ export class BattleCanvas {
       this.drawBossEntranceBanner(w, h, powerSaver);
     }
 
+    // V0.9 九重紫霄天劫书法卷轴横幅
+    if (this.tribulationStormTimer > 0) {
+      this.drawTribulationBanner(w, h, powerSaver);
+    }
+
     // 分车道防重叠飘字（伤害弧线 / 右上角奖励带 / 状态提示）
     this.drawFloatingTexts();
 
@@ -2543,6 +2662,223 @@ export class BattleCanvas {
         drawSize
       );
     }
+    ctx.restore();
+  }
+
+  /** V0.9 七大秘境纵深像素天气微粒（复用预分配 motes 池，零逐帧数组分配） */
+  private drawWeatherParticles(
+    theme: ReturnType<typeof getSecretRealmTheme>,
+    w: number,
+    h: number
+  ): void {
+    const ctx = this.ctx;
+    const u = this.getArtPx();
+    const t = this.elapsed;
+    const weather = theme.weather;
+
+    ctx.save();
+
+    if (weather === 'lightning') {
+      // 远空紫蓝雷云微闪 + 节制柔和的远景云层片闪（alpha <= 0.08）
+      const c1 = t % 4.6;
+      const c2 = (t + 2.1) % 7.4;
+      const f1 = c1 < 0.2 ? Math.max(0, Math.sin((c1 / 0.2) * Math.PI * 2)) : 0;
+      const f2 = c2 < 0.16 ? Math.sin((c2 / 0.16) * Math.PI) * 0.85 : 0;
+      const flashStrength = Math.max(f1, f2);
+      if (flashStrength > 0.02) {
+        const sheetAlpha = Math.min(0.08, flashStrength * 0.075);
+        ctx.fillStyle = `rgba(148, 174, 255, ${sheetAlpha.toFixed(4)})`;
+        ctx.fillRect(0, 0, w, h);
+      }
+
+      const cloudGlow = getSoftGlowStamp('#9eb8ff');
+      const violetGlow = getSoftGlowStamp('#c79eff');
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      for (let i = 0; i < 3; i += 1) {
+        const glintPulse = 0.5 + 0.5 * Math.sin(t * (1.7 + i * 0.65) + i * 2.4);
+        const boost = flashStrength * 0.22;
+        const cx = w * (0.18 + i * 0.32) + Math.sin(t * 0.45 + i) * 14;
+        const cy = h * (0.09 + (i % 2) * 0.07);
+        const gw = (54 + i * 16) * (0.9 + glintPulse * 0.22);
+        const gh = (22 + i * 5) * (0.9 + glintPulse * 0.18);
+        ctx.globalAlpha = Math.min(0.32, 0.06 + glintPulse * 0.08 + boost);
+        ctx.drawImage(i === 1 ? violetGlow : cloudGlow, cx - gw * 0.5, cy - gh * 0.5, gw, gh);
+        if (flashStrength > 0.42 && (i === 1 || (i === 0 && f1 > 0.5))) {
+          ctx.globalAlpha = Math.min(0.55, flashStrength * 0.52);
+          const bx = snapU(cx, u);
+          const by = snapU(cy, u);
+          drawPixelLineU(ctx, bx, by, bx + 5 * u, by + 4 * u, u, 1, '#dbe8ff');
+          drawPixelLineU(ctx, bx + 5 * u, by + 4 * u, bx + 2 * u, by + 9 * u, u, 1, '#c79eff');
+        }
+      }
+      ctx.restore();
+    }
+
+    const emberGlow = weather === 'embers' ? getSoftGlowStamp('#ff8a3d') : null;
+
+    for (let i = 0; i < this.motes.length; i += 1) {
+      const m = this.motes[i];
+      const near = m.layer === 1;
+
+      if (weather === 'snow') {
+        const yFrac = 1 - m.y;
+        const swayAmp = near ? 24 : 13;
+        const mx = snapU(((m.x * w + Math.sin(t * m.drift * 0.95 + m.phase) * swayAmp) % w + w) % w, u);
+        const my = snapU(yFrac * h, u);
+        const tw = 0.5 + 0.5 * Math.sin(t * 2.1 + m.phase);
+        if (near) {
+          ctx.globalAlpha = 0.44 + tw * 0.36;
+          ctx.fillStyle = '#f2fbff';
+          if (m.size > 2.4) {
+            // 精致像素雪花十字
+            ctx.fillRect(mx, my - u, u, u * 3);
+            ctx.fillRect(mx - u, my, u * 3, u);
+            ctx.fillStyle = '#bfe6ff';
+            ctx.fillRect(mx, my, u, u);
+          } else {
+            ctx.fillRect(mx, my, u * 2, u * 2);
+            ctx.fillStyle = '#d4f0ff';
+            ctx.fillRect(mx + u, my + u, u, u);
+          }
+        } else {
+          ctx.globalAlpha = 0.22 + tw * 0.24;
+          ctx.fillStyle = '#a8dcff';
+          ctx.fillRect(mx, my, u, u);
+        }
+      } else if (weather === 'embers') {
+        // 缓起渐速上浮的炽橙鎏金余烬火星
+        const prog = Math.max(0, Math.min(1, 1 - m.y));
+        const easedY = 1 - (0.45 * prog + 0.55 * prog * prog);
+        const curl = Math.sin(t * m.drift * 1.65 + m.phase) * (9 + prog * 17);
+        const mx = snapU(((m.x * w + curl) % w + w) % w, u);
+        const my = snapU(easedY * h, u);
+        const fade = Math.sin(prog * Math.PI);
+        const flicker = 0.7 + 0.3 * Math.sin(t * 9.5 + m.phase);
+        const alpha = Math.max(0.08, fade * (near ? 0.92 : 0.58) * flicker);
+        if (near && emberGlow) {
+          ctx.save();
+          ctx.globalCompositeOperation = 'lighter';
+          ctx.globalAlpha = alpha * 0.48;
+          const gSz = u * 7;
+          ctx.drawImage(emberGlow, mx - gSz * 0.5, my - gSz * 0.5, gSz, gSz);
+          ctx.restore();
+        }
+        ctx.globalAlpha = alpha;
+        ctx.fillStyle = near ? '#ff9938' : '#e65a28';
+        ctx.fillRect(mx, my + u, u, u);
+        ctx.fillStyle = m.size > 2.2 ? '#fff0a6' : '#ffb84d';
+        ctx.fillRect(mx, my, u, u);
+      } else if (weather === 'blood') {
+        // 细密斜落猩红血雾雨丝
+        const yFrac = 1 - m.y;
+        const slantSpan = near ? 92 : 58;
+        const mx = snapU(((m.x * w - yFrac * slantSpan) % w + w) % w, u);
+        const my = snapU(yFrac * h, u);
+        ctx.globalAlpha = near ? 0.52 : 0.26;
+        ctx.fillStyle = near ? '#b81a3e' : '#8a1430';
+        ctx.fillRect(mx + u, my - u * 2, u, u);
+        ctx.fillStyle = near ? '#e62e53' : '#b81d40';
+        ctx.fillRect(mx + u, my - u, u, u);
+        ctx.fillRect(mx, my, u, u * 2);
+        if (near) {
+          ctx.fillStyle = '#ff6b86';
+          ctx.fillRect(mx, my + u * 2, u, u);
+        }
+      } else if (weather === 'bubbles') {
+        // 轻盈上浮半透碧蓝水灵珠 + 左上高光点
+        const yFrac = m.y;
+        const swayAmp = near ? 15 : 9;
+        const mx = snapU(((m.x * w + Math.sin(t * m.drift * 1.1 + m.phase) * swayAmp) % w + w) % w, u);
+        const my = snapU(yFrac * h, u);
+        const edgeFade = Math.sin(Math.max(0, Math.min(1, yFrac)) * Math.PI);
+        const alpha = Math.max(0.08, edgeFade * (near ? 0.72 : 0.42));
+        const r = (near ? 2.5 : 1.6) * u;
+        ctx.globalAlpha = alpha * 0.34;
+        ctx.fillStyle = '#70ebff';
+        ctx.beginPath();
+        ctx.arc(mx, my, r, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.globalAlpha = alpha;
+        ctx.strokeStyle = near ? '#9ef6ff' : theme.accent;
+        ctx.lineWidth = Math.max(1, u * 0.75);
+        ctx.beginPath();
+        ctx.arc(mx, my, r, 0, Math.PI * 2);
+        ctx.stroke();
+        // 左上角锐利纯白高光像素点
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(snapU(mx - r * 0.42, u), snapU(my - r * 0.42, u), u, u);
+      } else if (weather === 'void') {
+        // 缓慢漂移的紫青星尘拖痕与十字微星
+        const driftX = t * (near ? 9 : 4.5);
+        const mx = snapU(((m.x * w + driftX) % w + w) % w, u);
+        const my = snapU(m.y * h, u);
+        const tw = 0.5 + 0.5 * Math.sin(t * 2.6 + m.phase);
+        const isCyan = i % 3 === 0;
+        const col = isCyan ? '#6ef2ff' : '#c48cff';
+        if (m.size > 2.2) {
+          ctx.globalAlpha = 0.32 + tw * 0.56;
+          drawPixelSparkU(ctx, mx, my, 1, u, col, '#ffffff');
+        } else {
+          ctx.globalAlpha = (near ? 0.46 : 0.26) * (0.6 + tw * 0.4);
+          ctx.fillStyle = isCyan ? '#3cb8d4' : '#7b4cc4';
+          ctx.fillRect(mx - u * 3, my, u * 2, u);
+          ctx.fillStyle = col;
+          ctx.fillRect(mx - u, my, u * 2, u);
+          ctx.fillStyle = '#f5ecff';
+          ctx.fillRect(mx + u, my, u, u);
+        }
+      } else if (weather === 'petals') {
+        // 玫瑰粉与暖金双色轻舞落樱花瓣
+        const yFrac = 1 - m.y;
+        const flutterX =
+          Math.sin(t * m.drift * 1.35 + m.phase) * (near ? 28 : 16) +
+          Math.cos(t * 2.7 + m.phase) * (near ? 7 : 4);
+        const mx = snapU(((m.x * w + flutterX) % w + w) % w, u);
+        const my = snapU(yFrac * h, u);
+        const tumble = Math.sin(t * 3.8 + m.phase);
+        const isGold = i % 3 === 0;
+        const bodyCol = isGold ? '#ffd678' : '#ff8fb8';
+        const tipCol = isGold ? '#fff4cc' : '#ffe0ec';
+        ctx.globalAlpha = (near ? 0.82 : 0.48) * (0.78 + 0.22 * Math.abs(tumble));
+        if (tumble >= 0) {
+          ctx.fillStyle = bodyCol;
+          ctx.fillRect(mx, my, u * 2, u);
+          ctx.fillStyle = tipCol;
+          ctx.fillRect(mx + u, my + u, u, u);
+        } else {
+          ctx.fillStyle = bodyCol;
+          ctx.fillRect(mx, my, u, u * 2);
+          ctx.fillStyle = tipCol;
+          ctx.fillRect(mx - u, my + u, u, u);
+        }
+      } else if (weather === 'lightning') {
+        // 雷域浮空游离紫蓝电尘
+        const mx = snapU(((m.x * w + Math.sin(t * m.drift * 1.5 + m.phase) * 16) % w + w) % w, u);
+        const my = snapU(m.y * h, u);
+        const tw = 0.5 + 0.5 * Math.sin(t * 5.2 + m.phase);
+        ctx.globalAlpha = (near ? 0.56 : 0.3) * (0.55 + tw * 0.45);
+        if (m.size > 2.5 && tw > 0.65) {
+          drawPixelSparkU(ctx, mx, my, 1, u, '#a8c8ff', '#ffffff');
+        } else {
+          ctx.fillStyle = i % 2 === 0 ? '#a8dcff' : '#d0a8ff';
+          ctx.fillRect(mx, my, u, u);
+        }
+      } else {
+        // 默认秘境灵尘
+        const mx = snapU(((m.x * w + Math.sin(t * m.drift + m.phase) * 14) % w + w) % w, u);
+        const my = snapU(m.y * h, u);
+        const alpha = 0.28 + 0.36 * Math.sin(t * 2 + m.phase);
+        ctx.globalAlpha = Math.max(0.12, alpha);
+        if (m.size > 2.7 && Math.sin(t * 3.5 + m.phase) > 0.35) {
+          drawPixelSparkU(ctx, mx, my, 1, u, theme.accent, '#ffffff');
+        } else {
+          ctx.fillStyle = theme.accent;
+          ctx.fillRect(mx, my, u, u);
+        }
+      }
+    }
+
     ctx.restore();
   }
 
@@ -2722,6 +3058,282 @@ export class BattleCanvas {
     }
 
     ctx.restore();
+  }
+
+  /** V0.9 九重紫霄天劫书法卷轴横幅（上舞台居中，兼顾桌面/移动/矮横屏与省电模式） */
+  private drawTribulationBanner(w: number, h: number, powerSaver: boolean): void {
+    const rem = this.tribulationStormTimer;
+    if (rem <= 0) return;
+    const dur = Math.max(0.4, this.tribulationStormDuration);
+    const elapsedStorm = dur - rem;
+    const enterT = Math.min(1, elapsedStorm / 0.16);
+    const exitT = rem < 0.32 ? rem / 0.32 : 1;
+    const env = Math.max(0, Math.min(1, enterT * exitT));
+    if (env <= 0.01) return;
+
+    const ctx = this.ctx;
+    const isShort = h < 165;
+    const easeOut = 1 - Math.pow(1 - enterT, 3);
+    const bannerW = Math.min(isShort ? 330 : 440, w * 0.9) * (0.72 + easeOut * 0.28);
+    const bannerH = isShort ? 28 : this.isMobile ? 36 : 42;
+    const cx = w * 0.5;
+    const cy = isShort
+      ? Math.max(bannerH * 0.5 + 5, Math.min(h * 0.22, 30))
+      : Math.max(36, h * 0.15);
+    const left = cx - bannerW * 0.5;
+    const top = cy - bannerH * 0.5;
+
+    ctx.save();
+    ctx.globalAlpha = env;
+
+    // 紫墨渐隐天劫书法卷轴底带
+    const ribbon = ctx.createLinearGradient(left, cy, left + bannerW, cy);
+    ribbon.addColorStop(0, 'rgba(14, 7, 24, 0)');
+    ribbon.addColorStop(0.14, 'rgba(24, 11, 42, 0.84)');
+    ribbon.addColorStop(0.5, 'rgba(30, 14, 52, 0.94)');
+    ribbon.addColorStop(0.86, 'rgba(24, 11, 42, 0.84)');
+    ribbon.addColorStop(1, 'rgba(14, 7, 24, 0)');
+    ctx.fillStyle = ribbon;
+    ctx.fillRect(left, top, bannerW, bannerH);
+
+    // 上下紫金双笔刷灵纹边线
+    const borderGrad = ctx.createLinearGradient(left, cy, left + bannerW, cy);
+    borderGrad.addColorStop(0, 'rgba(216, 156, 255, 0)');
+    borderGrad.addColorStop(0.18, 'rgba(216, 156, 255, 0.92)');
+    borderGrad.addColorStop(0.5, '#ffe48a');
+    borderGrad.addColorStop(0.82, 'rgba(216, 156, 255, 0.92)');
+    borderGrad.addColorStop(1, 'rgba(216, 156, 255, 0)');
+    ctx.fillStyle = borderGrad;
+    ctx.fillRect(left, top, bannerW, 1.8);
+    ctx.fillRect(left, top + bannerH - 1.8, bannerW, 1.8);
+
+    // 卷轴左右紫金菱印饰点
+    const capOff = bannerW * 0.41;
+    for (const sign of [-1, 1]) {
+      const dx = cx + sign * capOff;
+      ctx.fillStyle = '#ffe48a';
+      ctx.beginPath();
+      ctx.moveTo(dx, cy - 3.5);
+      ctx.lineTo(dx + 3.5, cy);
+      ctx.lineTo(dx, cy + 3.5);
+      ctx.lineTo(dx - 3.5, cy);
+      ctx.closePath();
+      ctx.fill();
+      if (!powerSaver) {
+        ctx.fillStyle = '#d89cff';
+        ctx.fillRect(dx - 1, cy - 1, 2, 2);
+      }
+    }
+
+    const bannerText = `⚡ 九重紫霄天劫 · ${this.tribulationLabel || '大境突破'}`;
+    const fontSize = isShort ? 12 : this.isMobile ? 14 : 16.5;
+    ctx.font = `800 ${fontSize}px ${FONT_SERIF}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.strokeStyle = 'rgba(10, 5, 18, 0.96)';
+    ctx.lineWidth = isShort ? 3 : 4;
+    ctx.lineJoin = 'round';
+    ctx.strokeText(bannerText, cx, cy);
+    ctx.fillStyle = '#ffe48a';
+    ctx.fillText(bannerText, cx, cy);
+
+    ctx.restore();
+  }
+
+  /** V0.9 渡劫符护体：修士头顶璀璨金光八卦太极护盾大阵（偏折紫霄天雷） */
+  private drawTribulationWardShield(
+    px: number,
+    py: number,
+    st: number,
+    u: number,
+    powerSaver: boolean
+  ): void {
+    const ctx = this.ctx;
+    const t = this.elapsed;
+    const cx = px;
+    const cy = Math.max(36, py - 68 * st);
+    const rx = 44 * st;
+    const ry = 14.5 * st;
+    const pulse = 0.5 + 0.5 * Math.sin(t * 10);
+
+    ctx.save();
+    if (powerSaver) {
+      ctx.strokeStyle = '#ffe48a';
+      ctx.lineWidth = Math.max(1.4, 1.8 * st);
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+      return;
+    }
+
+    // 璀璨金辉叠光底晕
+    const wardGlow = getSoftGlowStamp('#ffe48a');
+    const gw = rx * 2.75;
+    const gh = ry * 3.8;
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.globalAlpha = 0.34 + pulse * 0.22;
+    ctx.drawImage(wardGlow, cx - gw * 0.5, cy - gh * 0.5, gw, gh);
+    ctx.restore();
+
+    // 半透玄金八卦盘面 + 旋转八角外廓
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.scale(1, ry / rx);
+
+    const rot = t * 1.15;
+    ctx.rotate(rot);
+
+    ctx.fillStyle = 'rgba(255, 224, 128, 0.14)';
+    ctx.strokeStyle = '#ffe48a';
+    ctx.lineWidth = Math.max(1.6, 2.2 * st);
+    ctx.beginPath();
+    for (let i = 0; i < 8; i += 1) {
+      const a = (i * Math.PI) / 4 + Math.PI / 8;
+      const vx = Math.cos(a) * rx;
+      const vy = Math.sin(a) * rx;
+      if (i === 0) ctx.moveTo(vx, vy);
+      else ctx.lineTo(vx, vy);
+    }
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // 内圈八卦卦爻（八方乾坤三爻金纹）
+    const innerR = rx * 0.62;
+    ctx.strokeStyle = '#fff5cc';
+    ctx.lineWidth = Math.max(1.1, 1.5 * st);
+    ctx.beginPath();
+    ctx.arc(0, 0, innerR, 0, Math.PI * 2);
+    ctx.stroke();
+
+    for (let i = 0; i < 8; i += 1) {
+      const a = (i * Math.PI) / 4;
+      ctx.save();
+      ctx.rotate(a);
+      for (let row = 0; row < 3; row += 1) {
+        const yBar = -(innerR + (row + 0.6) * (rx * 0.1));
+        const halfW = rx * 0.14;
+        const isBroken = ((i >> row) & 1) === 1;
+        ctx.fillStyle = row === 1 ? '#fff7d6' : '#ffd257';
+        if (isBroken) {
+          ctx.fillRect(-halfW, yBar, halfW * 0.72, Math.max(1.4, 1.8 * st));
+          ctx.fillRect(halfW * 0.28, yBar, halfW * 0.72, Math.max(1.4, 1.8 * st));
+        } else {
+          ctx.fillRect(-halfW, yBar, halfW * 2, Math.max(1.4, 1.8 * st));
+        }
+      }
+      ctx.restore();
+    }
+
+    // 中心逆旋太极阴阳鱼
+    ctx.rotate(-rot * 2.1);
+    const tjR = rx * 0.44;
+    ctx.fillStyle = 'rgba(255, 248, 214, 0.9)';
+    ctx.beginPath();
+    ctx.arc(0, 0, tjR, -Math.PI * 0.5, Math.PI * 0.5);
+    ctx.arc(0, tjR * 0.5, tjR * 0.5, Math.PI * 0.5, -Math.PI * 0.5, true);
+    ctx.arc(0, -tjR * 0.5, tjR * 0.5, Math.PI * 0.5, -Math.PI * 0.5, false);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.fillStyle = 'rgba(138, 76, 18, 0.85)';
+    ctx.beginPath();
+    ctx.arc(0, 0, tjR, Math.PI * 0.5, -Math.PI * 0.5);
+    ctx.arc(0, -tjR * 0.5, tjR * 0.5, -Math.PI * 0.5, Math.PI * 0.5, true);
+    ctx.arc(0, tjR * 0.5, tjR * 0.5, -Math.PI * 0.5, Math.PI * 0.5, false);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.fillStyle = '#7a400e';
+    ctx.beginPath();
+    ctx.arc(0, -tjR * 0.5, tjR * 0.14, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#fff9de';
+    ctx.beginPath();
+    ctx.arc(0, tjR * 0.5, tjR * 0.14, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    // 穹顶护体光弧与边缘流光星芒
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.globalAlpha = 0.62 + pulse * 0.28;
+    drawPixelEllipseRingU(ctx, cx, cy, rx * 1.12, ry * 1.12, u, '#ffe48a', -t * 2.2, true);
+    drawPixelSparkU(ctx, cx, cy, 2, u, '#ffe48a', '#ffffff');
+    drawPixelSparkU(ctx, cx - rx * 0.86, cy, 1, u, '#d89cff', '#fff8dc');
+    drawPixelSparkU(ctx, cx + rx * 0.86, cy, 1, u, '#d89cff', '#fff8dc');
+    ctx.restore();
+
+    ctx.restore();
+  }
+
+  /** V0.9 心魔镜像腐蚀缓存：将玩家当前道尊法相转换为暗紫幽影腐蚀精灵（零逐帧分配） */
+  private getHeartDemonCorruptedSprite(
+    spriteKey: string,
+    sourceImg: HTMLImageElement
+  ): HTMLCanvasElement | HTMLImageElement {
+    const cached = this.heartDemonSpriteCache.get(spriteKey);
+    if (cached) return cached;
+
+    if (this.heartDemonSpriteCache.size >= 8) {
+      const oldestKey = this.heartDemonSpriteCache.keys().next().value;
+      if (oldestKey !== undefined) this.heartDemonSpriteCache.delete(oldestKey);
+    }
+
+    const w = sourceImg.naturalWidth;
+    const h = sourceImg.naturalHeight;
+    if (w <= 0 || h <= 0) return sourceImg;
+
+    const off = document.createElement('canvas');
+    off.width = w;
+    off.height = h;
+    const octx = off.getContext('2d');
+    if (!octx) return sourceImg;
+
+    octx.imageSmoothingEnabled = false;
+    octx.drawImage(sourceImg, 0, 0);
+
+    try {
+      const imgData = octx.getImageData(0, 0, w, h);
+      const d = imgData.data;
+      for (let i = 0; i < d.length; i += 4) {
+        if (d[i + 3] < 20) continue;
+        const r = d[i];
+        const g = d[i + 1];
+        const b = d[i + 2];
+        const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+
+        if (lum < 0.15) {
+          // 保留深黑墨线，转为深渊紫墨描边
+          d[i] = 16;
+          d[i + 1] = 5;
+          d[i + 2] = 28;
+        } else if (lum > 0.74) {
+          // 高光转为幽紫绯红灵边，确保法相轮廓与细节辨识清晰
+          const hi = (lum - 0.74) / 0.26;
+          d[i] = Math.min(255, Math.round(142 + hi * 96));
+          d[i + 1] = Math.min(255, Math.round(48 + hi * 74));
+          d[i + 2] = Math.min(255, Math.round(202 + hi * 53));
+        } else {
+          // 主体衣袍与灵器转为暗紫魔化色调，暖色局部渗出猩红戾气
+          const warm = r > b + 18 ? Math.min(34, (r - b) * 0.28) : 0;
+          d[i] = Math.min(255, Math.round(32 + lum * 108 + warm));
+          d[i + 1] = Math.min(255, Math.round(10 + lum * 34));
+          d[i + 2] = Math.min(255, Math.round(54 + lum * 148));
+        }
+      }
+      octx.putImageData(imgData, 0, 0);
+    } catch {
+      // 跨域或特殊环境回退：纯暗紫剪影叠罩
+      octx.globalCompositeOperation = 'source-atop';
+      octx.fillStyle = 'rgba(46, 12, 78, 0.78)';
+      octx.fillRect(0, 0, w, h);
+    }
+
+    this.heartDemonSpriteCache.set(spriteKey, off);
+    return off;
   }
 
   /** 分车道防重叠飘字绘制（含弹性 pop-in 缩放与清晰墨色描边） */
@@ -4177,24 +4789,77 @@ export class BattleCanvas {
     const isMistActive = (enemy.mistActiveTimer ?? 0) > 0;
     const hasHeartDemon = Boolean(enemy.traits?.includes('heart_demon'));
 
-    // V0.7 妖王词缀底层光环：心魔幻象紫红脉动外环（位于妖王身后）
+    // V0.9 心魔镜像底层光环：暗紫幽影气场 + 逆向旋转紫绯双剑环阵（位于镜像身后）
     if (hasHeartDemon) {
       if (powerSaver) {
-        drawPixelCircleU(ctx, 0, -4, 46, 1.5, 'rgba(208, 92, 184, 0.56)', true);
+        drawPixelCircleU(ctx, 0, -6, 46, 1.5, 'rgba(186, 78, 224, 0.64)', true);
+        drawPixelCircleU(ctx, 0, -6, 38, 1.5, 'rgba(255, 59, 107, 0.5)', false);
       } else {
-        const hdPulse = 0.5 + 0.5 * Math.sin(this.elapsed * 3.6 + slot);
-        const hdGlow = getSoftGlowStamp('#b8459e');
-        const hdSz = 96 + hdPulse * 14;
+        const hdPulse = 0.5 + 0.5 * Math.sin(this.elapsed * 3.8 + slot);
+        const hdGlow = getSoftGlowStamp('#8b22a6');
+        const hdCrimson = getSoftGlowStamp('#dc2658');
+        const hdSz = 104 + hdPulse * 14;
         ctx.save();
         ctx.globalCompositeOperation = 'lighter';
-        ctx.globalAlpha = 0.2 + hdPulse * 0.16;
-        ctx.drawImage(hdGlow, -hdSz * 0.5, -4 - hdSz * 0.5, hdSz, hdSz);
+        ctx.globalAlpha = 0.24 + hdPulse * 0.16;
+        ctx.drawImage(hdGlow, -hdSz * 0.5, -8 - hdSz * 0.5, hdSz, hdSz);
+        ctx.globalAlpha = 0.14 + hdPulse * 0.12;
+        ctx.drawImage(hdCrimson, -hdSz * 0.36, -8 - hdSz * 0.36, hdSz * 0.72, hdSz * 0.72);
         ctx.restore();
+
+        // 逆向旋转紫红双魂环
         ctx.save();
-        ctx.globalAlpha = 0.48 + hdPulse * 0.26;
-        drawPixelEllipseRingU(ctx, 0, -4, 46 + hdPulse * 2, 46 + hdPulse * 2, 1.5, '#ff70a6', -this.elapsed * 0.7, true);
-        ctx.globalAlpha = 0.34 + hdPulse * 0.18;
-        drawPixelEllipseRingU(ctx, 0, -4, 42, 42, 1.5, '#a855f7', this.elapsed * 0.55, false);
+        ctx.globalAlpha = 0.62 + hdPulse * 0.26;
+        drawPixelEllipseRingU(
+          ctx,
+          0,
+          -8,
+          47 + hdPulse * 2,
+          47 + hdPulse * 2,
+          1.5,
+          '#ff3b6b',
+          -this.elapsed * 1.15,
+          true
+        );
+        ctx.globalAlpha = 0.48 + hdPulse * 0.22;
+        drawPixelEllipseRingU(ctx, 0, -8, 39, 39, 1.5, '#b855ff', this.elapsed * 1.55, false);
+
+        // 4 柄逆旋暗紫猩红魔剑环伺背后
+        const swordOrbitR = 43 + hdPulse * 1.8;
+        for (let i = 0; i < 4; i += 1) {
+          const ang = -this.elapsed * 1.35 + (i * Math.PI) / 2;
+          const sx = Math.cos(ang) * swordOrbitR;
+          const sy = -8 + Math.sin(ang) * swordOrbitR * 0.88;
+          ctx.save();
+          ctx.translate(sx, sy);
+          ctx.rotate(ang + Math.PI * 0.5);
+          ctx.globalAlpha = 0.86;
+          // 暗墨魔刃轮廓
+          ctx.fillStyle = '#14051f';
+          ctx.beginPath();
+          ctx.moveTo(0, -10);
+          ctx.lineTo(2.8, -2);
+          ctx.lineTo(2.0, 5);
+          ctx.lineTo(-2.0, 5);
+          ctx.lineTo(-2.8, -2);
+          ctx.closePath();
+          ctx.fill();
+          // 紫绯剑锋 + 亮紫血脊
+          ctx.fillStyle = i % 2 === 0 ? '#d946ef' : '#ff3b6b';
+          ctx.beginPath();
+          ctx.moveTo(0, -8.5);
+          ctx.lineTo(1.8, -1.8);
+          ctx.lineTo(1.2, 4.2);
+          ctx.lineTo(-1.2, 4.2);
+          ctx.lineTo(-1.8, -1.8);
+          ctx.closePath();
+          ctx.fill();
+          ctx.fillStyle = '#ffd6f5';
+          ctx.fillRect(-0.5, -7.2, 1.0, 9.8);
+          ctx.fillStyle = '#ff3b6b';
+          ctx.fillRect(-3.0, 4.0, 6.0, 1.4);
+          ctx.restore();
+        }
         ctx.restore();
       }
     }
@@ -4267,13 +4932,94 @@ export class BattleCanvas {
     if (bodyScaleX !== 1 || bodyScaleY !== 1) ctx.scale(bodyScaleX, bodyScaleY);
     ctx.translate(0, -32);
 
-    const monsterImg = spriteBank.getVariant(
-      enemy.spriteId,
-      enemy.paletteHue ?? 0,
-      enemy.paletteSat ?? 1
-    );
+    const activePlayerSkin = hasHeartDemon ? getPlayerSkin(this.engine.save.activeSkin) : null;
+    const activePlayerSprite = activePlayerSkin
+      ? spriteBank.getSprite(activePlayerSkin.spriteKey)
+      : null;
+    const heartDemonMirrorImg = hasHeartDemon
+      ? (activePlayerSprite ?? spriteBank.getSprite('player'))
+      : null;
+    const heartDemonMirrorKey = activePlayerSprite && activePlayerSkin ? activePlayerSkin.spriteKey : 'player';
 
-    if (monsterImg) {
+    const monsterImg = heartDemonMirrorImg
+      ? null
+      : spriteBank.getVariant(
+          enemy.spriteId,
+          enemy.paletteHue ?? 0,
+          enemy.paletteSat ?? 1
+        );
+
+    if (heartDemonMirrorImg) {
+      // V0.9 心魔镜像：水平翻转玩家当前道尊法相 + 暗紫幽影腐蚀 + 幽影残像 + 猩红双瞳
+      const baseSize = 88;
+      const mx = Math.round(-baseSize / 2);
+      const my = Math.round(32 - baseSize);
+      const corruptedImg = this.getHeartDemonCorruptedSprite(heartDemonMirrorKey, heartDemonMirrorImg);
+
+      ctx.save();
+      ctx.scale(-1, 1);
+      ctx.imageSmoothingEnabled = false;
+
+      // 暗紫幽影错位残像（!powerSaver）
+      if (!powerSaver) {
+        const ghostShift = Math.sin(this.elapsed * 5.2 + slot) * 3.2;
+        ctx.globalAlpha = 0.28 * mistBodyAlpha;
+        ctx.drawImage(corruptedImg, mx + ghostShift, my - 1, baseSize, baseSize);
+        ctx.globalAlpha = 0.18 * mistBodyAlpha;
+        ctx.drawImage(corruptedImg, mx - ghostShift * 0.8, my + 1, baseSize, baseSize);
+      }
+
+      // 主暗紫腐蚀镜像
+      ctx.globalAlpha = mistBodyAlpha;
+      ctx.drawImage(corruptedImg, mx, my, baseSize, baseSize);
+
+      // 受击纯白高光反馈
+      const flashVal = this.enemyFlash[slot];
+      if (flashVal > 0.28) {
+        const flash = spriteBank.getFlashSilhouette(heartDemonMirrorKey);
+        if (flash) {
+          ctx.globalAlpha =
+            (flashVal > 0.35 ? Math.min(0.92, flashVal * 1.1) : flashVal * 0.7) * mistBodyAlpha;
+          ctx.drawImage(flash, mx, my, baseSize, baseSize);
+          if (!powerSaver && flashVal > 0.65) {
+            ctx.globalCompositeOperation = 'lighter';
+            ctx.globalAlpha = (flashVal - 0.65) * 1.15;
+            ctx.drawImage(flash, mx, my, baseSize, baseSize);
+          }
+        }
+      }
+
+      // 两枚燃烧猩红像素魔瞳（坐标位于翻转后的法相面庞眼部）
+      const eyeY = -38.5;
+      const eyeLeftX = 0.5;
+      const eyeRightX = 4.5;
+      if (!powerSaver) {
+        const eyeGlow = getSoftGlowStamp('#ff1e44');
+        const eyePulse = 0.78 + 0.22 * Math.sin(this.elapsed * 8.5 + slot);
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.globalAlpha = 0.72 * eyePulse * mistBodyAlpha;
+        ctx.drawImage(eyeGlow, eyeLeftX - 5, eyeY - 5, 11, 11);
+        ctx.drawImage(eyeGlow, eyeRightX - 5, eyeY - 5, 11, 11);
+        ctx.restore();
+      }
+      ctx.globalAlpha = mistBodyAlpha;
+      ctx.fillStyle = '#ff1f44';
+      ctx.fillRect(eyeLeftX - 1, eyeY - 0.8, 2.2, 1.8);
+      ctx.fillRect(eyeRightX - 1, eyeY - 0.8, 2.2, 1.8);
+      ctx.fillStyle = '#ffe0e8';
+      ctx.fillRect(eyeLeftX - 0.3, eyeY - 0.4, 1.0, 1.0);
+      ctx.fillRect(eyeRightX - 0.3, eyeY - 0.4, 1.0, 1.0);
+      if (!powerSaver) {
+        // 眼尾逸散绯红魔焰尾芒（向后飘曳）
+        const wispLen = 2.5 + Math.sin(this.elapsed * 11 + slot) * 1.2;
+        ctx.globalAlpha = 0.68 * mistBodyAlpha;
+        ctx.fillStyle = '#ff3b6b';
+        ctx.fillRect(eyeLeftX - 1 - wispLen, eyeY - 0.4, wispLen, 1.0);
+      }
+
+      ctx.restore();
+    } else if (monsterImg) {
       const baseSize = 84;
       const mx = Math.round(-baseSize / 2);
       const my = Math.round(32 - baseSize);
@@ -4956,7 +5702,11 @@ export class BattleCanvas {
     const uFine = getFineArtPixelSize(st);
 
     if (powerSaver) {
-      // 省电模式仅绘制基础弧斩与皮肤专属轻量普攻反馈，跳过所有重型粒子、雷电、火柱、剑雨、星阵与陨星
+      // 省电模式仅绘制基础弧斩、皮肤专属轻量普攻反馈与渡劫护盾简轮廓，跳过所有重型粒子、雷电、火柱、剑雨、星阵与陨星
+      if (this.tribulationStormTimer > 0 && this.hasTribulationWard()) {
+        const pAnchor = this.getPlayerAnchor();
+        this.drawTribulationWardShield(pAnchor.x, pAnchor.y, st, u, true);
+      }
       for (const imp of this.basicImpacts) {
         this.drawBasicImpact(imp, st, uFine, true);
       }
@@ -4968,6 +5718,32 @@ export class BattleCanvas {
         ctx.restore();
       }
       return;
+    }
+
+    // V0.9 九重紫霄天劫劫云压境与紫金天门光晕
+    if (this.tribulationStormTimer > 0) {
+      const dur = Math.max(0.4, this.tribulationStormDuration);
+      const rem = this.tribulationStormTimer;
+      const stormEnv = Math.min(1, (dur - rem) / 0.18) * Math.min(1, rem / 0.35);
+      if (stormEnv > 0.01) {
+        const pAnchor = this.getPlayerAnchor();
+        const skyY = Math.max(16, this.height * 0.11);
+        const cloudPulse = 0.5 + 0.5 * Math.sin(this.elapsed * 7.5);
+        ctx.save();
+        ctx.fillStyle = `rgba(18, 8, 34, ${(stormEnv * 0.26).toFixed(3)})`;
+        ctx.fillRect(0, 0, this.width, this.height * 0.52);
+
+        ctx.globalCompositeOperation = 'lighter';
+        const purpleCloud = getSoftGlowStamp('#b86bff');
+        const goldCloud = getSoftGlowStamp('#ffe48a');
+        const cw = (146 + cloudPulse * 24) * st;
+        const ch = (44 + cloudPulse * 8) * st;
+        ctx.globalAlpha = stormEnv * (0.48 + cloudPulse * 0.18);
+        ctx.drawImage(purpleCloud, pAnchor.x - cw * 0.5, skyY - ch * 0.5, cw, ch);
+        ctx.globalAlpha = stormEnv * (0.32 + cloudPulse * 0.22);
+        ctx.drawImage(goldCloud, pAnchor.x - cw * 0.3, skyY - ch * 0.32, cw * 0.6, ch * 0.64);
+        ctx.restore();
+      }
     }
 
     // 5 & 8. 1u 精细像素天空法阵门（万剑归宗 / 太虚星陨）
@@ -5179,6 +5955,12 @@ export class BattleCanvas {
       ctx.globalAlpha = Math.max(0, alpha);
       drawTaperedPixelArc(ctx, s.x, s.y, s.radius * st, s.angle, 0.92, uFine, s.color, '#ffffff');
       ctx.restore();
+    }
+
+    // V0.9 渡劫符八卦太极护盾大阵（九重紫霄天劫期间悬于修士头顶偏折天雷）
+    if (this.tribulationStormTimer > 0 && this.hasTribulationWard()) {
+      const pAnchor = this.getPlayerAnchor();
+      this.drawTribulationWardShield(pAnchor.x, pAnchor.y, st, u, false);
     }
 
     // 九霄引雷 / 渡劫天雷：additive 电光漫射 + 1u 精细分支像素闪电

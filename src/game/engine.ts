@@ -1,4 +1,4 @@
-import { formatDuration, formatMult, formatNum, setNumberFormatMode } from '../ui/format';
+import { formatDuration, formatModifier, formatMult, formatNum, setNumberFormatMode } from '../ui/format';
 import { evaluateAchievementsAndSkins, getPlayerSkin, PLAYER_SKINS } from './achievements';
 import { SoundSynth } from './audio';
 import {
@@ -78,7 +78,13 @@ import {
   TOWER_STAGES,
   type BulkMode,
 } from './data';
-import { createStarterWeapon, generateEquipment, getSalvageValue } from './loot';
+import {
+  createStarterWeapon,
+  generateEquipment,
+  getReforgeAffixCost,
+  getSalvageValue,
+  rollReforgedAffix,
+} from './loot';
 import {
   canAddWithinBudgetDec,
   D,
@@ -253,7 +259,7 @@ export class GameEngine {
     this.ensureWorldState();
     const refundedStarPts = consumeLastStarRefundNotice();
     setNumberFormatMode(this.save.numberFormat);
-    this.sound.setEnabled(this.save.soundEnabled);
+    this.syncAudioSettings();
     this.stats = computePlayerStats(this.save);
     const offlineReport = computeAndApplyOfflineProgress(this.save);
     this.ensureWorldState();
@@ -528,6 +534,8 @@ export class GameEngine {
       if (!ev.label?.startsWith('兵解飞升')) {
         this.sound.playBreakthrough();
       }
+    } else if (ev.type === 'tribulation_storm') {
+      this.sound.playBreakthrough();
     } else if (ev.type === 'breakthrough_fail') {
       this.sound.playBreakthroughFail();
     } else if (ev.type === 'combo_proc') {
@@ -576,6 +584,13 @@ export class GameEngine {
     return this.disguised;
   }
 
+  private syncAudioSettings(): void {
+    this.sound.setSfxVolume(this.save.sfxVolume ?? 0.75);
+    this.sound.setBgmVolume(this.save.bgmVolume ?? 0.45);
+    this.sound.setEnabled(this.save.soundEnabled);
+    this.sound.setBgmEnabled(Boolean(this.save.bgmEnabled));
+  }
+
   toggleSound(): void {
     this.save.soundEnabled = !this.save.soundEnabled;
     this.sound.setEnabled(this.save.soundEnabled);
@@ -584,6 +599,88 @@ export class GameEngine {
     }
     this.scheduleSave();
     this.emitState();
+  }
+
+  toggleBgm(): boolean {
+    const next = !this.save.bgmEnabled;
+    this.save.bgmEnabled = next;
+    this.sound.setBgmEnabled(next);
+    this.scheduleSave();
+    this.emitState();
+    return next;
+  }
+
+  setAudioVolumes(sfx?: number, bgm?: number): void {
+    if (sfx !== undefined && Number.isFinite(sfx)) {
+      const clampedSfx = Math.max(0, Math.min(1, sfx));
+      this.save.sfxVolume = clampedSfx;
+      this.sound.setSfxVolume(clampedSfx);
+    }
+    if (bgm !== undefined && Number.isFinite(bgm)) {
+      const clampedBgm = Math.max(0, Math.min(1, bgm));
+      this.save.bgmVolume = clampedBgm;
+      this.sound.setBgmVolume(clampedBgm);
+    }
+    this.scheduleSave();
+    this.emitState();
+  }
+
+  setDaoName(rawName: string): boolean {
+    const name = typeof rawName === 'string' ? rawName.trim().slice(0, 10) : '';
+    if (!name) return false;
+    this.save.daoName = name;
+    this.pushLog(`道号已更名为「${name}」`, 'realm');
+    this.scheduleSave(true);
+    this.emitState();
+    return true;
+  }
+
+  dismissGuide(): void {
+    if (this.save.guideDismissed) return;
+    this.save.guideDismissed = true;
+    this.scheduleSave();
+    this.emitState();
+  }
+
+  reforgeEquippedAffix(
+    slot: EquipSlot,
+    affixIndex: number
+  ): { ok: boolean; oldText?: string; newText?: string; reason?: string } {
+    this.ensureWorldState();
+    const item = this.save.equipped[slot];
+    if (!item) {
+      return { ok: false, reason: '该部位尚未穿戴装备' };
+    }
+    if (!Number.isInteger(affixIndex) || affixIndex < 0 || affixIndex >= item.affixes.length) {
+      return { ok: false, reason: '词条槽位无效' };
+    }
+    const cost = getReforgeAffixCost(item);
+    if (this.save.stones.lt(cost.stones)) {
+      return { ok: false, reason: '灵石不足' };
+    }
+    const essence = safeDec(this.save.artifactEssence, 0);
+    if (essence.lt(cost.essence)) {
+      return { ok: false, reason: '法宝灵韵不足' };
+    }
+
+    const oldText = formatModifier(item.affixes[affixIndex]);
+    const nextMod = rollReforgedAffix(item, affixIndex);
+    if (!nextMod) {
+      return { ok: false, reason: '词条洗炼失败' };
+    }
+
+    this.save.stones = decSub(this.save.stones, cost.stones);
+    this.save.artifactEssence = decSub(essence, cost.essence);
+    this.save.totalReforged = (this.save.totalReforged ?? 0) + 1;
+    const newText = formatModifier(nextMod);
+
+    this.sound.playUiForge();
+    this.bagUpgradesCache = null;
+    this.recomputeStatsPreserveHp();
+    this.pushLog(`洗炼【${item.name}】词条成功！`, 'loot');
+    this.scheduleSave();
+    this.emitState();
+    return { ok: true, oldText, newText };
   }
 
   togglePowerSaver(): boolean {
@@ -1444,6 +1541,9 @@ export class GameEngine {
     this.checkAchievements(false);
     this.runtime.playerHp = this.stats.maxHp;
     this.emitVisual({ type: 'breakthrough', label: `渡劫 · ${realmDisplay}` });
+    if (cfg.isMajor) {
+      this.emitVisual({ type: 'tribulation_storm', label: realmDisplay });
+    }
     this.scheduleSave();
     this.emitState();
     return true;
@@ -4266,7 +4366,7 @@ export class GameEngine {
     this.unseenAchievements = 0;
     this.achievementCheckTimer = 0;
     setNumberFormatMode(this.save.numberFormat);
-    this.sound.setEnabled(this.save.soundEnabled);
+    this.syncAudioSettings();
     this.checkAchievements(true);
     this.stats = computePlayerStats(this.save);
     this.runtime.activeTowerStage = null;
@@ -4299,7 +4399,7 @@ export class GameEngine {
     this.unseenAchievements = 0;
     this.achievementCheckTimer = 0;
     setNumberFormatMode(this.save.numberFormat);
-    this.sound.setEnabled(false);
+    this.syncAudioSettings();
     this.stats = computePlayerStats(this.save);
     this.runtime.activeTowerStage = null;
     this.runtime.activeChallenge = null;

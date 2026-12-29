@@ -501,6 +501,11 @@ export interface SaveData {
   pityMid: number;
   pityHigh: number;
   soundEnabled: boolean;
+  bgmEnabled?: boolean;
+  sfxVolume?: number;
+  bgmVolume?: number;
+  guideDismissed?: boolean;
+  totalReforged?: number;
   powerSaver?: boolean; // 手机挂机省电模式（15fps + 简化特效）
   activeSkin?: PlayerSkinId; // 当前穿戴道尊法相皮肤
   unlockedSkins?: PlayerSkinId[]; // 已解锁皮肤清单（解锁即永久生效收藏加成）
@@ -626,6 +631,7 @@ export interface VisualEvent {
     | 'loot_drop'
     | 'breakthrough'
     | 'breakthrough_fail'
+    | 'tribulation_storm'
     | 'player_recover'
     | 'combo_proc'
     | 'shield_break'

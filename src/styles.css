@@ -5830,6 +5830,10 @@ button:disabled {
   margin-bottom: 10px;
 }
 
+.save-toast.hidden {
+  display: none;
+}
+
 .modal-actions {
   display: flex;
   justify-content: flex-end;
@@ -12158,6 +12162,349 @@ button:disabled {
     background: rgba(12, 22, 26, 0.94);
     color: var(--ink-secondary);
   }
+  .affix-reforge-btn:hover:not(:disabled),
+  .guide-dismiss-btn:hover:not(:disabled) {
+    box-shadow: none;
+  }
+}
+
+/* =====================================================================
+ * V0.9 单词条洗炼 · 新手仙途指引条 · 设置弹窗升级（道号/名片/雅乐/存档）
+ * ===================================================================== */
+
+/* --- 1. 已穿戴装备详情卡：单词条洗炼芯片 --- */
+.equip-detail-mods {
+  align-items: center;
+}
+
+.equip-affix-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 3px 2px 7px;
+  border-radius: 6px;
+  background: rgba(8, 16, 20, 0.72);
+  border: 1px solid rgba(182, 198, 192, 0.2);
+  box-shadow: inset 0 1px 0 rgba(255, 248, 224, 0.05);
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+
+.equip-affix-chip:hover {
+  border-color: rgba(226, 188, 114, 0.42);
+  background: rgba(14, 25, 30, 0.86);
+}
+
+.equip-affix-chip .mod-affix {
+  font-size: 11px;
+  line-height: 1.3;
+}
+
+.affix-reforge-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 4px;
+  border: 1px solid rgba(232, 188, 98, 0.56);
+  background: linear-gradient(180deg, rgba(164, 118, 42, 0.36), rgba(112, 76, 24, 0.48));
+  color: #ffe9b2;
+  font-size: 10.5px;
+  font-weight: 700;
+  line-height: 1;
+  flex-shrink: 0;
+  box-shadow: inset 0 1px 0 rgba(255, 244, 208, 0.18);
+}
+
+.affix-reforge-btn:hover:not(:disabled) {
+  border-color: #ffe094;
+  background: linear-gradient(180deg, rgba(202, 148, 52, 0.54), rgba(142, 96, 30, 0.64));
+  color: #fff6d9;
+  box-shadow: 0 0 8px rgba(232, 188, 98, 0.32), inset 0 1px 0 rgba(255, 248, 224, 0.28);
+}
+
+.affix-reforge-btn:disabled {
+  border-color: rgba(162, 186, 188, 0.18);
+  background: rgba(16, 26, 31, 0.72);
+  color: var(--ink-muted);
+}
+
+/* --- 2. 轻量新手仙途指引条（老玩家零干扰） --- */
+.guide-strip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 14px;
+  background: linear-gradient(
+    90deg,
+    rgba(36, 108, 90, 0.28) 0%,
+    rgba(164, 118, 42, 0.22) 55%,
+    rgba(12, 22, 26, 0.9) 100%
+  );
+  border-bottom: 1px solid rgba(226, 188, 114, 0.28);
+  box-shadow: inset 0 1px 0 rgba(255, 244, 208, 0.08);
+  font-size: 12px;
+  color: #f4ebd8;
+  animation: panelReveal 0.18s ease-out;
+}
+
+.guide-strip.hidden {
+  display: none;
+}
+
+.guide-strip-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #f5ce6d;
+  box-shadow: 0 0 8px rgba(245, 206, 109, 0.88);
+  flex-shrink: 0;
+}
+
+.guide-strip-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  line-height: 1.38;
+  font-weight: 500;
+  color: #f6eedc;
+}
+
+.guide-dismiss-btn {
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+  border-radius: 5px;
+  border: 1px solid rgba(212, 186, 132, 0.3);
+  background: rgba(10, 18, 22, 0.72);
+  color: var(--ink-secondary);
+  font-size: 13px;
+  line-height: 1;
+  display: grid;
+  place-items: center;
+  padding: 0;
+}
+
+.guide-dismiss-btn:hover:not(:disabled) {
+  border-color: rgba(242, 202, 118, 0.68);
+  background: rgba(34, 48, 52, 0.92);
+  color: #fff2cf;
+}
+
+/* --- 3. 升级设置弹窗（分组卡片 · 道号名片 · 国风雅乐 · 文件存档） --- */
+.modal-card[data-save-modal] {
+  max-width: 500px;
+}
+
+.settings-card-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  margin-bottom: 10px;
+  border-radius: 10px;
+  background: rgba(10, 18, 22, 0.56);
+  border: 1px solid rgba(182, 198, 192, 0.14);
+  box-shadow: inset 0 1px 0 rgba(255, 248, 224, 0.05);
+}
+
+.settings-group-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-family: var(--font-serif);
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: #ecc676;
+}
+
+.settings-group-sub {
+  font-family: var(--font-sans);
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--ink-muted);
+}
+
+.settings-card-group .setting-row {
+  margin-bottom: 0;
+}
+
+.settings-card-group .setting-preview {
+  margin-bottom: 2px;
+}
+
+.dao-name-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.dao-name-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 6px 10px;
+  border-radius: 7px;
+  border: 1px solid var(--border-strong);
+  background: rgba(9, 16, 20, 0.88);
+  color: var(--ink-primary);
+  font-size: 13px;
+  outline: none;
+  transition: border-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.dao-name-input::placeholder {
+  color: var(--ink-muted);
+}
+
+.dao-name-input:focus {
+  border-color: var(--accent-gold);
+  box-shadow: 0 0 0 2px rgba(222, 176, 90, 0.22);
+}
+
+.share-card-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.share-card-row .act-btn {
+  width: 100%;
+  justify-content: center;
+  text-align: center;
+}
+
+.share-card-btn-gold {
+  border-color: rgba(236, 194, 102, 0.62);
+  background: linear-gradient(135deg, rgba(44, 118, 98, 0.42), rgba(164, 118, 42, 0.44));
+  color: #fff0c8;
+  box-shadow: inset 0 1px 0 rgba(255, 246, 212, 0.2);
+}
+
+.share-card-btn-gold:hover:not(:disabled) {
+  border-color: #ffe094;
+  background: linear-gradient(135deg, rgba(54, 146, 120, 0.54), rgba(196, 144, 52, 0.56));
+  color: #fff9e6;
+  box-shadow: 0 0 12px rgba(232, 188, 98, 0.26), inset 0 1px 0 rgba(255, 250, 224, 0.28);
+}
+
+.audio-slider-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--ink-secondary);
+}
+
+.audio-slider-label {
+  flex: 0 0 58px;
+  font-size: 11.5px;
+  color: var(--ink-secondary);
+  white-space: nowrap;
+}
+
+.audio-range-slider {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 5px;
+  accent-color: #deb05a;
+  cursor: pointer;
+  background: rgba(18, 30, 36, 0.9);
+  border-radius: 99px;
+}
+
+.audio-slider-val {
+  flex: 0 0 36px;
+  text-align: right;
+  font-size: 11.5px;
+  color: var(--ink-primary);
+}
+
+.file-save-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.file-save-row .act-btn {
+  width: 100%;
+  justify-content: center;
+  text-align: center;
+}
+
+.settings-card-group .save-textarea {
+  margin-bottom: 2px;
+}
+
+/* --- V0.9 窄屏手机适配（<= 640px） --- */
+@media (max-width: 640px) {
+  .guide-strip {
+    padding: 4px 10px;
+    gap: 6px;
+    font-size: 11.5px;
+  }
+  .guide-dismiss-btn {
+    width: 22px;
+    height: 22px;
+  }
+  .equip-affix-chip {
+    padding: 2px 4px 2px 7px;
+  }
+  .affix-reforge-btn {
+    min-width: 24px;
+    height: 22px;
+    font-size: 11px;
+  }
+  .settings-card-group {
+    padding: 8px 10px;
+    gap: 7px;
+  }
+  .dao-name-row {
+    gap: 6px;
+  }
+  .dao-name-input {
+    font-size: 13px;
+    padding: 6px 8px;
+  }
+  .share-card-row,
+  .file-save-row {
+    gap: 6px;
+  }
+  .share-card-row .act-btn,
+  .file-save-row .act-btn {
+    min-height: 34px;
+    font-size: 12px;
+  }
+}
+
+@media (max-width: 380px) {
+  .share-card-row,
+  .file-save-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* --- V0.9 横屏掌机适配（max-height: 540px && min-width: 560px） --- */
+@media (max-height: 540px) and (min-width: 560px) {
+  .guide-strip {
+    padding: 2px 8px;
+    gap: 5px;
+    font-size: 10.5px;
+  }
+  .guide-dismiss-btn {
+    width: 18px;
+    height: 18px;
+    font-size: 11px;
+  }
+  .settings-card-group {
+    padding: 7px 9px;
+    gap: 6px;
+    margin-bottom: 7px;
+  }
+  .settings-group-title {
+    font-size: 12px;
+  }
 }
 
 /* ===== 减少动态效果无障碍支持 ===== */
@@ -12174,7 +12521,8 @@ button:disabled {
   .talent-shell,
   .equip-detail-panel,
   .salvage-popover,
-  .damage-meter-panel {
+  .damage-meter-panel,
+  .guide-strip {
     animation: none !important;
   }
 

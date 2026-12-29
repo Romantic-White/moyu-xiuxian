@@ -43,3 +43,16 @@ window.addEventListener('keydown', (ev) => {
 });
 
 engine.start();
+
+// 仅在生产构建注册离线 PWA Service Worker，绝不干扰 vite dev 热更新
+if (import.meta.env.PROD && 'serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    try {
+      navigator.serviceWorker.register('./sw.js', { scope: './' }).catch(() => {
+        // 离线缓存注册失败不影响游戏正常运行
+      });
+    } catch {
+      // 忽略受限环境下的 Service Worker 注册异常
+    }
+  });
+}

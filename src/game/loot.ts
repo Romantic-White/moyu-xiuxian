@@ -31,105 +31,64 @@ function pick<T>(arr: readonly T[]): T {
 interface AffixTemplate {
   stat: StatKey;
   kind: 'flat' | 'pct';
+  min: number;
+  max: number;
+  rmExp: number;
+  scaled?: boolean;
+  isInt?: boolean;
   roll: (itemLevel: number, rarityMult: number) => number;
 }
 
+function makeAffixTemplate(
+  stat: StatKey,
+  kind: 'flat' | 'pct',
+  min: number,
+  max: number,
+  rmExp: number,
+  scaled = false,
+  isInt = false
+): AffixTemplate {
+  return {
+    stat,
+    kind,
+    min,
+    max,
+    rmExp,
+    scaled,
+    isInt,
+    roll: (lv, rm) => {
+      const raw = randRange(min, max) * (scaled ? levelScale(lv) : 1) * Math.pow(rm, rmExp);
+      return isInt ? Math.max(1, Math.round(raw)) : Number(raw.toFixed(3));
+    },
+  };
+}
+
+function rollTemplateReforgeValue(tpl: AffixTemplate, itemLevel: number, rarityMult: number): number {
+  const maxTier = tpl.max * (tpl.scaled ? levelScale(itemLevel) : 1) * Math.pow(rarityMult, tpl.rmExp);
+  const raw = maxTier * randRange(0.82, 1.18);
+  return tpl.isInt ? Math.max(1, Math.round(raw)) : Number(raw.toFixed(3));
+}
+
 const AFFIX_POOL: AffixTemplate[] = [
-  {
-    stat: 'atk',
-    kind: 'flat',
-    roll: (lv, rm) => Math.round(randRange(2.4, 4.4) * levelScale(lv) * Math.pow(rm, 0.75)),
-  },
-  {
-    stat: 'atk',
-    kind: 'pct',
-    roll: (_lv, rm) => Number((randRange(0.035, 0.08) * Math.pow(rm, 0.42)).toFixed(3)),
-  },
-  {
-    stat: 'maxHp',
-    kind: 'flat',
-    roll: (lv, rm) => Math.round(randRange(16, 28) * levelScale(lv) * Math.pow(rm, 0.75)),
-  },
-  {
-    stat: 'maxHp',
-    kind: 'pct',
-    roll: (_lv, rm) => Number((randRange(0.04, 0.09) * Math.pow(rm, 0.42)).toFixed(3)),
-  },
-  {
-    stat: 'def',
-    kind: 'flat',
-    roll: (lv, rm) => Math.round(randRange(2.0, 3.8) * levelScale(lv) * Math.pow(rm, 0.75)),
-  },
-  {
-    stat: 'critChance',
-    kind: 'flat',
-    roll: (_lv, rm) => Number((randRange(0.016, 0.038) * Math.pow(rm, 0.35)).toFixed(3)),
-  },
-  {
-    stat: 'critMult',
-    kind: 'flat',
-    roll: (_lv, rm) => Number((randRange(0.05, 0.12) * Math.pow(rm, 0.38)).toFixed(3)),
-  },
-  {
-    stat: 'atkSpeed',
-    kind: 'pct',
-    roll: (_lv, rm) => Number((randRange(0.028, 0.065) * Math.pow(rm, 0.32)).toFixed(3)),
-  },
-  {
-    stat: 'lifesteal',
-    kind: 'flat',
-    roll: (_lv, rm) => Number((randRange(0.01, 0.022) * Math.pow(rm, 0.32)).toFixed(3)),
-  },
-  {
-    stat: 'penetration',
-    kind: 'flat',
-    roll: (_lv, rm) => Number((randRange(0.02, 0.045) * Math.pow(rm, 0.35)).toFixed(3)),
-  },
-  {
-    stat: 'comboChance',
-    kind: 'flat',
-    roll: (_lv, rm) => Number((randRange(0.018, 0.042) * Math.pow(rm, 0.35)).toFixed(3)),
-  },
-  {
-    stat: 'dodgeChance',
-    kind: 'flat',
-    roll: (_lv, rm) => Number((randRange(0.022, 0.048) * Math.pow(rm, 0.35)).toFixed(3)),
-  },
-  {
-    stat: 'dmgReduce',
-    kind: 'flat',
-    roll: (_lv, rm) => Number((randRange(0.024, 0.052) * Math.pow(rm, 0.35)).toFixed(3)),
-  },
-  {
-    stat: 'finalDmgPct',
-    kind: 'flat',
-    roll: (_lv, rm) => Number((randRange(0.04, 0.105) * Math.pow(rm, 0.38)).toFixed(3)),
-  },
-  {
-    stat: 'skillPowerPct',
-    kind: 'flat',
-    roll: (_lv, rm) => Number((randRange(0.045, 0.11) * Math.pow(rm, 0.38)).toFixed(3)),
-  },
-  {
-    stat: 'petPowerPct',
-    kind: 'flat',
-    roll: (_lv, rm) => Number((randRange(0.05, 0.12) * Math.pow(rm, 0.38)).toFixed(3)),
-  },
-  {
-    stat: 'qiGainPct',
-    kind: 'flat',
-    roll: (_lv, rm) => Number((randRange(0.045, 0.11) * Math.pow(rm, 0.36)).toFixed(3)),
-  },
-  {
-    stat: 'stoneGainPct',
-    kind: 'flat',
-    roll: (_lv, rm) => Number((randRange(0.045, 0.11) * Math.pow(rm, 0.36)).toFixed(3)),
-  },
-  {
-    stat: 'dropLuck',
-    kind: 'flat',
-    roll: (_lv, rm) => Number((randRange(0.028, 0.075) * Math.pow(rm, 0.35)).toFixed(3)),
-  },
+  makeAffixTemplate('atk', 'flat', 2.4, 4.4, 0.75, true, true),
+  makeAffixTemplate('atk', 'pct', 0.035, 0.08, 0.42),
+  makeAffixTemplate('maxHp', 'flat', 16, 28, 0.75, true, true),
+  makeAffixTemplate('maxHp', 'pct', 0.04, 0.09, 0.42),
+  makeAffixTemplate('def', 'flat', 2.0, 3.8, 0.75, true, true),
+  makeAffixTemplate('critChance', 'flat', 0.016, 0.038, 0.35),
+  makeAffixTemplate('critMult', 'flat', 0.05, 0.12, 0.38),
+  makeAffixTemplate('atkSpeed', 'pct', 0.028, 0.065, 0.32),
+  makeAffixTemplate('lifesteal', 'flat', 0.01, 0.022, 0.32),
+  makeAffixTemplate('penetration', 'flat', 0.02, 0.045, 0.35),
+  makeAffixTemplate('comboChance', 'flat', 0.018, 0.042, 0.35),
+  makeAffixTemplate('dodgeChance', 'flat', 0.022, 0.048, 0.35),
+  makeAffixTemplate('dmgReduce', 'flat', 0.024, 0.052, 0.35),
+  makeAffixTemplate('finalDmgPct', 'flat', 0.04, 0.105, 0.38),
+  makeAffixTemplate('skillPowerPct', 'flat', 0.045, 0.11, 0.38),
+  makeAffixTemplate('petPowerPct', 'flat', 0.05, 0.12, 0.38),
+  makeAffixTemplate('qiGainPct', 'flat', 0.045, 0.11, 0.36),
+  makeAffixTemplate('stoneGainPct', 'flat', 0.045, 0.11, 0.36),
+  makeAffixTemplate('dropLuck', 'flat', 0.028, 0.075, 0.35),
 ];
 
 /**
@@ -303,6 +262,61 @@ export function generateEquipment(
 export function getSalvageValue(item: EquipmentItem): Decimal {
   const rMeta = RARITIES[item.rarity];
   return decMax(4, decRound(D(1.6 * Math.pow(rMeta.salvageMult, 0.55)).mul(floorEconScale(item.itemLevel))));
+}
+
+/** 单条词条洗炼消耗：灵石（炼化价值的 85%，最低 50）+ 法宝灵韵 */
+export function getReforgeAffixCost(item: EquipmentItem): { stones: Decimal; essence: Decimal } {
+  const stones = decMax(50, decRound(getSalvageValue(item).mul(0.85)));
+  const essence = D(Math.max(10, Math.round(15 * Math.pow(1.45, item.rarity))));
+  return { stones, essence };
+}
+
+/**
+ * 洗炼装备指定下标的单条副词条：
+ * - 避开同装备其余词条已有属性，并尽量避开当前同属性
+ * - 保证 0.82~1.18 倍满档的高品质词条roll点
+ * - 同步替换该词条并重算装备战力评分
+ */
+export function rollReforgedAffix(item: EquipmentItem, affixIndex: number): StatModifier | null {
+  if (!Number.isInteger(affixIndex) || affixIndex < 0 || affixIndex >= item.affixes.length) {
+    return null;
+  }
+  const current = item.affixes[affixIndex];
+  const otherStats = new Set<StatKey>();
+  for (let i = 0; i < item.affixes.length; i += 1) {
+    if (i !== affixIndex) {
+      otherStats.add(item.affixes[i].stat);
+    }
+  }
+
+  let candidates = AFFIX_POOL.filter(
+    (tpl) => !otherStats.has(tpl.stat) && tpl.stat !== current.stat
+  );
+  if (candidates.length === 0) {
+    candidates = AFFIX_POOL.filter((tpl) => !otherStats.has(tpl.stat));
+  }
+  if (candidates.length === 0) {
+    candidates = AFFIX_POOL.filter((tpl) => tpl.stat !== current.stat);
+  }
+  if (candidates.length === 0) {
+    candidates = AFFIX_POOL;
+  }
+
+  const tpl = pick(candidates);
+  const rMeta = RARITIES[item.rarity];
+  const nextMod: StatModifier = {
+    stat: tpl.stat,
+    kind: tpl.kind,
+    value: rollTemplateReforgeValue(tpl, item.itemLevel, rMeta.mult),
+  };
+
+  item.affixes[affixIndex] = nextMod;
+  item.power = evaluateItemScore({
+    baseMod: item.baseMod,
+    affixes: item.affixes,
+    setId: item.setId,
+  });
+  return nextMod;
 }
 
 export function createStarterWeapon(): EquipmentItem {

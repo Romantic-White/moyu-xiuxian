@@ -225,6 +225,11 @@ export function createInitialSave(): SaveData {
     pityMid: 0,
     pityHigh: 0,
     soundEnabled: false,
+    bgmEnabled: false,
+    sfxVolume: 0.75,
+    bgmVolume: 0.45,
+    guideDismissed: false,
+    totalReforged: 0,
     powerSaver: false,
     activeSkin: 'default',
     unlockedSkins: ['default'],
@@ -879,8 +884,15 @@ function sanitizeSave(raw: unknown): SaveData {
       ? rawActiveBuildSlot
       : null;
 
-  const rawDaoName = typeof obj.daoName === 'string' ? obj.daoName.trim().slice(0, 24) : '';
+  const rawDaoName = typeof obj.daoName === 'string' ? obj.daoName.trim().slice(0, 10) : '';
   const daoName = rawDaoName.length > 0 ? rawDaoName : fresh.daoName;
+  const sanitizeVolume = (val: unknown, fallback: number): number => {
+    if (val === undefined || val === null || val === '') return fallback;
+    const n = Number(val);
+    return Number.isFinite(n) ? Math.max(0, Math.min(1, n)) : fallback;
+  };
+  const sfxVolume = sanitizeVolume(obj.sfxVolume, 0.75);
+  const bgmVolume = sanitizeVolume(obj.bgmVolume, 0.45);
   const rawCreatedAt = Number(obj.createdAt);
   const createdAt =
     Number.isFinite(rawCreatedAt) && rawCreatedAt > 0 ? Math.min(Math.floor(rawCreatedAt), now) : now;
@@ -932,6 +944,11 @@ function sanitizeSave(raw: unknown): SaveData {
     pityMid: safeInt(obj.pityMid ?? obj.pityEpic, 0, 0, 1e6),
     pityHigh: safeInt(obj.pityHigh ?? obj.pityLegend, 0, 0, 1e6),
     soundEnabled: Boolean(obj.soundEnabled),
+    bgmEnabled: Boolean(obj.bgmEnabled),
+    sfxVolume,
+    bgmVolume,
+    guideDismissed: Boolean(obj.guideDismissed),
+    totalReforged: safeInt(obj.totalReforged, 0, 0, 1e14),
     powerSaver: Boolean(obj.powerSaver),
     activeSkin,
     unlockedSkins,

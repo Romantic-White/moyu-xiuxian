@@ -645,6 +645,13 @@ export function encodeCompactSaveV6(save: SaveData): string {
     save.activeBuildSlot === 0 || save.activeBuildSlot === 1 || save.activeBuildSlot === 2
       ? save.activeBuildSlot
       : -1;
+  const v9Tuple = [
+    save.bgmEnabled ? 1 : 0,
+    save.guideDismissed ? 1 : 0,
+    Math.max(0, Math.floor(save.totalReforged ?? 0)),
+    Math.round(Math.max(0, Math.min(1, save.sfxVolume ?? 0.75)) * 100),
+    Math.round(Math.max(0, Math.min(1, save.bgmVolume ?? 0.45)) * 100),
+  ];
   const worldTuple = [
     decToSaveValue(save.artifactEssence ?? 0),
     artTuple,
@@ -659,6 +666,7 @@ export function encodeCompactSaveV6(save: SaveData): string {
     tempBuffTuples,
     buildLoadoutsTuple,
     activeBuildSlotEncoded,
+    v9Tuple,
   ];
 
   const payload: unknown[] = [
@@ -978,6 +986,24 @@ export function decodeCompactSaveV6(codeBody: string): Record<string, unknown> |
             : null;
       }
 
+      let bgmEnabled: boolean | undefined;
+      let guideDismissed: boolean | undefined;
+      let totalReforged: number | undefined;
+      let sfxVolume: number | undefined;
+      let bgmVolume: number | undefined;
+      if (wt.length > 13 && Array.isArray(wt[13])) {
+        const v9 = wt[13] as unknown[];
+        bgmEnabled = Boolean(v9[0]);
+        guideDismissed = Boolean(v9[1]);
+        totalReforged = Math.max(0, Math.floor(Number(v9[2]) || 0));
+        if (v9.length > 3 && Number.isFinite(Number(v9[3]))) {
+          sfxVolume = Math.max(0, Math.min(1, Number(v9[3]) / 100));
+        }
+        if (v9.length > 4 && Number.isFinite(Number(v9[4]))) {
+          bgmVolume = Math.max(0, Math.min(1, Number(v9[4]) / 100));
+        }
+      }
+
       worldFields = {
         artifactEssence,
         natalArtifact,
@@ -992,6 +1018,11 @@ export function decodeCompactSaveV6(codeBody: string): Record<string, unknown> |
         tempBuffs,
         ...(buildLoadouts !== undefined ? { buildLoadouts } : {}),
         ...(activeBuildSlot !== undefined ? { activeBuildSlot } : {}),
+        ...(bgmEnabled !== undefined ? { bgmEnabled } : {}),
+        ...(guideDismissed !== undefined ? { guideDismissed } : {}),
+        ...(totalReforged !== undefined ? { totalReforged } : {}),
+        ...(sfxVolume !== undefined ? { sfxVolume } : {}),
+        ...(bgmVolume !== undefined ? { bgmVolume } : {}),
       };
     }
 

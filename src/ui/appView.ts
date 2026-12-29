@@ -77,7 +77,7 @@ import {
   type BulkMode,
 } from '../game/data';
 import type { GameEngine } from '../game/engine';
-import { getSalvageValue } from '../game/loot';
+import { getReforgeAffixCost, getSalvageValue } from '../game/loot';
 import { type Decimal, decRatio, safeDec, ZERO } from '../game/mathSafe';
 import {
   ARTIFACT_INSCRIPTIONS,
@@ -116,6 +116,7 @@ import { dismissConfirmModal, showConfirmModal } from './confirmModal';
 import { EncounterModal } from './encounterModal';
 import { FloorJumpModal } from './floorJumpModal';
 import { formatDuration, formatModifier, formatMult, formatNum, formatPct } from './format';
+import { copyDaoShareCard, downloadDaoShareCard } from './shareCard';
 import { getSkillVisualMeta } from './skillIcons';
 import { TalentTreeModal } from './talentTreeModal';
 import { setElementTooltip } from './tooltip';
@@ -205,6 +206,7 @@ export class AppView {
   private lastRealmEcoSig = '';
   private lastBossTraitsSig = '';
   private lastStatusStripSig = '';
+  private lastGuideSig = '';
   private lastPopoverBagSig = '';
   private lastSubScrollKey = '';
   private bagFitLastAvailH = 0;
@@ -260,6 +262,7 @@ export class AppView {
   private bossRushBtnEl!: HTMLButtonElement;
   private bossChallengeBtn!: HTMLButtonElement;
   private stageStatusStripEl!: HTMLElement;
+  private guideStripEl!: HTMLElement;
 
   private playerHpTextEl!: HTMLElement;
   private playerHpGhostEl!: HTMLElement;
@@ -403,6 +406,7 @@ export class AppView {
               </div>
 
               <div class="stage-status-strip hidden" data-ref="stage-status-strip"></div>
+              <div class="guide-strip hidden" data-ref="guide-strip"></div>
 
               <div class="canvas-wrap">
                 <canvas id="battle-canvas"></canvas>
@@ -548,6 +552,7 @@ export class AppView {
     this.bossRushBtnEl = q('[data-action="boss-rush"]');
     this.bossChallengeBtn = q('[data-action="challenge-boss"]');
     this.stageStatusStripEl = q('[data-ref="stage-status-strip"]');
+    this.guideStripEl = q('[data-ref="guide-strip"]');
 
     this.playerHpTextEl = q('[data-ref="player-hp-text"]');
     this.playerHpGhostEl = q('[data-ref="player-hp-ghost"]');
@@ -671,6 +676,14 @@ export class AppView {
         this.playUiSfx('click');
         this.openCaveModal('cave');
       }
+    });
+    this.guideStripEl.addEventListener('click', (ev) => {
+      const btn = (ev.target as HTMLElement | null)?.closest<HTMLElement>('[data-action="dismiss-guide"]');
+      if (!btn) return;
+      this.playUiSfx('click');
+      this.engine.dismissGuide();
+      this.lastGuideSig = '';
+      this.syncGuideStrip(this.engine.canBreakthrough(), this.engine.getNavigationBadges().bagUpgrades);
     });
     this.meterToggleBtn.addEventListener('click', () => {
       this.playUiSfx('tab');
@@ -976,6 +989,20 @@ export class AppView {
           this.renderSidePanel();
           this.lastPanelSig = this.computePanelSignature();
           this.scheduleBagFitCheck();
+        } else if (act === 'reforge-affix') {
+          const [slotRaw, idxRaw] = id.split(':');
+          const idx = Number(idxRaw);
+          if (
+            slotRaw &&
+            SLOT_ORDER.includes(slotRaw as EquipSlot) &&
+            Number.isInteger(idx) &&
+            idx >= 0
+          ) {
+            this.engine.reforgeEquippedAffix(slotRaw as EquipSlot, idx);
+            this.renderSidePanel();
+            this.lastPanelSig = this.computePanelSignature();
+            this.scheduleBagFitCheck();
+          }
         } else if (act === 'toggle-sets-expand') {
           this.playUiSfx('click');
           this.setsExpanded = !this.setsExpanded;
@@ -1574,6 +1601,7 @@ export class AppView {
     const qiReq = getQiRequired(save.playerLevel, save.tribulationStage);
     const atCap = isAtTribulationCap(save.playerLevel, save.tribulationStage);
     const canBreak = this.engine.canBreakthrough();
+    this.syncGuideStrip(canBreak, badges.bagUpgrades);
     const breakCfg = getBreakthroughConfig(save.playerLevel, save.breakthroughFailStreak ?? 0);
     const ratePct = Math.round(breakCfg.successRate * 100);
     const qiPct = Math.min(100, decRatio(save.qi, qiReq, 1) * 100);
@@ -1835,8 +1863,17 @@ export class AppView {
 
     const modalSig = this.computeModalSignature();
     if (force || modalSig !== this.lastModalSig) {
-      this.lastModalSig = modalSig;
-      this.renderModals();
+      const activeEl = document.activeElement;
+      const editingSaveInput =
+        this.saveModalOpen &&
+        !force &&
+        activeEl instanceof HTMLElement &&
+        Boolean(activeEl.closest('[data-save-modal]')) &&
+        (activeEl instanceof HTMLInputElement || activeEl instanceof HTMLTextAreaElement);
+      if (!editingSaveInput) {
+        this.lastModalSig = modalSig;
+        this.renderModals();
+      }
     }
   }
 
@@ -2347,7 +2384,18 @@ export class AppView {
       const bagSig = save.bag.map((it) => `${it.id}:${it.locked ? 1 : 0}`).join(',');
       const sal = save.autoSalvage;
       const salSig = `${sal.enabled ? 1 : 0}:${sal.maxRarity}:${sal.salvageLowerPower ? 1 : 0}:${sal.keepSets ? 1 : 0}:${sal.keepHigherPower ? 1 : 0}:${sal.salvageReplacedOnEquip !== false ? 1 : 0}`;
-      return `bag#${fmt}#${this.bagPage}#${this.bagPageSize}#${this.inspectedEquipSlot ?? '-'}#${this.setsExpanded ? 1 : 0}#${save.playerLevel}#${save.bagCapacity}#${canExpand}#${save.forgeWishSet ?? 'none'}#${save.loadoutPreset ?? 'balanced'}#${salSig}#${canForge}:${canForge10}#${eqSig}#${bagSig}`;
+      const inspItem = this.inspectedEquipSlot ? save.equipped[this.inspectedEquipSlot] : null;
+      const inspRefSig = inspItem
+        ? (() => {
+            const rc = getReforgeAffixCost(inspItem);
+            const canRef =
+              save.stones.gte(rc.stones) && safeDec(save.artifactEssence, 0).gte(rc.essence)
+                ? 1
+                : 0;
+            return `${canRef}:${inspItem.power}:${inspItem.affixes.map((a) => `${a.stat}:${a.kind}:${a.value}`).join(',')}`;
+          })()
+        : '';
+      return `bag#${fmt}#${this.bagPage}#${this.bagPageSize}#${this.inspectedEquipSlot ?? '-'}#${inspRefSig}#${this.setsExpanded ? 1 : 0}#${save.playerLevel}#${save.bagCapacity}#${canExpand}#${save.forgeWishSet ?? 'none'}#${save.loadoutPreset ?? 'balanced'}#${salSig}#${canForge}:${canForge10}#${eqSig}#${bagSig}`;
     }
     if (this.activeTab === 'skills') {
       let listSig = '';
@@ -2728,9 +2776,20 @@ export class AppView {
     const setBadge = setMeta
       ? `<span class="set-mini" style="color:${setMeta.color};border-color:${setMeta.color}66">${setMeta.name}</span>`
       : '';
+    const refCost = getReforgeAffixCost(item);
+    const canReforge =
+      save.stones.gte(refCost.stones) && safeDec(save.artifactEssence, 0).gte(refCost.essence);
+    const reforgeTip = this.escapeHtml(
+      `消耗 ${formatNum(refCost.stones)} 灵石 + ${formatNum(refCost.essence)} 灵韵洗炼此词条（必不重复，高保底区间，失败零惩罚）`
+    );
     const affixesHtml =
       item.affixes.length > 0
-        ? item.affixes.map((a) => `<span class="mod-affix">${formatModifier(a)}</span>`).join('')
+        ? item.affixes
+            .map(
+              (a, idx) =>
+                `<span class="equip-affix-chip"><span class="mod-affix">${formatModifier(a)}</span><button class="affix-reforge-btn" type="button" data-act="reforge-affix" data-id="${slot}:${idx}" ${!canReforge ? 'disabled' : ''} data-tip="${reforgeTip}">洗</button></span>`
+            )
+            .join('')
         : `<span class="equip-detail-empty">无附加词条</span>`;
 
     return `
@@ -3762,6 +3821,41 @@ export class AppView {
     this.stageStatusStripEl.classList.remove('hidden');
   }
 
+  private syncGuideStrip(canBreak: boolean, bagUpgrades: number): void {
+    const { save } = this.engine;
+    const visible = save.maxFloor <= 50 && save.ascensionCount === 0 && !save.guideDismissed;
+    if (!visible) {
+      if (this.lastGuideSig !== 'hidden') {
+        this.lastGuideSig = 'hidden';
+        this.guideStripEl.classList.add('hidden');
+        this.guideStripEl.innerHTML = '';
+      }
+      return;
+    }
+
+    let text: string;
+    if (canBreak) {
+      text = '仙途指引：修为已满！点击下方金键「突破」进阶境界';
+    } else if (bagUpgrades > 0) {
+      text = '仙途指引：行囊有更强法宝！切至「行囊法宝」点「一键换装」战力飙升';
+    } else if ((save.encounterSlips ?? 0) > 0) {
+      text = '仙途指引：顶栏「奇遇」玉简已亮！点开领取专属机缘奖励';
+    } else if (save.maxFloor < 20) {
+      text = '仙途指引：保持「自动冲层」挂机推图，攒灵石去「功法灵兽」点一键均升';
+    } else {
+      text = '仙途指引：冲至第 50 层即可开启「星图」兵解飞升，也可去「洞府」温养本命至宝';
+    }
+
+    if (this.lastGuideSig === text) return;
+    this.lastGuideSig = text;
+    this.guideStripEl.innerHTML = `
+      <span class="guide-strip-dot" aria-hidden="true"></span>
+      <span class="guide-strip-text">${text}</span>
+      <button class="guide-dismiss-btn" type="button" data-action="dismiss-guide" title="不再显示新手仙途指引" aria-label="关闭新手指引">×</button>
+    `;
+    this.guideStripEl.classList.remove('hidden');
+  }
+
   private isAnyModalOpen(): boolean {
     return (
       this.talentModalOpen ||
@@ -3827,8 +3921,11 @@ export class AppView {
       return `floorjump#${this.engine.save.floor}#${this.engine.save.maxFloor}`;
     }
     if (this.saveModalOpen) {
-      const redeemedCnt = this.engine.save.redeemedCodes?.length ?? 0;
-      return `save#${fmt}#${Boolean(this.engine.save.powerSaver)}#${redeemedCnt}#${this.saveToast}#${this.redeemFeedback?.text ?? ''}`;
+      const s = this.engine.save;
+      const redeemedCnt = s.redeemedCodes?.length ?? 0;
+      const sfxVolPct = Math.round((s.sfxVolume ?? 0.75) * 100);
+      const bgmVolPct = Math.round((s.bgmVolume ?? 0.45) * 100);
+      return `save#${fmt}#${Boolean(s.powerSaver)}#${s.daoName}#${Boolean(s.soundEnabled)}#${Boolean(s.bgmEnabled)}#${sfxVolPct}#${bgmVolPct}#${redeemedCnt}#${this.saveToast}#${this.redeemFeedback?.text ?? ''}`;
     }
     return 'none';
   }
@@ -4080,10 +4177,15 @@ export class AppView {
     if (this.saveModalOpen) {
       const prevSaveScroll =
         this.modalHostEl.querySelector<HTMLElement>('.modal-card[data-save-modal]')?.scrollTop ?? 0;
+      const save = this.engine.save;
       const code = this.engine.exportSave();
-      const fmt = this.engine.save.numberFormat;
-      const powerSaverOn = Boolean(this.engine.save.powerSaver);
-      const redeemedCount = this.engine.save.redeemedCodes?.length ?? 0;
+      const fmt = save.numberFormat;
+      const powerSaverOn = Boolean(save.powerSaver);
+      const sfxOn = Boolean(save.soundEnabled);
+      const bgmOn = Boolean(save.bgmEnabled);
+      const sfxVolPct = Math.round((save.sfxVolume ?? 0.75) * 100);
+      const bgmVolPct = Math.round((save.bgmVolume ?? 0.45) * 100);
+      const redeemedCount = save.redeemedCodes?.length ?? 0;
       const redeemMsgHtml = this.redeemFeedback
         ? `<div class="redeem-msg ${this.redeemFeedback.ok ? 'ok' : 'err'}" data-redeem-msg>${this.escapeHtml(this.redeemFeedback.text)}</div>`
         : `<div class="redeem-msg empty" data-redeem-msg></div>`;
@@ -4097,72 +4199,242 @@ export class AppView {
           <div class="modal-card" data-save-modal>
             <div class="modal-head-row">
               <h2 class="serif">设置</h2>
-              <span class="version-tag mono">V0.8.0 · by Romantic-White</span>
+              <span class="version-tag mono">V0.9.0 · by Romantic-White</span>
             </div>
 
-            <div class="setting-row">
-              <span class="setting-label">数值单位</span>
-              <div class="setting-pills" role="group">
-                ${fmtOpts
-                  .map(
-                    (o) =>
-                      `<button class="setting-pill ${fmt === o.id ? 'active' : ''}" type="button" data-fmt="${o.id}">${o.label}</button>`
-                  )
-                  .join('')}
+            <div class="settings-card-group">
+              <div class="settings-group-title">
+                <span>道号与战报名片</span>
+                <span class="settings-group-sub">生成高清玄墨玉雕战报图</span>
+              </div>
+              <div class="dao-name-row">
+                <input
+                  class="dao-name-input"
+                  type="text"
+                  maxlength="10"
+                  value="${this.escapeHtml(save.daoName)}"
+                  data-ref="dao-name-input"
+                  placeholder="输入道号（最多10字）"
+                  autocomplete="off"
+                />
+                <button class="act-btn gold" type="button" data-modal-act="save-dao-name">修改道号</button>
+              </div>
+              <div class="share-card-row">
+                <button class="act-btn share-card-btn-gold" type="button" data-modal-act="download-card">生成道尊名片 (PNG)</button>
+                <button class="act-btn" type="button" data-modal-act="copy-card">复制名片图片</button>
               </div>
             </div>
-            <div class="setting-preview mono">预览：${formatNum(12500)} / ${formatNum(384000000)} / ${formatNum(9.2e15)}</div>
 
-            <div class="setting-row">
-              <span class="setting-label">挂机省电模式</span>
-              <div class="setting-pills" role="group">
-                <button class="setting-pill ${!powerSaverOn ? 'active' : ''}" type="button" data-power-saver="off">标准</button>
-                <button class="setting-pill ${powerSaverOn ? 'active' : ''}" type="button" data-power-saver="on">省电 (15fps)</button>
+            <div class="settings-card-group">
+              <div class="settings-group-title">
+                <span>音效与国风雅乐</span>
+                <span class="settings-group-sub">默认静音，摸鱼更安心</span>
+              </div>
+              <div class="setting-row">
+                <span class="setting-label">战斗音效</span>
+                <button class="pill-toggle ${sfxOn ? 'active' : ''}" type="button" data-modal-act="toggle-sfx">${sfxOn ? '已开启' : '已静音'}</button>
+              </div>
+              <div class="setting-row">
+                <span class="setting-label">国风雅乐（古琴/洞箫）</span>
+                <button class="pill-toggle ${bgmOn ? 'active' : ''}" type="button" data-modal-act="toggle-bgm">${bgmOn ? '已开启' : '已静音'}</button>
+              </div>
+              <div class="audio-slider-row">
+                <span class="audio-slider-label">音效音量</span>
+                <input class="audio-range-slider" type="range" min="0" max="100" step="1" value="${sfxVolPct}" data-modal-range="sfx" aria-label="音效音量" />
+                <span class="audio-slider-val mono" data-range-val="sfx">${sfxVolPct}%</span>
+              </div>
+              <div class="audio-slider-row">
+                <span class="audio-slider-label">雅乐音量</span>
+                <input class="audio-range-slider" type="range" min="0" max="100" step="1" value="${bgmVolPct}" data-modal-range="bgm" aria-label="雅乐音量" />
+                <span class="audio-slider-val mono" data-range-val="bgm">${bgmVolPct}%</span>
               </div>
             </div>
-            <div class="setting-preview">${powerSaverOn ? '已开启：画布降至 15fps 并简化粒子特效，适合手机长时间挂机' : '开启后将画布降至 15fps 并简化粒子特效，减少手机发热耗电'}</div>
 
-            <div class="setting-divider"></div>
+            <div class="settings-card-group">
+              <div class="settings-group-title">
+                <span>显示与省电</span>
+              </div>
+              <div class="setting-row">
+                <span class="setting-label">数值单位</span>
+                <div class="setting-pills" role="group">
+                  ${fmtOpts
+                    .map(
+                      (o) =>
+                        `<button class="setting-pill ${fmt === o.id ? 'active' : ''}" type="button" data-fmt="${o.id}">${o.label}</button>`
+                    )
+                    .join('')}
+                </div>
+              </div>
+              <div class="setting-preview mono">预览：${formatNum(12500)} / ${formatNum(384000000)} / ${formatNum(9.2e15)}</div>
 
-            <div class="redeem-section">
-              <div class="save-head-row">
-                <span class="setting-label">兑换码礼包</span>
-                ${redeemedCount > 0 ? `<span class="redeem-count mono">本存档已领取 ${redeemedCount} 个兑换码</span>` : ''}
+              <div class="setting-row">
+                <span class="setting-label">挂机省电模式</span>
+                <div class="setting-pills" role="group">
+                  <button class="setting-pill ${!powerSaverOn ? 'active' : ''}" type="button" data-power-saver="off">标准</button>
+                  <button class="setting-pill ${powerSaverOn ? 'active' : ''}" type="button" data-power-saver="on">省电 (15fps)</button>
+                </div>
+              </div>
+              <div class="setting-preview">${powerSaverOn ? '已开启：画布降至 15fps 并简化粒子特效，适合手机长时间挂机' : '开启后将画布降至 15fps 并简化粒子特效，减少手机发热耗电'}</div>
+            </div>
+
+            <div class="settings-card-group redeem-section">
+              <div class="settings-group-title">
+                <span>兑换码礼包</span>
+                ${redeemedCount > 0 ? `<span class="redeem-count mono">已领 ${redeemedCount} 个</span>` : ''}
               </div>
               <div class="redeem-row">
                 <textarea
                   class="redeem-input redeem-textarea mono"
                   id="redeem-code-input"
-                  rows="3"
+                  rows="2"
                   autocomplete="off"
                   spellcheck="false"
-                  placeholder="输入或粘贴兑换码（每行一个，支持一次批量兑换）"
+                  placeholder="输入或粘贴兑换码（每行一个，支持批量兑换）"
                 ></textarea>
                 <button class="act-btn gold redeem-submit-btn" type="button" data-redeem-submit data-tip="支持多行粘贴一次全部兑换（快捷键 Ctrl+Enter）">批量兑换</button>
               </div>
               ${redeemMsgHtml}
             </div>
 
-            <div class="setting-divider"></div>
-
-            <div class="save-head-row">
-              <span class="setting-label">压缩存档码</span>
-              <span class="save-len-tag mono">${code.length} 字符</span>
+            <div class="settings-card-group">
+              <div class="settings-group-title">
+                <span>存档文件与文本码</span>
+                <span class="save-len-tag mono">${code.length} 字符</span>
+              </div>
+              <div class="file-save-row">
+                <button class="act-btn primary" type="button" data-modal-act="download-save-file">下载存档 (.moyu)</button>
+                <button class="act-btn" type="button" data-modal-act="import-save-file">导入文件 (.moyu)</button>
+              </div>
+              <textarea class="save-textarea mono" id="save-code-box" rows="3">${code}</textarea>
+              <input type="file" id="save-file-input" accept=".moyu,.txt,text/plain" style="display:none" />
             </div>
-            <textarea class="save-textarea mono" id="save-code-box" rows="4">${code}</textarea>
-            <input type="file" id="save-file-input" accept=".txt,text/plain" style="display:none" />
-            ${this.saveToast ? `<div class="save-toast">${this.saveToast}</div>` : ''}
+
+            ${this.saveToast ? `<div class="save-toast" data-save-toast>${this.escapeHtml(this.saveToast)}</div>` : `<div class="save-toast hidden" data-save-toast></div>`}
             <div class="modal-actions">
-              <button class="act-btn primary" type="button" data-modal-act="copy-save">复制</button>
-              <button class="act-btn" type="button" data-modal-act="import-save">导入</button>
-              <button class="act-btn" type="button" data-modal-act="export-file">导出文件</button>
-              <button class="act-btn" type="button" data-modal-act="import-file">读文件</button>
+              <button class="act-btn primary" type="button" data-modal-act="copy-save">复制文本码</button>
+              <button class="act-btn" type="button" data-modal-act="import-save">导入文本码</button>
               <button class="act-btn danger-btn" type="button" data-modal-act="reset-save">重开</button>
               <button class="act-btn" type="button" data-modal-act="close-save">关闭</button>
             </div>
           </div>
         </div>
       `;
+
+      const showSaveToast = (msg: string): void => {
+        this.saveToast = msg;
+        const toastEl = this.modalHostEl.querySelector<HTMLElement>('[data-save-toast]');
+        if (toastEl) {
+          toastEl.textContent = msg;
+          toastEl.classList.toggle('hidden', !msg);
+        }
+        this.lastModalSig = this.computeModalSignature();
+      };
+
+      const daoNameInput = this.modalHostEl.querySelector<HTMLInputElement>(
+        '[data-ref="dao-name-input"]'
+      );
+      const commitDaoName = (): void => {
+        const raw = daoNameInput?.value ?? '';
+        const ok = this.engine.setDaoName(raw);
+        if (ok) {
+          this.playUiSfx('upgrade');
+          this.saveToast = `道号已更新为「${this.engine.save.daoName}」`;
+          this.renderModals();
+        } else {
+          this.playUiSfx('click');
+          showSaveToast('道号不能为空，请输入 1~10 个字');
+          daoNameInput?.focus();
+        }
+      };
+      this.modalHostEl
+        .querySelector('[data-modal-act="save-dao-name"]')
+        ?.addEventListener('click', commitDaoName);
+      daoNameInput?.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Escape') {
+          ev.stopPropagation();
+          daoNameInput.blur();
+        } else if (ev.key === 'Enter') {
+          ev.preventDefault();
+          ev.stopPropagation();
+          commitDaoName();
+        }
+      });
+
+      this.modalHostEl
+        .querySelector<HTMLButtonElement>('[data-modal-act="download-card"]')
+        ?.addEventListener('click', async (ev) => {
+          const btn = ev.currentTarget as HTMLButtonElement;
+          this.playUiSfx('click');
+          btn.disabled = true;
+          showSaveToast('正在绘制高清道尊战报名片…');
+          try {
+            const ok = await downloadDaoShareCard(this.engine);
+            showSaveToast(ok ? '已生成并下载道尊战报名片 (PNG)' : '名片生成失败，请稍后重试');
+          } finally {
+            btn.disabled = false;
+          }
+        });
+
+      this.modalHostEl
+        .querySelector<HTMLButtonElement>('[data-modal-act="copy-card"]')
+        ?.addEventListener('click', async (ev) => {
+          const btn = ev.currentTarget as HTMLButtonElement;
+          this.playUiSfx('click');
+          btn.disabled = true;
+          showSaveToast('正在复制战报名片图片…');
+          try {
+            const res = await copyDaoShareCard(this.engine);
+            showSaveToast(
+              res === 'copied'
+                ? '已复制名片图片到剪贴板，可直接粘贴分享！'
+                : '当前浏览器不支持图片剪贴板，已自动下载 PNG 名片'
+            );
+          } catch {
+            showSaveToast('名片复制失败，请点击「生成道尊名片 (PNG)」下载');
+          } finally {
+            btn.disabled = false;
+          }
+        });
+
+      this.modalHostEl
+        .querySelector('[data-modal-act="toggle-sfx"]')
+        ?.addEventListener('click', () => {
+          this.engine.toggleSound();
+          this.renderModals();
+        });
+
+      this.modalHostEl
+        .querySelector('[data-modal-act="toggle-bgm"]')
+        ?.addEventListener('click', () => {
+          const nextOn = this.engine.toggleBgm();
+          if (this.engine.save.soundEnabled) this.playUiSfx('click');
+          this.saveToast = nextOn ? '已开启国风雅乐（古琴/洞箫）' : '已关闭国风雅乐';
+          this.renderModals();
+        });
+
+      this.modalHostEl
+        .querySelectorAll<HTMLInputElement>('[data-modal-range]')
+        .forEach((slider) => {
+          slider.addEventListener('input', () => {
+            const kind = slider.dataset.modalRange;
+            const pct = Math.max(0, Math.min(100, Number(slider.value) || 0));
+            const valEl = this.modalHostEl.querySelector<HTMLElement>(`[data-range-val="${kind}"]`);
+            if (valEl) valEl.textContent = `${pct}%`;
+            if (kind === 'sfx') {
+              this.engine.setAudioVolumes(pct / 100, undefined);
+            } else if (kind === 'bgm') {
+              this.engine.setAudioVolumes(undefined, pct / 100);
+            }
+            this.lastModalSig = this.computeModalSignature();
+          });
+          slider.addEventListener('keydown', (ev) => {
+            if (ev.key === 'Escape') {
+              ev.stopPropagation();
+              slider.blur();
+            }
+          });
+        });
+
       this.modalHostEl.querySelectorAll<HTMLButtonElement>('[data-fmt]').forEach((btn) => {
         btn.addEventListener('click', () => {
           const nextFmt = btn.dataset.fmt as NumberFormatMode;
@@ -4205,12 +4477,21 @@ export class AppView {
       };
       redeemBtn?.addEventListener('click', submitRedeem);
       redeemInput?.addEventListener('keydown', (ev) => {
-        if (ev.key === 'Enter' && (ev.ctrlKey || ev.metaKey)) {
+        if (ev.key === 'Escape') {
+          ev.stopPropagation();
+          redeemInput.blur();
+        } else if (ev.key === 'Enter' && (ev.ctrlKey || ev.metaKey)) {
           ev.preventDefault();
           submitRedeem();
         }
       });
       const box = this.modalHostEl.querySelector<HTMLTextAreaElement>('#save-code-box');
+      box?.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Escape') {
+          ev.stopPropagation();
+          box.blur();
+        }
+      });
       const fileInput = this.modalHostEl.querySelector<HTMLInputElement>('#save-file-input');
       this.modalHostEl.querySelector('[data-modal-act="copy-save"]')?.addEventListener('click', () => {
         if (!box) return;
@@ -4229,35 +4510,50 @@ export class AppView {
           navigator.clipboard
             .writeText(text)
             .then(() => {
-              this.saveToast = `已复制（${text.length} 字符）`;
-              this.renderModals();
+              showSaveToast(`已复制存档码（${text.length} 字符）`);
             })
             .catch(() => {
-              this.saveToast = fallbackCopy() ? `已复制（${text.length} 字符）` : '请长按文本框全选复制，或点「导出文件」';
-              this.renderModals();
+              showSaveToast(
+                fallbackCopy()
+                  ? `已复制存档码（${text.length} 字符）`
+                  : '请长按文本框全选复制，或点「下载存档 (.moyu)」'
+              );
             });
         } else {
-          this.saveToast = fallbackCopy() ? `已复制（${text.length} 字符）` : '请长按文本框全选复制，或点「导出文件」';
-          this.renderModals();
+          showSaveToast(
+            fallbackCopy()
+              ? `已复制存档码（${text.length} 字符）`
+              : '请长按文本框全选复制，或点「下载存档 (.moyu)」'
+          );
         }
       });
-      this.modalHostEl.querySelector('[data-modal-act="export-file"]')?.addEventListener('click', () => {
-        if (!box) return;
-        const blob = new Blob([box.value], { type: 'text/plain;charset=utf-8' });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = `moyu-xiuxian-F${this.engine.save.floor}-Lv${this.engine.save.playerLevel}.txt`;
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-        window.setTimeout(() => URL.revokeObjectURL(url), 1500);
-        this.saveToast = '已导出 .txt 存档文件';
-        this.renderModals();
-      });
-      this.modalHostEl.querySelector('[data-modal-act="import-file"]')?.addEventListener('click', () => {
-        fileInput?.click();
-      });
+      this.modalHostEl
+        .querySelector('[data-modal-act="download-save-file"]')
+        ?.addEventListener('click', () => {
+          this.playUiSfx('click');
+          const exported = this.engine.exportSave();
+          const safeDaoName =
+            (this.engine.save.daoName || '摸鱼散修')
+              .replace(/[\\/:*?"<>|\s]+/g, '')
+              .slice(0, 10) || '道友';
+          const blob = new Blob([exported], { type: 'text/plain;charset=utf-8' });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = `moyu-xiuxian-${safeDaoName}-F${this.engine.save.maxFloor}.moyu`;
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+          showSaveToast(`已下载存档文件：${a.download}`);
+        });
+      this.modalHostEl
+        .querySelector('[data-modal-act="import-save-file"]')
+        ?.addEventListener('click', () => {
+          this.playUiSfx('click');
+          if (fileInput) fileInput.value = '';
+          fileInput?.click();
+        });
       fileInput?.addEventListener('change', () => {
         const f = fileInput.files?.[0];
         if (!f) return;
@@ -4268,9 +4564,10 @@ export class AppView {
           if (ok) {
             this.editingBuildSlot = null;
             this.lastQuickBuildSig = '';
+            this.lastGuideSig = '';
             this.lastMeterRenderAt = 0;
           }
-          this.saveToast = ok ? '文件存档导入成功' : '存档文件格式无效';
+          this.saveToast = ok ? `文件存档导入成功（${f.name}）` : '存档文件格式无效，请检查 .moyu / .txt 文件';
           this.renderModals();
         };
         reader.readAsText(f, 'utf-8');
@@ -4281,33 +4578,18 @@ export class AppView {
         if (ok) {
           this.editingBuildSlot = null;
           this.lastQuickBuildSig = '';
+          this.lastGuideSig = '';
           this.lastMeterRenderAt = 0;
-          this.saveToast = '导入成功';
+          this.saveToast = '存档码导入成功';
           this.renderModals();
         } else {
-          this.saveToast = '格式无效';
-          const modalCard = this.modalHostEl.querySelector<HTMLElement>('.modal-card[data-save-modal]');
-          let toastEl = modalCard?.querySelector<HTMLElement>('.save-toast') ?? null;
-          if (!toastEl && modalCard) {
-            toastEl = document.createElement('div');
-            toastEl.className = 'save-toast';
-            const actionsEl = modalCard.querySelector('.modal-actions');
-            if (actionsEl) {
-              modalCard.insertBefore(toastEl, actionsEl);
-            } else {
-              modalCard.appendChild(toastEl);
-            }
-          }
-          if (toastEl) {
-            toastEl.textContent = this.saveToast;
-          }
-          this.lastModalSig = this.computeModalSignature();
+          showSaveToast('存档码格式无效，请确认完整粘贴 MOYU6 存档码');
         }
       });
       this.modalHostEl.querySelector('[data-modal-act="reset-save"]')?.addEventListener('click', async () => {
         const confirmed = await showConfirmModal({
           title: '确认重开存档',
-          message: '清空后将从炼气一重第 1 层重新开始，且无法撤销（建议先导出或复制存档码备份）。',
+          message: '清空后将从炼气一重第 1 层重新开始，且无法撤销（建议先下载 .moyu 存档或复制存档码备份）。',
           sections: [
             {
               heading: '将永久清空',
@@ -4322,6 +4604,7 @@ export class AppView {
         if (confirmed) {
           this.editingBuildSlot = null;
           this.lastQuickBuildSig = '';
+          this.lastGuideSig = '';
           this.lastMeterRenderAt = 0;
           this.engine.resetSave();
           this.saveModalOpen = false;

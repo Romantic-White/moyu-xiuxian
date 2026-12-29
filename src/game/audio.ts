@@ -12,32 +12,110 @@ export function getActiveSoundSynth(): SoundSynth | null {
 
 const MASTER_VOLUME = 0.72;
 
+// 中国 D 大调五声音阶（宫商角徵羽：D4 E4 F#4 A4 B4 D5 E5 F#5 A5）与古琴低音散音（D3 / A3）
+const ZEN_PENTATONIC_SCALE = [
+  293.66, // D4
+  329.63, // E4
+  369.99, // F#4
+  440.0, // A4
+  493.88, // B4
+  587.33, // D5
+  659.25, // E5
+  739.99, // F#5
+  880.0, // A5
+] as const;
+
+const ZEN_DRONE_NOTES = [146.83, 220.0] as const; // D3, A3
+
 export class SoundSynth {
   private ctx: AudioContext | null = null;
   private masterIn: DynamicsCompressorNode | null = null;
   private masterGain: GainNode | null = null;
+  private sfxGain: GainNode | null = null;
+  private bgmGain: GainNode | null = null;
   private noiseBuffer: AudioBuffer | null = null;
   private lastPlayedAt = new Map<string, number>();
   private enabled = false;
+  private bgmEnabled = false;
+  private sfxVolume = 0.75;
+  private bgmVolume = 0.45;
   private suppressed = false; // 老板键伪装时强制静音
+  private bgmTimer: number | null = null;
+  private bgmStep = 0;
+  private bgmNoteIdx = 3; // 从 A4 柔和起音
+  private gestureUnlockBound = false;
 
   constructor() {
     activeSoundSynth = this;
   }
 
+  private clampVolume(vol: number): number {
+    if (!Number.isFinite(vol)) return 0.5;
+    return Math.max(0, Math.min(1, vol));
+  }
+
   setEnabled(enabled: boolean): void {
     this.enabled = enabled;
     if (enabled && !this.suppressed) {
-      const ctx = this.ensureContext();
-      this.syncMasterGain(ctx);
+      const ctx = this.ensureAnyContext();
+      this.syncGains(ctx);
     } else {
-      this.syncMasterGain(this.ctx);
+      this.syncGains(this.ctx);
     }
+  }
+
+  setBgmEnabled(enabled: boolean): void {
+    this.bgmEnabled = enabled;
+    if (enabled && !this.suppressed) {
+      const ctx = this.ensureAnyContext();
+      this.syncGains(ctx);
+      this.startBgmLoop();
+      if (ctx && ctx.state === 'suspended') {
+        this.bindGestureUnlock();
+      }
+    } else {
+      this.stopBgmLoop();
+      this.syncGains(this.ctx);
+    }
+  }
+
+  isBgmEnabled(): boolean {
+    return this.bgmEnabled;
+  }
+
+  setSfxVolume(vol: number): void {
+    this.sfxVolume = this.clampVolume(vol);
+    this.syncGains(this.ctx);
+  }
+
+  setBgmVolume(vol: number): void {
+    this.bgmVolume = this.clampVolume(vol);
+    this.syncGains(this.ctx);
   }
 
   setSuppressed(suppressed: boolean): void {
     this.suppressed = suppressed;
-    this.syncMasterGain(this.ctx);
+    if (suppressed) {
+      this.stopBgmLoop();
+      if (this.ctx && this.masterGain) {
+        const now = this.ctx.currentTime;
+        const current = Math.max(0.0001, this.masterGain.gain.value);
+        this.masterGain.gain.cancelScheduledValues(now);
+        this.masterGain.gain.setValueAtTime(current, now);
+        this.masterGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.08);
+      }
+      return;
+    }
+
+    if (this.enabled || this.bgmEnabled) {
+      const ctx = this.ensureAnyContext();
+      this.syncGains(ctx, true);
+      if (this.bgmEnabled) {
+        this.startBgmLoop();
+      }
+    } else {
+      this.syncGains(this.ctx);
+    }
   }
 
   isEnabled(): boolean {
@@ -56,16 +134,44 @@ export class SoundSynth {
     return true;
   }
 
-  private syncMasterGain(ctx: AudioContext | null): void {
-    if (!ctx || !this.masterGain) return;
-    const now = ctx.currentTime;
-    const target = this.enabled && !this.suppressed ? MASTER_VOLUME : 0.0001;
-    this.masterGain.gain.cancelScheduledValues(now);
-    this.masterGain.gain.setTargetAtTime(target, now, 0.012);
+  private bindGestureUnlock(): void {
+    if (this.gestureUnlockBound || typeof window === 'undefined') return;
+    this.gestureUnlockBound = true;
+    const unlock = () => {
+      window.removeEventListener('pointerdown', unlock);
+      window.removeEventListener('keydown', unlock);
+      this.gestureUnlockBound = false;
+      if (this.ctx && this.ctx.state === 'suspended' && !this.suppressed && (this.enabled || this.bgmEnabled)) {
+        this.ctx.resume().catch(() => {});
+      }
+    };
+    window.addEventListener('pointerdown', unlock, { passive: true });
+    window.addEventListener('keydown', unlock, { passive: true });
   }
 
-  private ensureContext(): AudioContext | null {
-    if (!this.enabled || this.suppressed) return null;
+  private syncGains(ctx: AudioContext | null, smoothMaster = false): void {
+    if (!ctx || !this.masterGain) return;
+    const now = ctx.currentTime;
+    const anyActive = !this.suppressed && (this.enabled || this.bgmEnabled);
+    const targetMaster = anyActive ? MASTER_VOLUME : 0.0001;
+    this.masterGain.gain.cancelScheduledValues(now);
+    this.masterGain.gain.setTargetAtTime(targetMaster, now, smoothMaster ? 0.05 : 0.015);
+
+    if (this.sfxGain) {
+      const targetSfx = this.enabled && !this.suppressed ? Math.max(0.0001, this.sfxVolume) : 0.0001;
+      this.sfxGain.gain.cancelScheduledValues(now);
+      this.sfxGain.gain.setTargetAtTime(targetSfx, now, 0.015);
+    }
+
+    if (this.bgmGain) {
+      const targetBgm = this.bgmEnabled && !this.suppressed ? Math.max(0.0001, this.bgmVolume) : 0.0001;
+      this.bgmGain.gain.cancelScheduledValues(now);
+      this.bgmGain.gain.setTargetAtTime(targetBgm, now, 0.06);
+    }
+  }
+
+  private ensureAnyContext(): AudioContext | null {
+    if (this.suppressed || (!this.enabled && !this.bgmEnabled)) return null;
     if (!this.ctx && typeof window !== 'undefined') {
       const AudioCtx =
         window.AudioContext ||
@@ -79,14 +185,32 @@ export class SoundSynth {
         compressor.attack.setValueAtTime(0.003, ctx.currentTime);
         compressor.release.setValueAtTime(0.14, ctx.currentTime);
 
+        const sfxGain = ctx.createGain();
+        sfxGain.gain.setValueAtTime(
+          this.enabled ? Math.max(0.0001, this.sfxVolume) : 0.0001,
+          ctx.currentTime
+        );
+
+        const bgmGain = ctx.createGain();
+        bgmGain.gain.setValueAtTime(
+          this.bgmEnabled ? Math.max(0.0001, this.bgmVolume) : 0.0001,
+          ctx.currentTime
+        );
+
         const masterGain = ctx.createGain();
         masterGain.gain.setValueAtTime(MASTER_VOLUME, ctx.currentTime);
 
+        // SFX -> sfxGain -> compressor -> masterGain
+        sfxGain.connect(compressor);
         compressor.connect(masterGain);
+        // BGM -> bgmGain -> masterGain
+        bgmGain.connect(masterGain);
         masterGain.connect(ctx.destination);
 
         this.ctx = ctx;
         this.masterIn = compressor;
+        this.sfxGain = sfxGain;
+        this.bgmGain = bgmGain;
         this.masterGain = masterGain;
       }
     }
@@ -94,13 +218,183 @@ export class SoundSynth {
       this.ctx.resume().catch(() => {});
     }
     if (this.ctx) {
-      this.syncMasterGain(this.ctx);
+      this.syncGains(this.ctx);
     }
     return this.ctx;
   }
 
+  private ensureContext(): AudioContext | null {
+    if (!this.enabled || this.suppressed) return null;
+    return this.ensureAnyContext();
+  }
+
   private getOutputNode(ctx: AudioContext): AudioNode {
-    return this.masterIn ?? ctx.destination;
+    return this.sfxGain ?? this.masterIn ?? ctx.destination;
+  }
+
+  private startBgmLoop(): void {
+    if (typeof window === 'undefined' || !this.bgmEnabled || this.suppressed) return;
+    if (this.bgmTimer !== null) return;
+    this.scheduleNextBgmBeat(260);
+  }
+
+  private stopBgmLoop(): void {
+    if (this.bgmTimer !== null && typeof window !== 'undefined') {
+      window.clearTimeout(this.bgmTimer);
+      this.bgmTimer = null;
+    }
+  }
+
+  private scheduleNextBgmBeat(delayMs: number): void {
+    if (typeof window === 'undefined' || !this.bgmEnabled || this.suppressed) {
+      this.bgmTimer = null;
+      return;
+    }
+    this.bgmTimer = window.setTimeout(() => {
+      this.bgmTimer = null;
+      if (!this.bgmEnabled || this.suppressed) return;
+      this.playZenBgmStep();
+      const nextDelay = Math.round(1600 + Math.random() * 1000);
+      this.scheduleNextBgmBeat(nextDelay);
+    }, delayMs);
+  }
+
+  /** 生成式五声禅意古琴 + 洞箫背景音乐单步 */
+  private playZenBgmStep(): void {
+    if (!this.bgmEnabled || this.suppressed) return;
+    const ctx = this.ensureAnyContext();
+    if (!ctx || !this.bgmGain || ctx.state !== 'running') {
+      if (ctx && ctx.state === 'suspended') {
+        this.bindGestureUnlock();
+      }
+      return;
+    }
+
+    const out = this.bgmGain;
+    const now = ctx.currentTime;
+    const step = this.bgmStep;
+    this.bgmStep += 1;
+
+    // 1. 选择柔和五声旋律音：偏级进与四五度古琴走弦，句尾自然归落宫/徵音
+    if (step % 8 === 0) {
+      this.bgmNoteIdx = Math.random() < 0.55 ? 0 : 3; // D4 或 A4
+    } else {
+      const deltaPool = [-2, -1, -1, 1, 1, 2, 3, -3];
+      const delta = deltaPool[Math.floor(Math.random() * deltaPool.length)];
+      this.bgmNoteIdx = Math.max(
+        0,
+        Math.min(ZEN_PENTATONIC_SCALE.length - 1, this.bgmNoteIdx + delta)
+      );
+    }
+    const freq = ZEN_PENTATONIC_SCALE[this.bgmNoteIdx];
+    const decaySec = 1.8 + Math.random() * 1.0;
+
+    // 2. 古琴温润拨弦（三角基音 + 微失谐丝弦暖感 + 轻柔二次泛音，低通 1600 -> 480Hz）
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.Q.setValueAtTime(1.15, now);
+    lp.frequency.setValueAtTime(1600, now);
+    lp.frequency.exponentialRampToValueAtTime(480, now + decaySec);
+    lp.connect(out);
+
+    const fund = ctx.createOscillator();
+    const fGain = ctx.createGain();
+    fund.type = 'triangle';
+    fund.frequency.setValueAtTime(freq, now);
+    fund.detune.setValueAtTime((Math.random() - 0.5) * 6, now);
+    fGain.gain.setValueAtTime(0.0008, now);
+    fGain.gain.linearRampToValueAtTime(0.095, now + 0.018);
+    fGain.gain.exponentialRampToValueAtTime(0.0005, now + decaySec);
+    fund.connect(fGain);
+    fGain.connect(lp);
+    fund.start(now);
+    fund.stop(now + decaySec + 0.05);
+
+    const overtone = ctx.createOscillator();
+    const oGain = ctx.createGain();
+    overtone.type = 'sine';
+    overtone.frequency.setValueAtTime(freq * 2, now);
+    overtone.detune.setValueAtTime((Math.random() - 0.5) * 4, now);
+    oGain.gain.setValueAtTime(0.0006, now);
+    oGain.gain.linearRampToValueAtTime(0.032, now + 0.012);
+    oGain.gain.exponentialRampToValueAtTime(0.0005, now + decaySec * 0.65);
+    overtone.connect(oGain);
+    oGain.connect(lp);
+    overtone.start(now);
+    overtone.stop(now + decaySec * 0.68 + 0.04);
+
+    // 3. 每 4 拍轻抚低音散音（D3 / A3）铺底
+    if (step % 4 === 0) {
+      const droneFreq = ZEN_DRONE_NOTES[(step / 4) % 2 === 0 ? 0 : 1];
+      const droneDur = 3.0;
+      const drone = ctx.createOscillator();
+      const dLp = ctx.createBiquadFilter();
+      const dGain = ctx.createGain();
+      drone.type = 'triangle';
+      drone.frequency.setValueAtTime(droneFreq, now);
+      dLp.type = 'lowpass';
+      dLp.frequency.setValueAtTime(620, now);
+      dLp.frequency.exponentialRampToValueAtTime(260, now + droneDur);
+      dGain.gain.setValueAtTime(0.0008, now);
+      dGain.gain.linearRampToValueAtTime(0.055, now + 0.09);
+      dGain.gain.exponentialRampToValueAtTime(0.0005, now + droneDur);
+      drone.connect(dLp);
+      dLp.connect(dGain);
+      dGain.connect(out);
+      drone.start(now);
+      drone.stop(now + droneDur + 0.05);
+    }
+
+    // 4. 每 3~4 乐句织入一缕空灵洞箫气声长音（3.2s，0.7s 缓起，柔和散去）
+    if (step > 0 && (step % 4 === 3 || step % 7 === 0)) {
+      const xiaoIdx = Math.max(0, Math.min(5, this.bgmNoteIdx > 4 ? this.bgmNoteIdx - 2 : this.bgmNoteIdx + 1));
+      const xiaoFreq = ZEN_PENTATONIC_SCALE[xiaoIdx];
+      const xiaoDur = 3.2;
+
+      const xiaoOsc = ctx.createOscillator();
+      const vibOsc = ctx.createOscillator();
+      const vibGain = ctx.createGain();
+      const xGain = ctx.createGain();
+
+      xiaoOsc.type = 'sine';
+      xiaoOsc.frequency.setValueAtTime(xiaoFreq, now);
+
+      vibOsc.type = 'sine';
+      vibOsc.frequency.setValueAtTime(4.2, now);
+      vibGain.gain.setValueAtTime(1.6, now);
+      vibOsc.connect(vibGain);
+      vibGain.connect(xiaoOsc.frequency);
+
+      xGain.gain.setValueAtTime(0.0005, now);
+      xGain.gain.linearRampToValueAtTime(0.044, now + 0.7);
+      xGain.gain.linearRampToValueAtTime(0.036, now + 2.1);
+      xGain.gain.exponentialRampToValueAtTime(0.0005, now + xiaoDur);
+
+      xiaoOsc.connect(xGain);
+      xGain.connect(out);
+      xiaoOsc.start(now);
+      vibOsc.start(now);
+      xiaoOsc.stop(now + xiaoDur + 0.05);
+      vibOsc.stop(now + xiaoDur + 0.05);
+
+      // 极轻洞箫吹口气声质感
+      const breath = ctx.createBufferSource();
+      breath.buffer = this.getNoiseBuffer(ctx);
+      breath.loop = true;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(xiaoFreq * 2, now);
+      bp.Q.setValueAtTime(7.5, now);
+      const bGain = ctx.createGain();
+      bGain.gain.setValueAtTime(0.0002, now);
+      bGain.gain.linearRampToValueAtTime(0.0045, now + 0.7);
+      bGain.gain.exponentialRampToValueAtTime(0.0002, now + xiaoDur);
+      breath.connect(bp);
+      bp.connect(bGain);
+      bGain.connect(out);
+      breath.start(now);
+      breath.stop(now + xiaoDur + 0.05);
+    }
   }
 
   private getNoiseBuffer(ctx: AudioContext): AudioBuffer {
