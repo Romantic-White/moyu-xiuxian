@@ -6594,16 +6594,37 @@ button:disabled {
 
 .boss-traits-row {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   gap: 4px;
-  margin-top: 2px;
+  height: 20px;
+  min-height: 20px;
+  max-height: 20px;
+  overflow: hidden;
   min-width: 0;
 }
 
 .boss-traits-row.hidden,
 .boss-traits-row:empty {
-  display: none;
+  display: flex !important;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.stage-hud .enemy-name {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.stage-hud .enemy-meta {
+  flex-wrap: nowrap;
+}
+
+.stage-hud .dps-val {
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .boss-trait-pill {
@@ -11809,6 +11830,11 @@ button:disabled {
     grid-template-columns: 1fr 1px 1fr;
     padding: 3px 6px;
     gap: 5px;
+  }
+  .boss-traits-row {
+    height: 17px;
+    min-height: 17px;
+    max-height: 17px;
   }
   .hud-divider {
     height: auto;
