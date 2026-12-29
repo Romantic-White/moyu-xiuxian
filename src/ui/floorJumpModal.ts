@@ -1,3 +1,4 @@
+import { getActiveSoundSynth } from '../game/audio';
 import { roundToNiceStep } from '../game/combat';
 import { SECRET_REALMS } from '../game/data';
 import { setElementTooltip } from './tooltip';
@@ -320,12 +321,14 @@ export class FloorJumpModal {
     this.mountedHost = host;
 
     const close = (): void => {
+      getActiveSoundSynth()?.playUiClick();
       const cb = this.onCloseCb;
       this.unmount();
       cb?.();
     };
 
     const jumpTo = (floor: number): void => {
+      getActiveSoundSynth()?.playUiClick();
       const target = clampFloor(floor, this.safeMax);
       const cb = this.onJumpCb;
       this.unmount();
@@ -347,6 +350,7 @@ export class FloorJumpModal {
       if (cycleBtn && !cycleBtn.disabled) {
         const nextCycle = Number(cycleBtn.dataset.fjCycle);
         if (Number.isFinite(nextCycle) && this.mountedHost && this.onJumpCb && this.onCloseCb) {
+          getActiveSoundSynth()?.playUiTab();
           this.selectedCycle = nextCycle;
           this.render(this.mountedHost, this.lastCurrentFloor, this.safeMax, this.onJumpCb, this.onCloseCb);
         }
@@ -356,6 +360,7 @@ export class FloorJumpModal {
       if (cycleStepBtn && !cycleStepBtn.disabled) {
         const delta = Number(cycleStepBtn.dataset.fjCycleStep);
         if (Number.isFinite(delta) && this.mountedHost && this.onJumpCb && this.onCloseCb) {
+          getActiveSoundSynth()?.playUiTab();
           this.selectedCycle = (this.selectedCycle ?? 1) + delta;
           this.render(this.mountedHost, this.lastCurrentFloor, this.safeMax, this.onJumpCb, this.onCloseCb);
         }

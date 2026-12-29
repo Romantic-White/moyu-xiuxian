@@ -91,22 +91,26 @@ export class TowerModal {
     const backdrop = host.querySelector<HTMLElement>('[data-tower-backdrop]');
     backdrop?.addEventListener('click', (ev) => {
       if (ev.target === backdrop) {
+        this.engineRef?.sound.playUiClick();
         this.onCloseRef?.();
         return;
       }
       const el = ev.target as HTMLElement;
       if (el.closest('[data-tower-close]')) {
+        this.engineRef?.sound.playUiClick();
         this.onCloseRef?.();
         return;
       }
       if (el.closest('[data-trial-mode-cycle]')) {
         if (this.engineRef && this.hostRef && this.onCloseRef && this.onStartTrialRef) {
+          this.engineRef.sound.playUiClick();
           this.engineRef.cycleTrialMode();
           this.render(this.hostRef, this.engineRef, this.onCloseRef, this.onStartTrialRef);
         }
         return;
       }
       if (el.closest('[data-tower-exit]')) {
+        this.engineRef?.sound.playUiClick();
         this.engineRef?.exitChallenge();
         this.onCloseRef?.();
         return;
@@ -115,6 +119,7 @@ export class TowerModal {
       if (tabBtn) {
         const nextMode = tabBtn.dataset.trialTab as ChallengeMode;
         if (nextMode !== this.activeMode && this.hostRef && this.engineRef && this.onCloseRef && this.onStartTrialRef) {
+          this.engineRef.sound.playUiTab();
           this.activeMode = nextMode;
           this.render(this.hostRef, this.engineRef, this.onCloseRef, this.onStartTrialRef);
         }
@@ -122,6 +127,7 @@ export class TowerModal {
       }
       const goBtn = el.closest<HTMLButtonElement>('[data-trial-go]');
       if (goBtn && !goBtn.disabled) {
+        this.engineRef?.sound.playUiClick();
         const raw = goBtn.dataset.trialGo ?? '';
         const [mode, stStr] = raw.split(':');
         this.onStartTrialRef?.(mode as ChallengeMode, Number(stStr) || 1);
@@ -248,6 +254,7 @@ export class TowerModal {
       cardsHtml = TOWER_STAGES.map((cfg) => {
         const isCleared = cfg.stage <= towerCleared;
         const isUnlocked = cfg.stage <= towerCleared + 1;
+        const isNextTarget = !isCleared && isUnlocked;
         const isCurrent = activeCh?.mode === 'tower' && activeCh.stage === cfg.stage;
         const kills = record[cfg.id] ?? 0;
         const stars = getBestiaryStar(kills, true);
@@ -255,23 +262,25 @@ export class TowerModal {
         const dropMeta = RARITIES[cfg.minDropRarity];
         const recPowNum = getTrialRecommendedPower('tower', cfg.stage);
         const recPow = formatNum(recPowNum);
-        const readyPill = renderReadinessPill(playerPower, recPowNum);
+        const readyPill = !isCleared ? renderReadinessPill(playerPower, recPowNum) : '';
         const filterStyle =
           cfg.hue || (cfg.sat && cfg.sat !== 1)
             ? `filter:hue-rotate(${cfg.hue ?? 0}deg) saturate(${cfg.sat ?? 1})`
             : '';
 
-        const statusBadge = isCurrent
+        const headStatusHtml = isCurrent
           ? `<span class="tower-badge fighting">激战中</span>`
           : isCleared
-            ? `<span class="tower-badge cleared">已首通</span>`
-            : isUnlocked
-              ? `<span class="tower-badge next">可挑战</span>`
-              : `<span class="tower-badge locked">镇妖${cfg.stage - 1}阶</span>`;
+            ? `<span class="tower-cleared-status mono" style="font-size:12px;color:var(--accent-jade-bright);white-space:nowrap">已首通 · 斩 ${formatNum(kills)} · <span class="tower-stars">${starStr}</span></span>`
+            : `${readyPill}${
+                isUnlocked
+                  ? `<span class="tower-badge next">可挑战</span>`
+                  : `<span class="tower-badge locked">镇妖${cfg.stage - 1}阶</span>`
+              }`;
         const btnLabel = isCurrent ? '激战中' : isCleared ? '再战' : isUnlocked ? '挑战' : '未解锁';
 
         return `
-          <article class="tower-card ${isCleared ? 'cleared' : ''} ${!isUnlocked ? 'locked' : ''} ${isCurrent ? 'fighting' : ''}">
+          <article class="tower-card ${isCleared ? 'cleared is-cleared' : ''} ${isNextTarget ? 'is-next-target' : ''} ${!isUnlocked ? 'locked' : ''} ${isCurrent ? 'fighting' : ''}">
             <div class="tower-sprite-box">
               <img class="tower-sprite" src="${base}sprites/${cfg.spriteId}.png" alt="${cfg.name}" style="${isUnlocked ? filterStyle : ''}" />
               <span class="tower-stage-num mono">第${cfg.stage}重</span>
@@ -280,13 +289,12 @@ export class TowerModal {
               <div class="tower-card-head">
                 <strong style="color:${isUnlocked ? cfg.color : 'var(--ink-muted)'}">${cfg.name}</strong>
                 <div class="tower-head-badges">
-                  ${readyPill}
-                  ${statusBadge}
+                  ${headStatusHtml}
                 </div>
               </div>
               <div class="tower-meta-row mono">
                 <span>推荐 ${cfg.recommendedFloor}层 · 战力 ${recPow}</span>
-                <span class="tower-stars">${starStr}</span>
+                ${isCleared ? '' : `<span class="tower-stars">${starStr}</span>`}
               </div>
               ${
                 cfg.unlockRewardText
@@ -295,7 +303,7 @@ export class TowerModal {
               }
               <div class="tower-reward-row">
                 <span class="tower-reward-chip" style="color:${dropMeta.color};border-color:${dropMeta.border};background:${dropMeta.bgTint}">保底${dropMeta.name}</span>
-                <span class="tower-reward-chip gold">${isCleared ? `已斩 ${formatNum(kills)} 次` : '首通解锁'}</span>
+                ${isCleared ? '' : `<span class="tower-reward-chip gold">首通解锁</span>`}
                 <button class="mini-act-btn ${isUnlocked && !isCurrent ? 'gold' : ''}" type="button"
                         data-trial-go="tower:${cfg.stage}" ${!isUnlocked || isCurrent ? 'disabled' : ''}>${btnLabel}</button>
               </div>
@@ -336,17 +344,20 @@ export class TowerModal {
       cardsHtml = HERB_TRIALS.map((cfg) => {
         const isCleared = cfg.stage <= herbCleared;
         const isUnlocked = cfg.stage <= herbCleared + 1;
+        const isNextTarget = !isCleared && isUnlocked;
         const isCurrent = activeCh?.mode === 'herb' && activeCh.stage === cfg.stage;
         const recPowNum = getTrialRecommendedPower('herb', cfg.stage);
         const recPow = formatNum(recPowNum);
-        const readyPill = renderReadinessPill(playerPower, recPowNum);
-        const statusBadge = isCurrent
+        const readyPill = !isCleared ? renderReadinessPill(playerPower, recPowNum) : '';
+        const headStatusHtml = isCurrent
           ? `<span class="tower-badge fighting">护丹中</span>`
           : isCleared
-            ? `<span class="tower-badge cleared">可刷灵草</span>`
-            : isUnlocked
-              ? `<span class="tower-badge next">可挑战</span>`
-              : `<span class="tower-badge locked">药境${cfg.stage - 1}阶</span>`;
+            ? `<span class="tower-cleared-status mono" style="font-size:12px;color:var(--accent-jade-bright);white-space:nowrap">已首通 · 可刷灵草</span>`
+            : `${readyPill}${
+                isUnlocked
+                  ? `<span class="tower-badge next">可挑战</span>`
+                  : `<span class="tower-badge locked">药境${cfg.stage - 1}阶</span>`
+              }`;
         const btnLabel = isCurrent
           ? activeCh?.autoRepeat
             ? '刷草中'
@@ -358,7 +369,7 @@ export class TowerModal {
               : '未解锁';
 
         return `
-          <article class="tower-card trial-herb-card ${isCleared ? 'cleared' : ''} ${!isUnlocked ? 'locked' : ''} ${isCurrent ? 'fighting' : ''}">
+          <article class="tower-card trial-herb-card ${isCleared ? 'cleared is-cleared' : ''} ${isNextTarget ? 'is-next-target' : ''} ${!isUnlocked ? 'locked' : ''} ${isCurrent ? 'fighting' : ''}">
             <div class="tower-sprite-box">
               <img class="tower-sprite" src="${base}sprites/${cfg.spriteId}.png" alt="${cfg.name}" />
               <span class="tower-stage-num mono">${cfg.waves}波潮</span>
@@ -367,8 +378,7 @@ export class TowerModal {
               <div class="tower-card-head">
                 <strong style="color:${isUnlocked ? cfg.color : 'var(--ink-muted)'}">${cfg.name}</strong>
                 <div class="tower-head-badges">
-                  ${readyPill}
-                  ${statusBadge}
+                  ${headStatusHtml}
                 </div>
               </div>
               <div class="tower-meta-row mono">
@@ -381,7 +391,7 @@ export class TowerModal {
                   : ''
               }
               <div class="tower-reward-row">
-                <span class="tower-reward-chip gold">${isCleared ? '丹方已录' : `首通 +${formatNum(cfg.herbReward)}灵草`}</span>
+                ${isCleared ? `<span class="mono" style="font-size:12px;color:var(--ink-secondary)">丹方已录</span>` : `<span class="tower-reward-chip gold">首通 +${formatNum(cfg.herbReward)}灵草</span>`}
                 <button class="mini-act-btn ${isUnlocked && !isCurrent ? 'primary' : ''}" type="button"
                         data-trial-go="herb:${cfg.stage}" ${!isUnlocked || isCurrent ? 'disabled' : ''}>${btnLabel}</button>
               </div>
@@ -424,25 +434,28 @@ export class TowerModal {
       cardsHtml = SWORD_TRIALS.map((cfg) => {
         const isCleared = cfg.stage <= swordCleared;
         const isUnlocked = cfg.stage <= swordCleared + 1;
+        const isNextTarget = !isCleared && isUnlocked;
         const isCurrent = activeCh?.mode === 'sword' && activeCh.stage === cfg.stage;
         const recPowNum = getTrialRecommendedPower('sword', cfg.stage);
         const recPow = formatNum(recPowNum);
-        const readyPill = renderReadinessPill(playerPower, recPowNum);
+        const readyPill = !isCleared ? renderReadinessPill(playerPower, recPowNum) : '';
         const filterStyle =
           cfg.hue || (cfg.sat && cfg.sat !== 1)
             ? `filter:hue-rotate(${cfg.hue ?? 0}deg) saturate(${cfg.sat ?? 1})`
             : '';
-        const statusBadge = isCurrent
+        const headStatusHtml = isCurrent
           ? `<span class="tower-badge fighting">斩碑中</span>`
           : isCleared
-            ? `<span class="tower-badge cleared">已斩破</span>`
-            : isUnlocked
-              ? `<span class="tower-badge next">可试剑</span>`
-              : `<span class="tower-badge locked">剑碑${cfg.stage - 1}碑</span>`;
+            ? `<span class="tower-cleared-status mono" style="font-size:12px;color:var(--accent-jade-bright);white-space:nowrap">已斩破 · 神通已悟</span>`
+            : `${readyPill}${
+                isUnlocked
+                  ? `<span class="tower-badge next">可试剑</span>`
+                  : `<span class="tower-badge locked">剑碑${cfg.stage - 1}碑</span>`
+              }`;
         const btnLabel = isCurrent ? '激战中' : isCleared ? '再试剑' : isUnlocked ? '试剑' : '未解锁';
 
         return `
-          <article class="tower-card trial-sword-card ${isCleared ? 'cleared' : ''} ${!isUnlocked ? 'locked' : ''} ${isCurrent ? 'fighting' : ''}">
+          <article class="tower-card trial-sword-card ${isCleared ? 'cleared is-cleared' : ''} ${isNextTarget ? 'is-next-target' : ''} ${!isUnlocked ? 'locked' : ''} ${isCurrent ? 'fighting' : ''}">
             <div class="tower-sprite-box">
               <img class="tower-sprite" src="${base}sprites/${cfg.spriteId}.png" alt="${cfg.name}" style="${isUnlocked ? filterStyle : ''}" />
               <span class="tower-stage-num mono">${cfg.timeLimitSec}s限</span>
@@ -451,8 +464,7 @@ export class TowerModal {
               <div class="tower-card-head">
                 <strong style="color:${isUnlocked ? cfg.color : 'var(--ink-muted)'}">${cfg.name}</strong>
                 <div class="tower-head-badges">
-                  ${readyPill}
-                  ${statusBadge}
+                  ${headStatusHtml}
                 </div>
               </div>
               <div class="tower-meta-row mono">
@@ -465,7 +477,7 @@ export class TowerModal {
                   : ''
               }
               <div class="tower-reward-row">
-                <span class="tower-reward-chip gold">${isCleared ? '神通已悟' : '首通领悟'}</span>
+                ${isCleared ? '' : `<span class="tower-reward-chip gold">首通领悟</span>`}
                 <button class="mini-act-btn ${isUnlocked && !isCurrent ? 'gold' : ''}" type="button"
                         data-trial-go="sword:${cfg.stage}" ${!isUnlocked || isCurrent ? 'disabled' : ''}>${btnLabel}</button>
               </div>
@@ -509,11 +521,12 @@ export class TowerModal {
       cardsHtml = HUNT_TRIALS.map((cfg) => {
         const isCleared = cfg.stage <= huntCleared;
         const isUnlocked = cfg.stage <= huntCleared + 1;
+        const isNextTarget = !isCleared && isUnlocked;
         const isCurrent = activeCh?.mode === 'hunt' && activeCh.stage === cfg.stage;
         const dropMeta = RARITIES[cfg.minDropRarity];
         const recPowNum = getTrialRecommendedPower('hunt', cfg.stage);
         const recPow = formatNum(recPowNum);
-        const readyPill = renderReadinessPill(playerPower, recPowNum);
+        const readyPill = !isCleared ? renderReadinessPill(playerPower, recPowNum) : '';
         const filterA =
           cfg.bossA.hue || (cfg.bossA.sat && cfg.bossA.sat !== 1)
             ? `filter:hue-rotate(${cfg.bossA.hue ?? 0}deg) saturate(${cfg.bossA.sat ?? 1})`
@@ -522,17 +535,19 @@ export class TowerModal {
           cfg.bossB.hue || (cfg.bossB.sat && cfg.bossB.sat !== 1)
             ? `filter:hue-rotate(${cfg.bossB.hue ?? 0}deg) saturate(${cfg.bossB.sat ?? 1})`
             : '';
-        const statusBadge = isCurrent
+        const headStatusHtml = isCurrent
           ? `<span class="tower-badge fighting">围猎中</span>`
           : isCleared
-            ? `<span class="tower-badge cleared">已首通</span>`
-            : isUnlocked
-              ? `<span class="tower-badge next">可围猎</span>`
-              : `<span class="tower-badge locked">猎场${cfg.stage - 1}阶</span>`;
+            ? `<span class="tower-cleared-status mono" style="font-size:12px;color:var(--accent-jade-bright);white-space:nowrap">已首通</span>`
+            : `${readyPill}${
+                isUnlocked
+                  ? `<span class="tower-badge next">可围猎</span>`
+                  : `<span class="tower-badge locked">猎场${cfg.stage - 1}阶</span>`
+              }`;
         const btnLabel = isCurrent ? '激战中' : isCleared ? '再猎' : isUnlocked ? '出猎' : '未解锁';
 
         return `
-          <article class="tower-card trial-hunt-card ${isCleared ? 'cleared' : ''} ${!isUnlocked ? 'locked' : ''} ${isCurrent ? 'fighting' : ''}">
+          <article class="tower-card trial-hunt-card ${isCleared ? 'cleared is-cleared' : ''} ${isNextTarget ? 'is-next-target' : ''} ${!isUnlocked ? 'locked' : ''} ${isCurrent ? 'fighting' : ''}">
             <div class="tower-sprite-box twin-box">
               <img class="tower-sprite twin-a" src="${base}sprites/${cfg.bossA.spriteId}.png" alt="${cfg.bossA.name}" style="${isUnlocked ? filterA : ''}" />
               <img class="tower-sprite twin-b" src="${base}sprites/${cfg.bossB.spriteId}.png" alt="${cfg.bossB.name}" style="${isUnlocked ? filterB : ''}" />
@@ -542,8 +557,7 @@ export class TowerModal {
               <div class="tower-card-head">
                 <strong style="color:${isUnlocked ? cfg.bossA.color : 'var(--ink-muted)'}">${cfg.name}</strong>
                 <div class="tower-head-badges">
-                  ${readyPill}
-                  ${statusBadge}
+                  ${headStatusHtml}
                 </div>
               </div>
               <div class="tower-meta-row mono">
@@ -557,7 +571,7 @@ export class TowerModal {
               }
               <div class="tower-reward-row">
                 <span class="tower-reward-chip" style="color:${dropMeta.color};border-color:${dropMeta.border};background:${dropMeta.bgTint}">保底${dropMeta.name}</span>
-                <span class="tower-reward-chip gold">${isCleared ? '已通关' : '首通解锁'}</span>
+                ${isCleared ? '' : `<span class="tower-reward-chip gold">首通解锁</span>`}
                 <button class="mini-act-btn ${isUnlocked && !isCurrent ? 'gold' : ''}" type="button"
                         data-trial-go="hunt:${cfg.stage}" ${!isUnlocked || isCurrent ? 'disabled' : ''}>${btnLabel}</button>
               </div>

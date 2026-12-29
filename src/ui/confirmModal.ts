@@ -1,3 +1,5 @@
+import { getActiveSoundSynth } from '../game/audio';
+
 export type ConfirmSectionTone = 'reset' | 'keep' | 'info';
 
 export interface ConfirmModalSection {
@@ -105,6 +107,7 @@ export function showConfirmModal(opts: ConfirmModalOptions): Promise<boolean> {
 
     backdrop.addEventListener('click', (ev) => {
       if (ev.target === backdrop) {
+        getActiveSoundSynth()?.playUiClick();
         finish(false);
       }
     });
@@ -112,8 +115,14 @@ export function showConfirmModal(opts: ConfirmModalOptions): Promise<boolean> {
     const cancelBtn = backdrop.querySelector<HTMLButtonElement>('[data-confirm-cancel]');
     const okBtn = backdrop.querySelector<HTMLButtonElement>('[data-confirm-ok]');
 
-    cancelBtn?.addEventListener('click', () => finish(false));
-    okBtn?.addEventListener('click', () => finish(true));
+    cancelBtn?.addEventListener('click', () => {
+      getActiveSoundSynth()?.playUiClick();
+      finish(false);
+    });
+    okBtn?.addEventListener('click', () => {
+      getActiveSoundSynth()?.playUiClick();
+      finish(true);
+    });
 
     document.body.appendChild(backdrop);
 

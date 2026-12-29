@@ -43,11 +43,19 @@
   border-left: 1px solid var(--btn-slate-border);
 }
 
+.talent-asc-btn.ready,
+.talent-asc-btn.ready:hover:not(:disabled) {
+  color: #1a1206 !important;
+  font-weight: 800;
+  text-shadow: 0 1px 0 rgba(255, 248, 224, 0.45);
+}
+
 .talent-asc-btn.quota-exhausted {
-  border-color: rgba(222, 176, 90, 0.34);
-  background: rgba(34, 28, 22, 0.85);
-  color: #bfa87e;
-  opacity: 0.78;
+  border-color: rgba(222, 176, 90, 0.36);
+  background: rgba(28, 23, 18, 0.9);
+  color: #d4bf96 !important;
+  text-shadow: none;
+  opacity: 0.84;
   box-shadow: none;
   animation: none;
   cursor: not-allowed;
@@ -85,7 +93,7 @@
   display: inline-flex;
   align-items: center;
   padding: 1px 7px;
-  border-radius: 99px;
+  border-radius: 5px;
   font-size: 11px;
   font-weight: 700;
   line-height: 1.45;
@@ -94,21 +102,21 @@
 }
 
 .trial-ready-pill.safe {
-  color: #9bf7d6;
-  background: rgba(46, 156, 122, 0.22);
-  border-color: rgba(98, 224, 188, 0.56);
+  color: #8df5d2;
+  background: rgba(36, 134, 106, 0.22);
+  border-color: rgba(94, 214, 180, 0.48);
 }
 
 .trial-ready-pill.try {
-  color: #ffe299;
-  background: rgba(212, 158, 52, 0.2);
-  border-color: rgba(238, 192, 98, 0.56);
+  color: #fae09b;
+  background: rgba(188, 138, 46, 0.2);
+  border-color: rgba(232, 188, 98, 0.48);
 }
 
 .trial-ready-pill.low {
-  color: #e6a29a;
-  background: rgba(168, 66, 56, 0.2);
-  border-color: rgba(222, 99, 82, 0.42);
+  color: #e4a39a;
+  background: rgba(148, 56, 48, 0.2);
+  border-color: rgba(214, 96, 82, 0.38);
 }
 
 .trial-tab-title {

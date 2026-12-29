@@ -20,6 +20,41 @@ export function snapU(v: number, u: number): number {
 
 /** 缓存 1× 美术像素图章（绘制时按 u 倍 nearest-neighbor 放大，与角色像素严丝合缝） */
 const stampCache = new Map<string, HTMLCanvasElement>();
+/** 缓存 32×32 柔和发光晕图章（用于 additive 叠光、灵气微粒与掉落光球，零逐帧渐变分配） */
+const glowStampCache = new Map<string, HTMLCanvasElement>();
+
+export function getSoftGlowStamp(color: string): HTMLCanvasElement {
+  const cached = glowStampCache.get(color);
+  if (cached) return cached;
+  if (glowStampCache.size >= 48) {
+    const firstKey = glowStampCache.keys().next().value;
+    if (firstKey !== undefined) glowStampCache.delete(firstKey);
+  }
+  const c = document.createElement('canvas');
+  c.width = 32;
+  c.height = 32;
+  const ctx = c.getContext('2d');
+  if (ctx) {
+    const grad = ctx.createRadialGradient(16, 16, 1, 16, 16, 16);
+    grad.addColorStop(0, '#ffffff');
+    grad.addColorStop(0.28, color);
+    grad.addColorStop(0.65, color);
+    grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 32, 32);
+    // 压低外圈不透明度，保留中心亮核与柔和漫射边缘
+    ctx.globalCompositeOperation = 'destination-in';
+    const mask = ctx.createRadialGradient(16, 16, 0, 16, 16, 16);
+    mask.addColorStop(0, 'rgba(255,255,255,1)');
+    mask.addColorStop(0.35, 'rgba(255,255,255,0.68)');
+    mask.addColorStop(0.7, 'rgba(255,255,255,0.18)');
+    mask.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = mask;
+    ctx.fillRect(0, 0, 32, 32);
+  }
+  glowStampCache.set(color, c);
+  return c;
+}
 
 function buildStampFromGrid(
   key: string,

@@ -177,11 +177,13 @@ export class BestiaryModal {
     const backdrop = host.querySelector<HTMLElement>('[data-bestiary-shell]');
     backdrop?.addEventListener('click', (ev) => {
       if (ev.target === backdrop) {
+        this.engine?.sound.playUiClick();
         this.onClose?.();
       }
     });
 
     host.querySelector('[data-bestiary-close]')?.addEventListener('click', () => {
+      this.engine?.sound.playUiClick();
       this.onClose?.();
     });
 
@@ -205,6 +207,7 @@ export class BestiaryModal {
       if (!btn) return;
       const nextRarity = (btn.dataset.bRarity as MonsterRarity | 'all') || 'all';
       if (nextRarity === this.rarityFilter) return;
+      this.engine?.sound.playUiClick();
       this.rarityFilter = nextRarity;
       this.updateDynamicContent(false, true);
     });
@@ -214,6 +217,7 @@ export class BestiaryModal {
       if (!btn) return;
       const nextStatus = (btn.dataset.bStatus as BestiaryStatusFilter) || 'all';
       if (nextStatus === this.statusFilter) return;
+      this.engine?.sound.playUiClick();
       this.statusFilter = nextStatus;
       this.updateDynamicContent(false, true);
     });
@@ -227,6 +231,7 @@ export class BestiaryModal {
         this.rarityFilter !== 'all' ||
         this.statusFilter !== 'all';
       if (nextIdx === this.selectedGroupIdx && !wasFiltering) return;
+      this.engine?.sound.playUiTab();
       this.selectedGroupIdx = nextIdx;
       this.rarityFilter = 'all';
       this.statusFilter = 'all';
@@ -238,6 +243,7 @@ export class BestiaryModal {
     host.querySelector('[data-b-bar]')?.addEventListener('click', (ev) => {
       const btn = (ev.target as HTMLElement).closest<HTMLButtonElement>('[data-b-clear-filter]');
       if (!btn) return;
+      this.engine?.sound.playUiClick();
       this.rarityFilter = 'all';
       this.statusFilter = 'all';
       this.searchQuery = '';
@@ -251,6 +257,7 @@ export class BestiaryModal {
       if (floorBtn && !floorBtn.disabled) {
         const targetFloor = Number(floorBtn.dataset.bJumpFloor);
         if (Number.isFinite(targetFloor) && targetFloor >= 1 && this.engine.save.maxFloor >= targetFloor) {
+          this.engine.sound.playUiClick();
           this.engine.jumpToFloor(targetFloor);
           this.onClose?.();
         }
@@ -266,6 +273,7 @@ export class BestiaryModal {
           stage >= 1
         ) {
           if (this.engine.challengeTrial(mode, stage)) {
+            this.engine.sound.playUiClick();
             this.onClose?.();
           }
         }

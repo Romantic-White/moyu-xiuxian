@@ -112,11 +112,13 @@ export class AchievementModal {
     const backdrop = host.querySelector<HTMLElement>('[data-ach-shell]');
     backdrop?.addEventListener('click', (ev) => {
       if (ev.target === backdrop) {
+        this.engine?.sound.playUiClick();
         this.onClose?.();
       }
     });
 
     host.querySelector('[data-ach-close]')?.addEventListener('click', () => {
+      this.engine?.sound.playUiClick();
       this.onClose?.();
     });
 
@@ -124,7 +126,8 @@ export class AchievementModal {
       const btn = (ev.target as HTMLElement).closest<HTMLButtonElement>('[data-ach-tab]');
       if (!btn) return;
       const nextTab = btn.dataset.achTab as AchModalTab | undefined;
-      if (nextTab === 'skins' || nextTab === 'achievements') {
+      if ((nextTab === 'skins' || nextTab === 'achievements') && nextTab !== this.activeTab) {
+        this.engine?.sound.playUiTab();
         this.activeTab = nextTab;
         this.updateDynamicContent();
       }
@@ -137,6 +140,7 @@ export class AchievementModal {
       if (equipBtn && !equipBtn.disabled) {
         const skinId = equipBtn.dataset.skinEquip as PlayerSkinId | undefined;
         if (skinId && skinId in PLAYER_SKINS) {
+          this.engine?.sound.playUiUpgrade();
           this.onEquipSkin?.(skinId);
           this.updateDynamicContent();
         }
@@ -146,7 +150,8 @@ export class AchievementModal {
       const catBtn = target.closest<HTMLButtonElement>('[data-ach-cat]');
       if (catBtn) {
         const cat = catBtn.dataset.achCat as AchCategoryFilter | undefined;
-        if (cat) {
+        if (cat && cat !== this.categoryFilter) {
+          this.engine?.sound.playUiClick();
           this.categoryFilter = cat;
           this.updateDynamicContent();
         }
@@ -160,6 +165,7 @@ export class AchievementModal {
           (nextStatus === 'all' || nextStatus === 'unachieved' || nextStatus === 'unachieved_first') &&
           nextStatus !== this.statusFilter
         ) {
+          this.engine?.sound.playUiClick();
           this.statusFilter = nextStatus;
           this.updateDynamicContent();
         }

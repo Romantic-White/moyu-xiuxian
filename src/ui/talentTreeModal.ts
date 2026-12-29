@@ -87,7 +87,7 @@ export class TalentTreeModal {
             </div>
 
             <div class="talent-search-wrap">
-              <input class="talent-search-input" type="text" placeholder="搜索名称、效果 或 #编号（如：出战槽、出战位、会心、#15）" data-t-search />
+              <input class="talent-search-input" type="text" placeholder="搜索星点、效果或 #编号（如 出战位 / 会心 / #15）" data-t-search />
               <span class="talent-search-count mono hidden" data-t-match-count></span>
               <button class="talent-mini-btn talent-search-next hidden" type="button" data-tt-search-next title="定位到下一个命中星点">下一个</button>
             </div>
@@ -166,12 +166,16 @@ export class TalentTreeModal {
       if (ev.target === backdrop) onClose();
     });
 
-    host.querySelector('[data-t-close]')?.addEventListener('click', onClose);
+    host.querySelector('[data-t-close]')?.addEventListener('click', () => {
+      this.engine?.sound.playUiClick();
+      onClose();
+    });
     this.autoAllocBtnEl?.addEventListener('click', () => {
       if (!this.engine) return;
       this.pendingConfirmNodeId = null;
       const res = this.engine.autoAllocateTalents();
       if (res.count > 0) {
+        this.engine.sound.playUiUpgrade();
         this.invalidateNodeCache();
         this.previewPath = [];
         this.syncHeaderMeta();
@@ -179,6 +183,7 @@ export class TalentTreeModal {
       }
     });
     this.statsToggleBtnEl?.addEventListener('click', () => {
+      this.engine?.sound.playUiClick();
       this.statsCollapsed = !this.statsCollapsed;
       this.statsPanelEl?.classList.toggle('collapsed', this.statsCollapsed);
       if (this.statsToggleBtnEl) {
@@ -195,21 +200,30 @@ export class TalentTreeModal {
       const act = btn.dataset.chaosAct;
       const res = this.engine.infuseChaosPoints(act === 'all' ? 10000 : 1);
       if (res.levels > 0) {
+        this.engine.sound.playUiUpgrade();
         this.invalidateNodeCache();
         this.lastMetaSig = '';
         this.syncHeaderMeta();
         this.requestDraw();
       }
     });
-    host.querySelector('[data-t-zoom-in]')?.addEventListener('click', () => this.zoomAroundCenter(1.26));
-    host.querySelector('[data-t-zoom-out]')?.addEventListener('click', () => this.zoomAroundCenter(0.79));
+    host.querySelector('[data-t-zoom-in]')?.addEventListener('click', () => {
+      this.engine?.sound.playUiClick();
+      this.zoomAroundCenter(1.26);
+    });
+    host.querySelector('[data-t-zoom-out]')?.addEventListener('click', () => {
+      this.engine?.sound.playUiClick();
+      this.zoomAroundCenter(0.79);
+    });
     host.querySelector('[data-t-overview]')?.addEventListener('click', () => {
+      this.engine?.sound.playUiClick();
       this.cancelFocusAnimation();
       this.fitOverview();
     });
     host.querySelector('[data-t-center]')?.addEventListener('click', () => {
+      this.engine?.sound.playUiClick();
       this.cancelFocusAnimation();
-      this.panX = 0;
+      this.panX = this.getVisibleCenterOffsetX();
       this.panY = 0;
       this.zoom = 1.08;
       this.requestDraw();
@@ -218,6 +232,7 @@ export class TalentTreeModal {
       if (!this.engine) return;
       const spent = getSpentTalentPoints(this.engine.save);
       if (spent <= 0) return;
+      this.engine.sound.playUiClick();
       const ok = await showConfirmModal({
         title: '重置道果星图',
         message: `确认洗点并返还全部已分配的 ${spent} 点道果？`,
@@ -322,6 +337,7 @@ export class TalentTreeModal {
       }
     });
     this.searchNextBtnEl?.addEventListener('click', () => {
+      this.engine?.sound.playUiClick();
       this.cycleSearchMatch();
     });
 
@@ -333,6 +349,7 @@ export class TalentTreeModal {
       const act = btn.dataset.tipAct;
       const nodeId = btn.dataset.nodeId;
       if (act === 'close') {
+        this.engine.sound.playUiClick();
         this.hoveredId = null;
         this.pendingConfirmNodeId = null;
         this.previewPath = [];
@@ -343,12 +360,14 @@ export class TalentTreeModal {
       if (!nodeId) return;
       const node = TALENT_TREE.byId.get(nodeId) ?? null;
       if (act === 'alloc' && this.engine.allocateTalentNode(nodeId)) {
+        this.engine.sound.playUiUpgrade();
         this.pendingConfirmNodeId = null;
         this.invalidateNodeCache();
         this.syncHeaderMeta();
         if (node) this.updateHoverPreview(node, this.width * 0.5, this.height * 0.5);
         this.requestDraw();
       } else if (act === 'refund' && this.engine.refundTalentNode(nodeId)) {
+        this.engine.sound.playUiClick();
         this.pendingConfirmNodeId = null;
         this.invalidateNodeCache();
         this.syncHeaderMeta();
@@ -567,10 +586,16 @@ export class TalentTreeModal {
     this.requestDraw();
   }
 
+  private getVisibleCenterOffsetX(): number {
+    return !this.statsCollapsed && this.width > 960 ? 135 : 0;
+  }
+
   private fitOverview(): void {
-    const minSide = Math.min(this.width, this.height);
+    const panelOpen = !this.statsCollapsed && this.width > 960;
+    const effectiveW = panelOpen ? Math.max(240, this.width - 270) : this.width;
+    const minSide = Math.min(effectiveW, this.height);
     this.zoom = Math.max(0.08, Math.min(0.85, (minSide - 56) / 6960));
-    this.panX = 0;
+    this.panX = panelOpen ? 135 : 0;
     this.panY = 0;
     this.requestDraw();
   }
@@ -604,9 +629,12 @@ export class TalentTreeModal {
 
   private zoomAroundCenter(factor: number): void {
     this.cancelFocusAnimation();
-    const before = this.screenToWorld(this.width * 0.5, this.height * 0.5);
+    const offsetX = this.getVisibleCenterOffsetX();
+    const cx = this.width * 0.5 + offsetX;
+    const cy = this.height * 0.5;
+    const before = this.screenToWorld(cx, cy);
     this.zoom = Math.max(0.08, Math.min(1.85, this.zoom * factor));
-    this.panX = -before.x * this.zoom;
+    this.panX = offsetX - before.x * this.zoom;
     this.panY = -before.y * this.zoom;
     this.requestDraw();
   }
@@ -624,7 +652,7 @@ export class TalentTreeModal {
     const startPanY = this.panY;
     const startZoom = this.zoom;
     const targetZoom = Math.max(this.zoom, 0.85);
-    const targetPanX = -node.x * targetZoom;
+    const targetPanX = -node.x * targetZoom + this.getVisibleCenterOffsetX();
     const targetPanY = -node.y * targetZoom;
     const startTime = performance.now();
     const duration = 220;
@@ -836,6 +864,7 @@ export class TalentTreeModal {
         this.pendingConfirmNodeId = null;
       }
       if (this.engine.allocateTalentNode(hit.id)) {
+        this.engine.sound.playUiUpgrade();
         this.pendingConfirmNodeId = null;
         this.invalidateNodeCache();
         this.syncHeaderMeta();
@@ -858,6 +887,7 @@ export class TalentTreeModal {
       if (!allocated.has(hit.id)) return;
       if (canRefundTalentNode(allocated, hit.id)) {
         if (this.engine.refundTalentNode(hit.id)) {
+          this.engine.sound.playUiClick();
           this.invalidateNodeCache();
           this.syncHeaderMeta();
           this.updateHoverPreview(hit, sx, sy);
@@ -956,6 +986,7 @@ export class TalentTreeModal {
         const hit = this.hitTestNode(w.x, w.y, true);
         if (hit) {
           if (this.hoveredId === hit.id && this.engine.allocateTalentNode(hit.id)) {
+            this.engine.sound.playUiUpgrade();
             this.invalidateNodeCache();
             this.syncHeaderMeta();
           }
@@ -1198,6 +1229,26 @@ export class TalentTreeModal {
     ctx.translate(w / 2 + this.panX, h / 2 + this.panY);
     ctx.scale(this.zoom, this.zoom);
 
+    // 0a. 太虚水墨星云晕光（柔和星宿浑天仪底蕴，不抢星点对比度）
+    const nebulaGrad = ctx.createRadialGradient(0, 0, 60, 0, 0, 1780);
+    nebulaGrad.addColorStop(0, 'rgba(66, 132, 146, 0.14)');
+    nebulaGrad.addColorStop(0.28, 'rgba(84, 72, 144, 0.085)');
+    nebulaGrad.addColorStop(0.65, 'rgba(24, 44, 68, 0.05)');
+    nebulaGrad.addColorStop(1, 'rgba(9, 14, 22, 0)');
+    ctx.fillStyle = nebulaGrad;
+    ctx.beginPath();
+    ctx.arc(0, 0, 1780, 0, Math.PI * 2);
+    ctx.fill();
+
+    const originAura = ctx.createRadialGradient(0, 0, 10, 0, 0, 380);
+    originAura.addColorStop(0, 'rgba(242, 193, 90, 0.095)');
+    originAura.addColorStop(0.45, 'rgba(104, 240, 207, 0.04)');
+    originAura.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = originAura;
+    ctx.beginPath();
+    ctx.arc(0, 0, 380, 0, Math.PI * 2);
+    ctx.fill();
+
     // 0. 五大星域背景扇区渐变色块与边界星线（总览一眼区分五大流派方位）
     const sectorWedges: Array<{
       id: 'sword' | 'pet' | 'body' | 'fortune' | 'thunder';
@@ -1251,6 +1302,32 @@ export class TalentTreeModal {
       ctx.arc(0, 0, rings[i], 0, Math.PI * 2);
       ctx.stroke();
     }
+
+    // 1b. 星宿浑天仪虚线星轨与外盘二十四节气细刻度（极低透明度，纯装饰无文字干扰）
+    const astrolabeRings = [345, 745, 1385, 2105, 2950];
+    ctx.save();
+    ctx.lineWidth = 1.25;
+    ctx.setLineDash([14, 18]);
+    for (let i = 0; i < astrolabeRings.length; i += 1) {
+      ctx.strokeStyle =
+        i % 2 === 0 ? 'rgba(216, 234, 248, 0.075)' : 'rgba(242, 193, 90, 0.068)';
+      ctx.beginPath();
+      ctx.arc(0, 0, astrolabeRings[i], 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.setLineDash([]);
+    ctx.strokeStyle = 'rgba(216, 232, 248, 0.08)';
+    ctx.lineWidth = 1.6;
+    for (let i = 0; i < 24; i += 1) {
+      const a = (i * Math.PI) / 12;
+      const innerR = i % 2 === 0 ? 3202 : 3218;
+      const outerR = 3254;
+      ctx.beginPath();
+      ctx.moveTo(Math.cos(a) * innerR, Math.sin(a) * innerR);
+      ctx.lineTo(Math.cos(a) * outerR, Math.sin(a) * outerR);
+      ctx.stroke();
+    }
+    ctx.restore();
 
     const sectorAngles = [
       { id: 'sword' as const, deg: -90 },

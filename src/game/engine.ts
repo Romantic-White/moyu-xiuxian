@@ -426,19 +426,32 @@ export class GameEngine {
       ev.type === 'skill_blood'
     ) {
       this.sound.playSword(Boolean(ev.isCrit));
-    } else if (
-      ev.type === 'skill_thunder' ||
-      ev.type === 'skill_star' ||
-      ev.type === 'skill_flame' ||
-      ev.type === 'skill_frost'
-    ) {
+    } else if (ev.type === 'skill_thunder') {
       this.sound.playThunder();
+    } else if (ev.type === 'skill_flame') {
+      this.sound.playFlame();
+    } else if (ev.type === 'skill_frost') {
+      this.sound.playFrost();
+    } else if (ev.type === 'skill_star') {
+      this.sound.playStar();
+    } else if (ev.type === 'skill_lotus' || ev.type === 'player_recover') {
+      this.sound.playHeal();
+    } else if (ev.type === 'player_dodge') {
+      this.sound.playDodge();
+    } else if (ev.type === 'enemy_death') {
+      const dyingEnemy =
+        ev.targetSlot !== undefined
+          ? this.runtime.enemies.find((e) => e.slotIndex === ev.targetSlot)
+          : undefined;
+      this.sound.playEnemyDeath(Boolean(ev.isCrit || dyingEnemy?.isBoss));
     } else if (ev.type === 'loot_drop') {
       this.sound.playLoot(ev.rarity ?? 0);
     } else if (ev.type === 'breakthrough') {
-      this.sound.playBreakthrough();
+      if (!ev.label?.startsWith('兵解飞升')) {
+        this.sound.playBreakthrough();
+      }
     } else if (ev.type === 'breakthrough_fail') {
-      this.sound.playThunder();
+      this.sound.playBreakthroughFail();
     }
 
     if (this.disguised) return;
@@ -460,6 +473,9 @@ export class GameEngine {
   toggleSound(): void {
     this.save.soundEnabled = !this.save.soundEnabled;
     this.sound.setEnabled(this.save.soundEnabled);
+    if (this.save.soundEnabled) {
+      this.sound.playUiUpgrade();
+    }
     this.scheduleSave();
     this.emitState();
   }
@@ -1963,6 +1979,7 @@ export class GameEngine {
     );
     this.checkAchievements(false);
     this.runtime.playerHp = this.stats.maxHp;
+    this.sound.playUiAscend();
     this.emitVisual({ type: 'breakthrough', label: `兵解飞升 +${preview.pointsGain}道果` });
     this.scheduleSave(true);
     this.emitState();

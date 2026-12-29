@@ -77,6 +77,7 @@ import { BestiaryModal } from './bestiaryModal';
 import { dismissConfirmModal, showConfirmModal } from './confirmModal';
 import { FloorJumpModal } from './floorJumpModal';
 import { formatDuration, formatModifier, formatMult, formatNum, formatPct } from './format';
+import { getSkillVisualMeta } from './skillIcons';
 import { TalentTreeModal } from './talentTreeModal';
 import { setElementTooltip } from './tooltip';
 import { TowerModal } from './towerModal';
@@ -122,6 +123,11 @@ export class AppView {
   private lastLogSig = '';
   private lastModalSig = '';
   private lastSkillBarLayoutSig = '';
+  private prevSkillCooling = new Map<string, boolean>();
+  private skillReadyTimers = new Map<string, number>();
+  private lastPlayerHpPct = -1;
+  private lastEnemyHpPct = -1;
+  private lastPrimaryEnemyId: number | null = null;
   private lastPopoverBagSig = '';
   private lastSubScrollKey = '';
   private bagFitLastAvailH = 0;
@@ -173,8 +179,10 @@ export class AppView {
   private bossChallengeBtn!: HTMLButtonElement;
 
   private playerHpTextEl!: HTMLElement;
+  private playerHpGhostEl!: HTMLElement;
   private playerHpFillEl!: HTMLElement;
   private playerShieldFillEl!: HTMLElement;
+  private qiTrackEl!: HTMLElement;
   private qiTextEl!: HTMLElement;
   private qiFillEl!: HTMLElement;
   private breakthroughBtn!: HTMLButtonElement;
@@ -183,6 +191,7 @@ export class AppView {
   private enemyNameEl!: HTMLElement;
   private enemySubEl!: HTMLElement;
   private enemyHpTextEl!: HTMLElement;
+  private enemyHpGhostEl!: HTMLElement;
   private enemyHpFillEl!: HTMLElement;
   private dpsTextEl!: HTMLElement;
 
@@ -228,7 +237,6 @@ export class AppView {
             <span class="brand-seal">道</span>
             <div class="brand-copy">
               <h1>摸鱼问道</h1>
-              <span class="brand-author">by Romantic-White</span>
             </div>
           </div>
 
@@ -310,6 +318,7 @@ export class AppView {
                     <span class="bar-val mono" data-ref="player-hp-text"></span>
                   </div>
                   <div class="bar-track hp-track">
+                    <div class="bar-ghost" data-ref="player-hp-ghost"></div>
                     <div class="bar-fill hp-fill" data-ref="player-hp-fill"></div>
                     <div class="bar-fill shield-fill" data-ref="player-shield-fill"></div>
                   </div>
@@ -320,7 +329,7 @@ export class AppView {
                         <span class="bar-label">修为</span>
                         <span class="bar-val mono" data-ref="qi-text"></span>
                       </div>
-                      <div class="bar-track qi-track">
+                      <div class="bar-track qi-track" data-ref="qi-track">
                         <div class="bar-fill qi-fill" data-ref="qi-fill"></div>
                       </div>
                     </div>
@@ -337,6 +346,7 @@ export class AppView {
                     <span class="enemy-sub mono" data-ref="enemy-sub"></span>
                   </div>
                   <div class="bar-track enemy-track">
+                    <div class="bar-ghost" data-ref="enemy-hp-ghost"></div>
                     <div class="bar-fill enemy-fill" data-ref="enemy-hp-fill"></div>
                   </div>
                   <div class="bar-row enemy-meta">
@@ -428,8 +438,10 @@ export class AppView {
     this.bossChallengeBtn = q('[data-action="challenge-boss"]');
 
     this.playerHpTextEl = q('[data-ref="player-hp-text"]');
+    this.playerHpGhostEl = q('[data-ref="player-hp-ghost"]');
     this.playerHpFillEl = q('[data-ref="player-hp-fill"]');
     this.playerShieldFillEl = q('[data-ref="player-shield-fill"]');
+    this.qiTrackEl = q('[data-ref="qi-track"]');
     this.qiTextEl = q('[data-ref="qi-text"]');
     this.qiFillEl = q('[data-ref="qi-fill"]');
     this.breakthroughBtn = q<HTMLButtonElement>('[data-ref="breakthrough-btn"]');
@@ -438,6 +450,7 @@ export class AppView {
     this.enemyNameEl = q('[data-ref="enemy-name"]');
     this.enemySubEl = q('[data-ref="enemy-sub"]');
     this.enemyHpTextEl = q('[data-ref="enemy-hp-text"]');
+    this.enemyHpGhostEl = q('[data-ref="enemy-hp-ghost"]');
     this.enemyHpFillEl = q('[data-ref="enemy-hp-fill"]');
     this.dpsTextEl = q('[data-ref="dps-text"]');
 
@@ -456,11 +469,43 @@ export class AppView {
     this.battleCanvas.start();
   }
 
+  private playUiSfx(kind: 'click' | 'tab' | 'upgrade' | 'forge' | 'salvage'): void {
+    const fnMap = {
+      click: 'playUiClick',
+      tab: 'playUiTab',
+      upgrade: 'playUiUpgrade',
+      forge: 'playUiForge',
+      salvage: 'playUiSalvage',
+    } as const;
+    const sound = this.engine.sound as unknown as Partial<
+      Record<(typeof fnMap)[keyof typeof fnMap], () => void>
+    >;
+    sound[fnMap[kind]]?.();
+  }
+
+  private updateGhostBar(el: HTMLElement, nextPct: number, snap: boolean): void {
+    const widthStr = `${nextPct}%`;
+    if (snap) {
+      if (el.style.transition !== 'none') el.style.transition = 'none';
+      if (el.style.width !== widthStr) el.style.width = widthStr;
+      return;
+    }
+    if (el.style.transition === 'none') {
+      el.style.transition = '';
+      void el.offsetWidth;
+    }
+    if (el.style.width !== widthStr) {
+      el.style.width = widthStr;
+    }
+  }
+
   private bindStaticEvents(): void {
     this.root.querySelector('[data-action="toggle-sound"]')?.addEventListener('click', () => {
       this.engine.toggleSound();
+      if (this.engine.save.soundEnabled) this.playUiSfx('click');
     });
     this.root.querySelector('[data-action="open-tower"]')?.addEventListener('click', () => {
+      this.playUiSfx('click');
       this.bestiaryModalOpen = false;
       this.talentModalOpen = false;
       this.saveModalOpen = false;
@@ -470,6 +515,7 @@ export class AppView {
       this.renderModals();
     });
     this.root.querySelector('[data-action="open-bestiary"]')?.addEventListener('click', () => {
+      this.playUiSfx('click');
       this.towerModalOpen = false;
       this.talentModalOpen = false;
       this.saveModalOpen = false;
@@ -479,6 +525,7 @@ export class AppView {
       this.renderModals();
     });
     this.root.querySelector('[data-action="open-talent"]')?.addEventListener('click', () => {
+      this.playUiSfx('click');
       this.towerModalOpen = false;
       this.bestiaryModalOpen = false;
       this.saveModalOpen = false;
@@ -488,6 +535,7 @@ export class AppView {
       this.renderModals();
     });
     this.root.querySelector('[data-action="open-achievement"]')?.addEventListener('click', () => {
+      this.playUiSfx('click');
       this.towerModalOpen = false;
       this.bestiaryModalOpen = false;
       this.talentModalOpen = false;
@@ -501,11 +549,13 @@ export class AppView {
       }
     });
     this.logToggleBtn.addEventListener('click', () => {
+      this.playUiSfx('click');
       this.logExpanded = !this.logExpanded;
       this.logPanelEl.classList.toggle('expanded', this.logExpanded);
       this.renderLogs(true);
     });
     this.root.querySelector('[data-action="open-save"]')?.addEventListener('click', () => {
+      this.playUiSfx('click');
       this.towerModalOpen = false;
       this.bestiaryModalOpen = false;
       this.talentModalOpen = false;
@@ -519,6 +569,7 @@ export class AppView {
     this.root.querySelectorAll('[data-action="open-floor-jump"]').forEach((btn) => {
       btn.addEventListener('click', () => {
         if (this.engine.runtime.activeChallenge !== null) return;
+        this.playUiSfx('click');
         this.towerModalOpen = false;
         this.bestiaryModalOpen = false;
         this.talentModalOpen = false;
@@ -531,10 +582,22 @@ export class AppView {
     this.root.querySelector('[data-action="boss-key"]')?.addEventListener('click', () => {
       this.onToggleBossKey();
     });
-    this.floorPrevBtn.addEventListener('click', () => this.engine.changeFloor(-1));
-    this.floorNextBtn.addEventListener('click', () => this.engine.changeFloor(1));
-    this.autoAdvBtn.addEventListener('click', () => this.engine.toggleAutoAdvance());
-    this.bossRushBtnEl.addEventListener('click', () => this.engine.toggleBossRush());
+    this.floorPrevBtn.addEventListener('click', () => {
+      this.playUiSfx('click');
+      this.engine.changeFloor(-1);
+    });
+    this.floorNextBtn.addEventListener('click', () => {
+      this.playUiSfx('click');
+      this.engine.changeFloor(1);
+    });
+    this.autoAdvBtn.addEventListener('click', () => {
+      this.playUiSfx('click');
+      this.engine.toggleAutoAdvance();
+    });
+    this.bossRushBtnEl.addEventListener('click', () => {
+      this.playUiSfx('click');
+      this.engine.toggleBossRush();
+    });
     this.waveBadgeEl.addEventListener('click', () => {
       const ch = this.engine.runtime.activeChallenge;
       const isTransition = (this.engine.runtime.floorTransitionTimer ?? 0) > 0;
@@ -547,9 +610,11 @@ export class AppView {
       ) {
         return;
       }
+      this.playUiSfx('click');
       this.engine.challengeFloorBossNow();
     });
     this.bossChallengeBtn.addEventListener('click', () => {
+      this.playUiSfx('click');
       if (this.engine.runtime.activeChallenge !== null || this.engine.runtime.activeTowerStage !== null) {
         this.engine.exitChallenge();
       } else {
@@ -558,9 +623,14 @@ export class AppView {
     });
     this.breakthroughBtn.addEventListener('click', () => this.engine.breakthrough());
     this.miniBreakBtn.addEventListener('click', () => this.engine.breakthrough());
-    this.autoBreakBtn.addEventListener('click', () => this.engine.toggleAutoBreakthrough());
+    this.autoBreakBtn.addEventListener('click', () => {
+      this.playUiSfx('click');
+      this.engine.toggleAutoBreakthrough();
+    });
 
     const switchSideTab = (tab: SideTab): void => {
+      const tabChanged = this.activeTab !== tab;
+      if (tabChanged) this.playUiSfx('tab');
       this.activeTab = tab;
       if (this.mobilePane !== 'battle') {
         this.mobilePane = tab;
@@ -593,14 +663,19 @@ export class AppView {
     this.mobileNavEl.querySelectorAll<HTMLButtonElement>('[data-mpane]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const pane = btn.dataset.mpane as MobilePane;
+        const prevPane = this.mobilePane;
         this.mobilePane = pane;
         this.shellEl.dataset.mobilePane = pane;
         this.mobileNavEl.querySelectorAll('[data-mpane]').forEach((b) => {
           b.classList.toggle('active', b === btn);
         });
         if (pane !== 'battle') {
+          if (prevPane === 'battle' && this.activeTab === pane) {
+            this.playUiSfx('tab');
+          }
           switchSideTab(pane);
         } else {
+          if (prevPane !== 'battle') this.playUiSfx('tab');
           this.closeAllPopovers();
         }
         this.updateBattleCanvasPause();
@@ -619,9 +694,11 @@ export class AppView {
       this.inSideClickAction = true;
       try {
         if (act === 'toggle-enabled') {
+          this.playUiSfx('click');
           this.engine.updateAutoSalvageConfig({ enabled: !this.engine.save.autoSalvage.enabled });
           this.renderSalvagePopover();
         } else if (act === 'set-rarity') {
+          this.playUiSfx('click');
           const raw = Number(val);
           if (raw < 0) {
             this.engine.updateAutoSalvageConfig({ maxRarity: -1 });
@@ -637,6 +714,7 @@ export class AppView {
           }
           this.renderSalvagePopover();
         } else if (act === 'toggle-salvage-lower') {
+          this.playUiSfx('click');
           const nextVal = !this.engine.save.autoSalvage.salvageLowerPower;
           this.engine.updateAutoSalvageConfig({
             enabled: nextVal ? true : this.engine.save.autoSalvage.enabled,
@@ -644,21 +722,26 @@ export class AppView {
           });
           this.renderSalvagePopover();
         } else if (act === 'toggle-keep-sets') {
+          this.playUiSfx('click');
           this.engine.updateAutoSalvageConfig({ keepSets: !this.engine.save.autoSalvage.keepSets });
           this.renderSalvagePopover();
         } else if (act === 'toggle-salvage-replaced') {
+          this.playUiSfx('click');
           this.engine.updateAutoSalvageConfig({
             salvageReplacedOnEquip: this.engine.save.autoSalvage.salvageReplacedOnEquip === false,
           });
           this.renderSalvagePopover();
         } else if (act === 'apply-bag') {
+          this.playUiSfx('salvage');
           this.engine.applyAutoSalvageToBag();
           this.renderSalvagePopover();
         } else if (act === 'pick-wish-set') {
+          this.playUiSfx('click');
           const nextSet = val && val in GEAR_SETS ? (val as GearSetId) : null;
           this.engine.setForgeWishSet(nextSet);
           this.closeWishPopover();
         } else if (act === 'close') {
+          this.playUiSfx('click');
           this.closeAllPopovers();
         }
       } finally {
@@ -705,11 +788,15 @@ export class AppView {
       const act = target.dataset.act;
       const id = target.dataset.id ?? '';
       try {
-        if (act === 'equip') this.engine.equipItem(id);
-        else if (act === 'unequip') {
+        if (act === 'equip') {
+          this.playUiSfx('upgrade');
+          this.engine.equipItem(id);
+        } else if (act === 'unequip') {
+          this.playUiSfx('click');
           if (this.inspectedEquipSlot === id) this.inspectedEquipSlot = null;
           this.engine.unequipSlot(id as keyof GameEngine['save']['equipped']);
         } else if (act === 'inspect-equip-slot') {
+          this.playUiSfx('click');
           const slot = id as EquipSlot;
           if (!this.engine.save.equipped[slot]) {
             this.inspectedEquipSlot = null;
@@ -720,71 +807,129 @@ export class AppView {
           this.lastPanelSig = this.computePanelSignature();
           this.scheduleBagFitCheck();
         } else if (act === 'close-equip-detail') {
+          this.playUiSfx('click');
           this.inspectedEquipSlot = null;
           this.renderSidePanel();
           this.lastPanelSig = this.computePanelSignature();
           this.scheduleBagFitCheck();
         } else if (act === 'toggle-sets-expand') {
+          this.playUiSfx('click');
           this.setsExpanded = !this.setsExpanded;
           this.renderSidePanel();
           this.lastPanelSig = this.computePanelSignature();
           this.scheduleBagFitCheck();
-        } else if (act === 'lock') this.engine.toggleItemLock(id);
-        else if (act === 'lock-all') this.engine.lockAllBagItems();
-        else if (act === 'unlock-all') this.engine.unlockAllBagItems();
-        else if (act === 'expand-bag') this.engine.expandBag();
-        else if (act === 'salvage') this.engine.salvageItem(id);
-        else if (act === 'equip-best') this.engine.equipBestAll();
-        else if (act === 'salvage-weaker') this.engine.salvageWeakerAll();
-        else if (act === 'salvage-all-unlocked') void this.confirmSalvageAllUnlocked();
-        else if (act === 'forge') this.engine.forgeEquipment(1);
-        else if (act === 'forge-ten') this.engine.forgeEquipment(10);
-        else if (act === 'toggle-wish-popover') {
+        } else if (act === 'lock') {
+          this.playUiSfx('click');
+          this.engine.toggleItemLock(id);
+        } else if (act === 'lock-all') {
+          this.playUiSfx('click');
+          this.engine.lockAllBagItems();
+        } else if (act === 'unlock-all') {
+          this.playUiSfx('click');
+          this.engine.unlockAllBagItems();
+        } else if (act === 'expand-bag') {
+          this.playUiSfx('upgrade');
+          this.engine.expandBag();
+        } else if (act === 'salvage') {
+          this.playUiSfx('salvage');
+          this.engine.salvageItem(id);
+        } else if (act === 'equip-best') {
+          this.playUiSfx('upgrade');
+          this.engine.equipBestAll();
+        } else if (act === 'salvage-weaker') {
+          this.playUiSfx('salvage');
+          this.engine.salvageWeakerAll();
+        } else if (act === 'salvage-all-unlocked') {
+          this.playUiSfx('click');
+          void this.confirmSalvageAllUnlocked();
+        } else if (act === 'forge') {
+          this.playUiSfx('forge');
+          this.engine.forgeEquipment(1);
+        } else if (act === 'forge-ten') {
+          this.playUiSfx('forge');
+          this.engine.forgeEquipment(10);
+        } else if (act === 'toggle-wish-popover') {
+          this.playUiSfx('click');
           if (this.wishPopoverOpen) {
             this.closeWishPopover();
           } else {
             this.openWishPopover(target);
           }
-        }
-        else if (act === 'toggle-salvage-popover') {
+        } else if (act === 'toggle-salvage-popover') {
+          this.playUiSfx('click');
           if (this.salvagePopoverOpen) {
             this.closeSalvagePopover();
           } else {
             this.openSalvagePopover(target);
           }
         } else if (act === 'set-bulk-mode') {
+          this.playUiSfx('click');
           this.bulkMode = id as BulkMode;
           this.renderSidePanel();
           this.lastPanelSig = this.computePanelSignature();
         } else if (act === 'set-skill-sub') {
+          if (this.skillSubTab !== (id as SkillSubTab)) this.playUiSfx('tab');
           this.skillSubTab = id as SkillSubTab;
           this.renderSidePanel();
           this.lastPanelSig = this.computePanelSignature();
         } else if (act === 'set-cult-sub') {
+          if (this.cultivateSubTab !== (id as CultivateSubTab)) this.playUiSfx('tab');
           this.cultivateSubTab = id as CultivateSubTab;
           this.renderSidePanel();
           this.lastPanelSig = this.computePanelSignature();
-        } else if (act === 'avg-equipped-skills') this.engine.upgradeEquippedSkillsAverage();
-        else if (act === 'avg-passives') this.engine.upgradePassivesAverage();
-        else if (act === 'avg-active-pets') this.engine.upgradeActivePetsAverage();
-        else if (act === 'avg-all-pets') this.engine.upgradeAllPetsAverage();
-        else if (act === 'avg-roots') this.engine.upgradeRootsAverage();
-        else if (act === 'avg-pills') this.engine.brewPillsAverage();
-        else if (act === 'avg-enhance') this.engine.enhanceSlotsAverage();
-        else if (act === 'upgrade-skill') this.engine.upgradeSkill(id as SkillId, this.bulkMode);
-        else if (act === 'toggle-skill-equip') this.engine.toggleEquipSkill(id as ActiveSkillId);
-        else if (act === 'enhance-slot') this.engine.enhanceSlot(id as keyof GameEngine['save']['slotEnhance'], this.bulkMode);
-        else if (act === 'upgrade-root') this.engine.upgradeRoot(id as ElementRootId, this.bulkMode);
-        else if (act === 'set-main-root') this.engine.setMainRoot(id as ElementRootId);
-        else if (act === 'pet-upgrade') this.engine.upgradeOrUnlockPet(id as PetId, this.bulkMode);
-        else if (act === 'pet-activate') this.engine.setActivePet(id as PetId);
-        else if (act === 'brew-pill') this.engine.brewPill(id as PillId, this.bulkMode);
-        else if (act === 'bag-prev') {
+        } else if (act === 'avg-equipped-skills') {
+          this.playUiSfx('upgrade');
+          this.engine.upgradeEquippedSkillsAverage();
+        } else if (act === 'avg-passives') {
+          this.playUiSfx('upgrade');
+          this.engine.upgradePassivesAverage();
+        } else if (act === 'avg-active-pets') {
+          this.playUiSfx('upgrade');
+          this.engine.upgradeActivePetsAverage();
+        } else if (act === 'avg-all-pets') {
+          this.playUiSfx('upgrade');
+          this.engine.upgradeAllPetsAverage();
+        } else if (act === 'avg-roots') {
+          this.playUiSfx('upgrade');
+          this.engine.upgradeRootsAverage();
+        } else if (act === 'avg-pills') {
+          this.playUiSfx('upgrade');
+          this.engine.brewPillsAverage();
+        } else if (act === 'avg-enhance') {
+          this.playUiSfx('upgrade');
+          this.engine.enhanceSlotsAverage();
+        } else if (act === 'upgrade-skill') {
+          this.playUiSfx('upgrade');
+          this.engine.upgradeSkill(id as SkillId, this.bulkMode);
+        } else if (act === 'toggle-skill-equip') {
+          this.playUiSfx('click');
+          this.engine.toggleEquipSkill(id as ActiveSkillId);
+        } else if (act === 'enhance-slot') {
+          this.playUiSfx('upgrade');
+          this.engine.enhanceSlot(id as keyof GameEngine['save']['slotEnhance'], this.bulkMode);
+        } else if (act === 'upgrade-root') {
+          this.playUiSfx('upgrade');
+          this.engine.upgradeRoot(id as ElementRootId, this.bulkMode);
+        } else if (act === 'set-main-root') {
+          this.playUiSfx('click');
+          this.engine.setMainRoot(id as ElementRootId);
+        } else if (act === 'pet-upgrade') {
+          this.playUiSfx('upgrade');
+          this.engine.upgradeOrUnlockPet(id as PetId, this.bulkMode);
+        } else if (act === 'pet-activate') {
+          this.playUiSfx('click');
+          this.engine.setActivePet(id as PetId);
+        } else if (act === 'brew-pill') {
+          this.playUiSfx('upgrade');
+          this.engine.brewPill(id as PillId, this.bulkMode);
+        } else if (act === 'bag-prev') {
+          this.playUiSfx('click');
           this.bagPage = Math.max(0, this.bagPage - 1);
           this.renderSidePanel();
           this.lastPanelSig = this.computePanelSignature();
           this.scheduleBagFitCheck();
         } else if (act === 'bag-next') {
+          this.playUiSfx('click');
           this.bagPage += 1;
           this.renderSidePanel();
           this.lastPanelSig = this.computePanelSignature();
@@ -798,6 +943,7 @@ export class AppView {
     this.skillBarEl.addEventListener('click', (ev) => {
       const btn = (ev.target as HTMLElement).closest<HTMLElement>('[data-skill-cast]');
       if (!btn) return;
+      this.playUiSfx('click');
       this.engine.castSkillManual(btn.dataset.skillCast as ActiveSkillId);
     });
   }
@@ -1100,6 +1246,9 @@ export class AppView {
         ? `${formatNum(runtime.playerHp)} / ${formatNum(stats.maxHp)} (+${formatNum(runtime.playerShield)})`
         : `${formatNum(runtime.playerHp)} / ${formatNum(stats.maxHp)}`;
     this.playerHpFillEl.style.width = `${hpPct}%`;
+    const snapPlayerGhost = this.lastPlayerHpPct < 0 || hpPct > this.lastPlayerHpPct;
+    this.updateGhostBar(this.playerHpGhostEl, hpPct, snapPlayerGhost);
+    this.lastPlayerHpPct = hpPct;
     this.playerShieldFillEl.style.width = `${shieldPct}%`;
 
     const qiReq = getQiRequired(save.playerLevel, save.tribulationStage);
@@ -1110,6 +1259,7 @@ export class AppView {
     const qiPct = Math.min(100, decRatio(save.qi, qiReq, 1) * 100);
     this.qiTextEl.textContent = `${formatNum(save.qi)} / ${formatNum(qiReq)}`;
     this.qiFillEl.style.width = `${qiPct}%`;
+    this.qiTrackEl.classList.toggle('is-full', canBreak);
     this.miniHpFillEl.style.width = `${hpPct}%`;
     this.miniQiFillEl.style.width = `${qiPct}%`;
     this.miniFloorBtn.textContent = ch
@@ -1174,6 +1324,11 @@ export class AppView {
         debuffText && countText ? `${debuffText} · ${countText}` : debuffText || countText;
       this.enemyHpTextEl.textContent = `${formatNum(primary.hp)} / ${formatNum(primary.maxHp)}`;
       this.enemyHpFillEl.style.width = `${eHpPct}%`;
+      const enemyChanged = this.lastPrimaryEnemyId !== primary.id;
+      const snapEnemyGhost = enemyChanged || this.lastEnemyHpPct < 0 || eHpPct > this.lastEnemyHpPct;
+      this.updateGhostBar(this.enemyHpGhostEl, eHpPct, snapEnemyGhost);
+      this.lastPrimaryEnemyId = primary.id;
+      this.lastEnemyHpPct = eHpPct;
     } else if (ch && (ch.respawnTimer ?? 0) > 0) {
       this.enemyNameEl.textContent = ch.autoNext ? `即将迎战第 ${ch.stage} 阶` : '秘境妖潮重聚中';
       this.enemyNameEl.style.color = ch.autoNext ? '#f4d38d' : '#82d99b';
@@ -1181,6 +1336,9 @@ export class AppView {
       this.enemySubEl.textContent = `${(ch.respawnTimer ?? 0).toFixed(1)}s 后${ch.autoNext ? '开战' : '刷新'}`;
       this.enemyHpTextEl.textContent = ch.autoNext ? '自动连推过渡' : 'Boss复活等待';
       this.enemyHpFillEl.style.width = '0%';
+      this.updateGhostBar(this.enemyHpGhostEl, 0, this.lastEnemyHpPct <= 0);
+      this.lastPrimaryEnemyId = null;
+      this.lastEnemyHpPct = 0;
     } else if (!ch && (runtime.floorTransitionTimer ?? 0) > 0) {
       const mode = runtime.floorTransitionMode;
       const leapDelta = runtime.lastLeapDelta ?? 0;
@@ -1209,6 +1367,9 @@ export class AppView {
             ? '下波妖兽来袭'
             : '御剑前行中';
       this.enemyHpFillEl.style.width = '0%';
+      this.updateGhostBar(this.enemyHpGhostEl, 0, this.lastEnemyHpPct <= 0);
+      this.lastPrimaryEnemyId = null;
+      this.lastEnemyHpPct = 0;
     }
     this.dpsTextEl.textContent = `秒伤 ${formatNum(runtime.dpsSample)}`;
 
@@ -1285,6 +1446,18 @@ export class AppView {
     const layoutSig = `${maxSlots}:${save.equippedSkills.join(',')}`;
     if (layoutSig !== this.lastSkillBarLayoutSig) {
       this.lastSkillBarLayoutSig = layoutSig;
+      const activeSet = new Set<string>(save.equippedSkills);
+      for (const key of Array.from(this.prevSkillCooling.keys())) {
+        if (!activeSet.has(key)) {
+          this.prevSkillCooling.delete(key);
+          const tid = this.skillReadyTimers.get(key);
+          if (tid !== undefined) {
+            window.clearTimeout(tid);
+            this.skillReadyTimers.delete(key);
+          }
+        }
+      }
+
       const slots: Array<ActiveSkillId | null> = [];
       for (let i = 0; i < maxSlots; i += 1) {
         slots.push(save.equippedSkills[i] ?? null);
@@ -1298,16 +1471,28 @@ export class AppView {
           if (!id) {
             return `
               <button class="skill-pill locked" type="button" disabled>
-                <span class="skill-pill-name">空槽</span>
+                <span class="skill-pill-info"><span class="skill-pill-name">空槽</span></span>
               </button>
             `;
           }
           const def = SKILLS[id];
+          const meta = getSkillVisualMeta(id);
+          const lv = save.skills[id] ?? 0;
+          const cd = runtime.skillCooldowns[id] ?? 0;
+          const effCd = def.cooldown * (1 - stats.cdReduce);
+          const pct = effCd > 0 ? Math.min(100, (cd / effCd) * 100) : 0;
+          const cooling = cd > 0;
+          if (!this.prevSkillCooling.has(id)) {
+            this.prevSkillCooling.set(id, cooling);
+          }
           return `
-            <button class="skill-pill ready" type="button" data-skill-cast="${id}">
-              <span class="skill-cd-mask" style="height:0%"></span>
-              <span class="skill-pill-name">${def.name}</span>
-              <span class="skill-pill-meta mono"></span>
+            <button class="skill-pill ${cooling ? 'is-cooling' : 'skill-ready'}" type="button" data-skill-cast="${id}" style="--skill-accent:${meta.accent}" ${cooling ? 'disabled' : ''}>
+              <span class="skill-icon-wrap" aria-hidden="true">${meta.svg}</span>
+              <span class="skill-pill-info">
+                <span class="skill-pill-name">${def.name}</span>
+                <span class="skill-pill-meta mono">${cooling ? `${cd.toFixed(1)}s` : `Lv.${lv}`}</span>
+              </span>
+              <span class="skill-cd-mask" style="height:${pct}%"></span>
             </button>
           `;
         })
@@ -1324,9 +1509,31 @@ export class AppView {
       const effCd = def.cooldown * (1 - stats.cdReduce);
       const pct = effCd > 0 ? Math.min(100, (cd / effCd) * 100) : 0;
       const cooling = cd > 0;
-      btn.classList.toggle('ready', !cooling);
-      btn.classList.toggle('cooling', cooling);
+      const wasCooling = this.prevSkillCooling.get(id);
+
+      btn.classList.toggle('skill-ready', !cooling);
+      btn.classList.toggle('is-cooling', cooling);
       if (btn.disabled !== cooling) btn.disabled = cooling;
+
+      if (wasCooling === true && !cooling) {
+        const oldTid = this.skillReadyTimers.get(id);
+        if (oldTid !== undefined) window.clearTimeout(oldTid);
+        btn.classList.add('just-ready');
+        const tid = window.setTimeout(() => {
+          this.skillReadyTimers.delete(id);
+          btn.classList.remove('just-ready');
+        }, 420);
+        this.skillReadyTimers.set(id, tid);
+      } else if (cooling && btn.classList.contains('just-ready')) {
+        const oldTid = this.skillReadyTimers.get(id);
+        if (oldTid !== undefined) {
+          window.clearTimeout(oldTid);
+          this.skillReadyTimers.delete(id);
+        }
+        btn.classList.remove('just-ready');
+      }
+      this.prevSkillCooling.set(id, cooling);
+
       const maskEl = btn.querySelector<HTMLElement>('.skill-cd-mask');
       if (maskEl) {
         const nextH = `${pct}%`;
@@ -1377,7 +1584,8 @@ export class AppView {
   private renderLogs(force: boolean): void {
     const allLogs = this.engine.runtime.logs;
     const totalCount = allLogs.length;
-    const logs = this.logExpanded ? allLogs.slice(0, 40) : allLogs.slice(0, 4);
+    const logs = this.logExpanded ? allLogs.slice(0, 40) : allLogs.slice(0, 2);
+    this.logPanelEl.classList.toggle('expanded', this.logExpanded);
     const nextBtnText = this.logExpanded ? '收起' : `展开(${totalCount})`;
     if (this.logToggleBtn.textContent !== nextBtnText) {
       this.logToggleBtn.textContent = nextBtnText;
@@ -1554,10 +1762,10 @@ export class AppView {
              ${item ? `data-act="inspect-equip-slot" data-id="${slot}" title="点击查看完整词条与单件战力"` : ''}
              style="${r ? `border-color:${r.border};background:${r.bgTint}` : ''}">
           <div class="slot-head">
-            <span class="slot-tag">${meta.name}${enh > 0 ? ` +${enh}` : ''} ${setTag}</span>
+            <span class="slot-tag">${meta.name}${enh > 0 ? `+${enh}` : ''}${setTag ? ` ${setTag}` : ''}</span>
             ${
               item
-                ? `<button class="mini-link" type="button" data-act="unequip" data-id="${slot}" ${bagFull ? 'disabled title="行囊已满，请先炼化或扩充"' : ''}>卸下</button>`
+                ? `<span class="slot-head-actions"><span class="slot-lv mono">Lv.${item.itemLevel}</span><button class="mini-link slot-unequip-btn" type="button" data-act="unequip" data-id="${slot}" title="${bagFull ? '行囊已满，请先炼化或扩充' : '卸下装备'}" ${bagFull ? 'disabled' : ''}>×</button></span>`
                 : `<span class="slot-empty">空</span>`
             }
           </div>
@@ -1570,7 +1778,7 @@ export class AppView {
               </span>
               <div class="equip-slot-copy">
                 <div class="slot-item-name" style="color:${r.color}">${item.name}</div>
-                <div class="slot-item-sub mono">Lv.${item.itemLevel} · ${formatModifier(item.baseMod)}</div>
+                <div class="slot-item-stat slot-item-sub mono">${formatModifier(item.baseMod)}</div>
               </div>
             </div>
           `
@@ -1588,9 +1796,9 @@ export class AppView {
       stats.setBonusScale > 1.001
         ? `<span class="bag-set-res-pill mono" data-tip="星图套装共鸣\n所有已激活的套装效果放大 ×${stats.setBonusScale.toFixed(2)}">共鸣×${stats.setBonusScale.toFixed(2)}</span>`
         : '';
-    const setsHtml =
+    const setsBoxHtml =
       stats.activeSets.length === 0
-        ? `<div class="bag-sets-empty">套装：暂无${stats.setBonusScale > 1.001 ? `（星图共鸣 ×${stats.setBonusScale.toFixed(2)}）` : ''}</div>`
+        ? ''
         : (() => {
             const summaryPills = stats.activeSets
               .map((s) => {
@@ -1630,15 +1838,17 @@ export class AppView {
               : '';
 
             return `
-              <div class="bag-sets-head" data-act="toggle-sets-expand" data-tip="${this.setsExpanded ? '点击收起套装详细词条' : '点击展开查看全部 2/4/6 件套装效果'}">
-                <div class="bag-sets-chips">
-                  <span class="bag-sets-label">套装</span>
-                  ${setResPill}
-                  ${summaryPills}
+              <div class="bag-sets-box">
+                <div class="bag-sets-head" data-act="toggle-sets-expand" data-tip="${this.setsExpanded ? '点击收起套装详细词条' : '点击展开查看全部 2/4/6 件套装效果'}">
+                  <div class="bag-sets-chips">
+                    <span class="bag-sets-label">套装</span>
+                    ${setResPill}
+                    ${summaryPills}
+                  </div>
+                  <span class="bag-sets-toggle">${this.setsExpanded ? '收起 ▴' : '展开 ▾'}</span>
                 </div>
-                <span class="bag-sets-toggle">${this.setsExpanded ? '收起 ▴' : '展开 ▾'}</span>
+                ${detailHtml}
               </div>
-              ${detailHtml}
             `;
           })();
 
@@ -1688,7 +1898,7 @@ export class AppView {
     this.sideBodyEl.innerHTML = `
       <div class="equip-grid">${equippedHtml}</div>
       ${equipDetailHtml}
-      <div class="bag-sets-box">${setsHtml}</div>
+      ${setsBoxHtml}
 
       <div class="bag-toolbar">
         <button class="act-btn cta-btn ${upgradesCount > 0 ? 'ready' : ''}" type="button" data-act="equip-best" ${upgradesCount === 0 ? 'disabled' : ''}>
@@ -1838,6 +2048,7 @@ export class AppView {
     });
 
     if (confirmed) {
+      this.playUiSfx('salvage');
       this.engine.salvageAllUnlocked();
     }
   }
@@ -1974,9 +2185,6 @@ export class AppView {
             <span class="rarity-pill" style="color:${r.color};border-color:${r.border}">${r.name}</span>
             ${setBadge}
             <strong class="item-name" style="color:${r.color}">${item.name}</strong>
-            <span class="item-meta mono">${equippable ? `${slotMeta.name}·Lv.${item.itemLevel}` : slotMeta.name}</span>
-            ${!equippable ? `<span class="req-lv-tag mono">Lv.${item.itemLevel}</span>` : ''}
-            ${deltaHtml}
           </div>
           <div class="item-actions">
             <button class="mini-btn equip" type="button" data-act="equip" data-id="${item.id}" ${!equippable ? 'disabled' : ''}>穿戴</button>
@@ -1987,6 +2195,9 @@ export class AppView {
           </div>
         </div>
         <div class="item-mods">
+          <span class="item-meta mono">${equippable ? `${slotMeta.name}·Lv.${item.itemLevel}` : slotMeta.name}</span>
+          ${!equippable ? `<span class="req-lv-tag mono">需Lv.${item.itemLevel}</span>` : ''}
+          ${deltaHtml}
           <span class="mod-base">${formatModifier(item.baseMod)}</span>
           ${item.affixes.map((a) => `<span class="mod-affix">${formatModifier(a)}</span>`).join('')}
         </div>
@@ -2431,7 +2642,7 @@ export class AppView {
     const activeSetMultText = activeSetParts.length > 0 ? activeSetParts.join(' ') : '×1.00';
 
     const skinBonus = getSkinCollectionBonus(save);
-    const multPairs: Array<[string, string]> = [
+    const multPairs: Array<[string, string, boolean?]> = [
       ['大境乘区', formatMult(stats.realmBreakMult)],
       ['灵根共鸣', formatMult(stats.rootMult)],
       ['丹道增幅', formatMult(stats.pillMult)],
@@ -2441,7 +2652,7 @@ export class AppView {
       ['法相收藏', `×${skinBonus.dmgHpMult.toFixed(2)}`],
       ['道果星图', formatMult(stats.talentDmgMult)],
       ['混沌道果', formatMult(stats.chaosInfusionMult)],
-      ['套装独立', activeSetMultText],
+      ['套装独立', activeSetMultText, activeSetParts.length >= 2],
       ['历练制霸', formatMult(stats.trialDominationMult)],
       ['轮回飞升', formatMult(stats.ascensionMult)],
     ];
@@ -2463,8 +2674,8 @@ export class AppView {
       <div class="mult-grid">
         ${multPairs
           .map(
-            ([k, v]) => `
-          <div class="mult-cell">
+            ([k, v, isWide]) => `
+          <div class="${isWide ? 'mult-cell is-wide' : 'mult-cell'}">
             <span>${k}</span>
             <strong class="mono accent-gold">${v}</strong>
           </div>
@@ -2653,6 +2864,7 @@ export class AppView {
         </div>
       `;
       this.modalHostEl.querySelector('[data-modal-act="close-offline"]')?.addEventListener('click', () => {
+        this.playUiSfx('click');
         this.engine.dismissOfflineReport();
         this.renderModals();
       });
@@ -2833,6 +3045,7 @@ export class AppView {
         btn.addEventListener('click', () => {
           const nextFmt = btn.dataset.fmt as NumberFormatMode;
           if (this.engine.save.numberFormat === nextFmt) return;
+          this.playUiSfx('click');
           this.lastPanelSig = '';
           this.lastModalSig = '';
           this.engine.setNumberFormat(nextFmt);
@@ -2842,6 +3055,7 @@ export class AppView {
         btn.addEventListener('click', () => {
           const wantOn = btn.dataset.powerSaver === 'on';
           if (Boolean(this.engine.save.powerSaver) !== wantOn) {
+            this.playUiSfx('click');
             this.lastModalSig = '';
             this.engine.togglePowerSaver();
           }
@@ -2988,6 +3202,7 @@ export class AppView {
         }
       });
       this.modalHostEl.querySelector('[data-modal-act="close-save"]')?.addEventListener('click', () => {
+        this.playUiSfx('click');
         this.saveModalOpen = false;
         this.renderModals();
       });
@@ -3411,6 +3626,11 @@ export class AppView {
       window.clearTimeout(this.sideReleaseTimerId);
       this.sideReleaseTimerId = null;
     }
+    for (const tid of this.skillReadyTimers.values()) {
+      window.clearTimeout(tid);
+    }
+    this.skillReadyTimers.clear();
+    this.prevSkillCooling.clear();
     this.talentModal?.unmount();
     this.floorJumpModal?.unmount();
     this.sideResizeObserver?.disconnect();
